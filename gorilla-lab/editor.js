@@ -3,6 +3,7 @@ import {createScreenBloom} from './hdr-bloom.js';
 import {environmentPreset,environmentPresets,maxSkyFileBytes,normalizeEnvironment} from './map-environment.js';
 import {readLocalMap,writeLocalMap} from './map-storage.js';
 import * as T from 'three';
+import {createMapLights,mapLampMaterial} from './map-lights.js';
 import {buildArena} from './arena.js';
 import {addLabFixtures} from './fixtures.js';
 import {createArenaObjectSpecs,forEachStartupObject} from './arena-objects.js';
@@ -396,7 +397,7 @@ controls.mouseButtons.MIDDLE = T.MOUSE.PAN;
 controls.maxDistance = 580;
 controls.maxPolarAngle = Math.PI - .035;
 
-const scene = new T.Scene();
+const scene = new T.Scene(),mapLights=createMapLights(scene);
 audioEditor=createAudioEditor({container:$('audio-options'),scene,getMap:()=>map,getPiece:current,
   getCenter:()=>controls.target.toArray(),remember,save:pendingSave,render:queueRender});
 trafficEditor=createTrafficEditor({container:$('traffic-options'),scene,getMap:()=>map,getPiece:current,
@@ -606,6 +607,7 @@ function queueRender() {
     camera.far=Math.max(reducedRange,T.MathUtils.lerp(camera.far,desired,.20));
     camera.updateProjectionMatrix();
     previewArena.centerSky(camera.position,camera.far);
+    mapLights.update(camera.position,true);
     const started=performance.now();
     if(!previewBloom.render(scene,camera,$('environment-bloom-preview').checked&&previewArena.sunDisk.visible?previewArena.bloomProfile:null))renderer.render(scene,camera);
     const elapsed=performance.now()-started;
@@ -903,6 +905,7 @@ screen.addEventListener('pointercancel',()=>{if(gizmo.dragging)gizmo.pointerUp(n
 
 // Recrée les maillages éditables à partir du JSON et libère leurs ressources précédentes.
 function rebuildScene() {
+  mapLights.set(map.pieces);
   gizmo.detach();
   for (const mesh of [...group.children]) {
     group.remove(mesh);
@@ -941,7 +944,7 @@ function rebuildScene() {
       continue;
     }
     const glass = [10, 11, 12].includes(piece.material);
-    const material = new T.MeshLambertMaterial({
+    const material = piece.lamp?mapLampMaterial(piece):new T.MeshLambertMaterial({
       color: new T.Color(materialColors[piece.material]).multiply(new T.Color(piece.color)),
       side: piece.terrain?T.DoubleSide:T.FrontSide,
       transparent: !piece.solid || glass,

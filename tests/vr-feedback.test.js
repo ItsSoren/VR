@@ -924,3 +924,26 @@ test('Larry waits when watched at range and gives chase when the player turns aw
   for(let i=0;i<45;i++)sim.update(.067,[player],boxes);
   assert.deepEqual(captures,[8]);
 });
+
+test('Blackwater lamps illuminate the spawn and select lights on the current deck',async()=>{
+  const {Scene}=await import('three');
+  const {blackwaterLab}=await import('../gorilla-lab/blackwater-lab.js');
+  const {createMapLights,mapLampMaterial}=await import('../gorilla-lab/map-lights.js');
+  const map=parseMap(blackwaterLab());
+  const fixtures=map.pieces.filter(piece=>piece.lamp);
+  assert.equal(fixtures.length,18);
+  const scene=new Scene(),lights=createMapLights(scene);
+  lights.set(map.pieces);
+  const active=()=>scene.children[0].children.filter(light=>light.intensity>0);
+  lights.update({x:map.spawn.x,y:1.6,z:map.spawn.z});
+  assert.ok(active().some(light=>Math.hypot(light.position.x-map.spawn.x,light.position.z-map.spawn.z)<3));
+  assert.ok(active().every(light=>light.position.y>3));
+  lights.update({x:12,y:-6.4,z:-9});
+  assert.ok(active().length>0);
+  assert.ok(active().every(light=>light.position.y>-5&&light.position.y<-4));
+  assert.equal(mapLampMaterial(fixtures[0]).toneMapped,false);
+  const normalized=parseMap({...map,pieces:[{...fixtures[0],lamp:undefined}]});
+  assert.ok(normalized.pieces[0].lamp);
+  lights.set([]);
+  assert.equal(active().length,0);
+});

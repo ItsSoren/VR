@@ -2122,6 +2122,7 @@ renderer.setAnimationLoop((time,frame)=>{
   mapAudio.setAssets(maps.soundAssets);
   mapAudio.setZones(maps.soundZones);
   if(spectating)camera.getWorldPosition(lightView);
+  maps.updateLights(spectating?lightView:worldHead);
   mapAudio.update(inputDt,spectating?lightView:worldHead,spectating?yaw:bodyYaw,settings.ambienceAudio?settings.ambienceVolume/10:0);
   const ownsReactionDoors=!spectator.role||spectator.role==='vr';
   if(!inVR&&!spectating)for(const event of maps.checkTriggers(worldHead,ownsReactionDoors)){

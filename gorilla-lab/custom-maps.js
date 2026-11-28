@@ -4,6 +4,7 @@ import {prepareProgressiveMap,decodeMapCore,putMapImage} from './progressive-map
 import {createTraffic} from './traffic.js';
 import {clearLocalMap,writeLocalMap} from './map-storage.js';
 import * as T from 'three';
+import {createMapLights,mapLampMaterial} from './map-lights.js';
 import {shouldKeepArenaAsset} from './arena-map-pieces.js';
 import {tiledBox,transformUVs,decorPrimitiveGeometry,rampGeometry} from './texture-geometry.js';
 import {terrainGeometry,reducedTerrainGeometry,applyTerrainProjection,terrainCollider,terrainVegetation,terrainInstanceBoxes,disposeVegetation,sculptTerrain,normalizeTerrain,resizeTerrain} from './terrain-edit.js';
@@ -17,7 +18,7 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
   const builtBoxes=arena.boxes.slice();
   const replaceableMeshes=new Set(builtBoxes.filter(box=>box.half&&box.mesh?.isObject3D).map(box=>box.mesh));
   const group=new T.Group();scene.add(group);
-  const traffic=createTraffic(scene);
+  const traffic=createTraffic(scene),mapLights=createMapLights(scene);
   const meshRows=[],hingeRows=[],mirrorRows=[],history=[],triggerRows=[];
   const hingeById=new Map();
   let insideTriggers=new Set();
@@ -296,7 +297,7 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
       const collider=globalModelCollider(piece,dimensions,mesh);
       return {mesh,collider,custom:true,model:true};
     }
-    let {material,custom,ownTexture}=card(piece);
+    let {material,custom,ownTexture}=piece.lamp?{material:mapLampMaterial(piece),custom:true}:card(piece);
     if(piece.terrain){
       if(!custom){
         const base=material;
@@ -315,6 +316,7 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
     mesh.rotation.set(T.MathUtils.degToRad(piece.pitch),T.MathUtils.degToRad(piece.yaw),T.MathUtils.degToRad(piece.roll??0),'YXZ');
     mesh.castShadow=mesh.receiveShadow=true;
     mesh.userData.mapIndex=index;
+    if(piece.lamp)mesh.castShadow=false;
     if(piece.sceneryId==='lab-mirror')mesh.userData.mirrorSize={w:piece.w,h:piece.h,d:piece.d};
     group.add(mesh);
     const half=new T.Vector3(piece.w/2,piece.h/2,piece.d/2);
@@ -336,7 +338,7 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
           row.mesh.geometry=row.lowGeometry;
         }else row.mesh.geometry=row.fullGeometry;
       }
-      if(row.ownTexture||row.model)continue;
+      if(row.ownTexture||row.model||model.lamp)continue;
       const base=arena.mapMaterial(model.material,getLevel());
       if(!row.custom)row.mesh.material=base;
       else if(row.mesh.material.map!==base.map){
@@ -362,7 +364,7 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
     meshRows.length=hingeRows.length=0;hingeById.clear();
     flights.length=0;mirrorRows.length=0;triggerRows.length=0;insideTriggers.clear();hasUseReaction=false;
     const nodes=map?.pieces??[];
-    traffic.set(map?.traffic);
+    traffic.set(map?.traffic);mapLights.set(nodes);
     signature=map?'custom-'+mapCode(JSON.stringify(map)):'';
     // Asset-backed map pieces replace their matching built-in fixture instead of stacking on it.
     const mappedAssets=new Set(nodes.map(piece=>piece.model?.assetId).filter(Boolean));
@@ -672,7 +674,7 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
   document.querySelector('#map-load-url').onclick=()=>loadURL(url.value);
   document.querySelector('#map-export').onclick=save;
   document.querySelector('#map-reset').onclick=reset;
-  return {get trafficCount(){return traffic.count;},get entities(){return map?.entities;},get soundZones(){return map?.soundZones;},get soundAssets(){return map?.soundAssets;},get boundary(){return map?.boundary??null;},updateFlights,checkTriggers,interactReaction,updateHinges,interactHinge,receiveHingeRequest,hingeSnapshot,receiveHinges,get worldLimits(){return worldLimits;},placedModels:()=>map?.pieces.filter(p=>p.model?.kind==='prop')??[],modelPieces:()=>map?.pieces.filter(p=>!p.terrain&&p.name!=='Sol')??[],refreshMaterials,load,loadURL,loadRoomMap,loadRoomCore,loadRoomImage,leaveRoomMap,roomMapSource,reset,blank,undo,save,edit,recenter,inform,
+  return {updateLights:position=>mapLights.update(position),get trafficCount(){return traffic.count;},get entities(){return map?.entities;},get soundZones(){return map?.soundZones;},get soundAssets(){return map?.soundAssets;},get boundary(){return map?.boundary??null;},updateFlights,checkTriggers,interactReaction,updateHinges,interactHinge,receiveHingeRequest,hingeSnapshot,receiveHinges,get worldLimits(){return worldLimits;},placedModels:()=>map?.pieces.filter(p=>p.model?.kind==='prop')??[],modelPieces:()=>map?.pieces.filter(p=>!p.terrain&&p.name!=='Sol')??[],refreshMaterials,load,loadURL,loadRoomMap,loadRoomCore,loadRoomImage,leaveRoomMap,roomMapSource,reset,blank,undo,save,edit,recenter,inform,
     mirrors:()=>mirrorRows,
     get usesBuiltInMirror(){return !map||map.arenaBase&&!map.editableArena&&!map.pieces.some(piece=>piece.sceneryId==='lab-mirror');},
     clearGhost(){ghost.visible=false;},get active(){return Boolean(map);},get builtIn(){return !map||map.arenaBase===true;},get assetLayer(){return map?.assetLayer===true;},

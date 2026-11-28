@@ -12,7 +12,7 @@ export function blackwaterLab(){
   const wall=(name,x,y,z,w,d,color,material=9)=>box(name,x,y+1.88,z,w,3.76,d,color,material);
   const lamp=(x,y,z,color='#bdfff0')=>{
     box('Support de néon',x,y+3.54,z,2.2,.14,.32,'#354440',13,false);
-    box('Tube de sécurité',x,y+3.44,z,1.98,.10,.15,color,4,false);
+    box('Tube de sécurité',x,y+3.44,z,1.98,.10,.15,color,4,false,{lamp:{color,power:62,range:10}});
   };
   const sign=(x,y,z,w,name,color)=>{
     box(name,x,y+2.64,z,w,.42,.08,color,14,false);
@@ -40,6 +40,8 @@ export function blackwaterLab(){
     lamp(-3.6,y,-8.4);
     lamp(7.8,y,8.2,i===2?'#aaffcf':'#d3eacf');
     if(i===0){
+      lamp(-11,y,7.6,'#b5f2d7');
+      lamp(-10,y,-8.2,'#c9e8d9');
       for(const x of [-12,-9.5,-7]){
         box('Console de surveillance',x,y+.52,-10.3,2,.95,.9,'#475b55',13);
         box('Écran de veille',x,y+1.18,-10.62,1.24,.55,.12,'#6bab9f',10,false);
@@ -87,7 +89,7 @@ export function blackwaterLab(){
     at(17.35,0,-9.2),at(17.35,-4,9.2),at(22.05,-4,9.2),at(22.05,-8,-9.2),at(17.35,-8,-9.2),at(17.35,-12,9.2));
   return {format:'gorilla-lab-map',version:1,name:'BLACKWATER — Laboratoire 04',worldSize:56,
     spawn:at(-10,.04,8.4),environment:{preset:2,sky:'color',skyColor:'#101917',fog:true,fogColor:'#15211f',
-      fogNear:9,fogFar:32,sunPower:.18,sunHalo:0,sunRadiance:.1,ambientPower:.85,ambientColor:'#b6c5b5',groundColor:'#44554c',
+      fogNear:9,fogFar:32,sunPower:.18,sunHalo:0,sunRadiance:.1,ambientPower:1.12,ambientColor:'#b6c5b5',groundColor:'#44554c',
       bloomThreshold:2.4,shadowRange:16},
     pieces,soundZones,entities:[{name:'Big Larry',look:'larry',x:10,y:-12,z:8.8,yaw:100,speed:2.15,sight:13,route}]};
 }

@@ -21,6 +21,13 @@ export const maxObjectSize=512;
 export const maxTerrainSize=1024;
 const number=(value,min,max,fallback)=>typeof value==='number'&&Number.isFinite(value)?Math.max(min,Math.min(max,value)):fallback;
 const text=(value,length,fallback)=>typeof value==='string'&&value.trim()?value.trim().slice(0,length):fallback;
+function normalizeLamp(piece){
+  const legacy=piece.solid===false&&piece.name==='Tube de sécurité';
+  if(!piece.lamp&&!legacy)return null;
+  const color=piece.lamp?.color??piece.color;
+  return {color:typeof color==='string'&&/^#[0-9a-f]{6}$/i.test(color)?color:'#d9fff1',
+    power:number(piece.lamp?.power,0,120,62),range:number(piece.lamp?.range,1,18,10)};
+}
 function normalizeFlight(value){
   if(!value||!Number.isFinite(value.seconds)||!(value.x>0||value.z>0))return null;
   return {x:number(value.x,0,640,0),z:number(value.z,0,640,0),
@@ -54,7 +61,7 @@ export function parseMap(input){
       const limit=p.terrain?maxTerrainSize:maxObjectSize;
       const w=number(p.w,.01,limit,3),d=number(p.d,.01,limit,3);
       const flight=p.solid===false?normalizeFlight(p.flight):null;
-      const surfaceSound=normalizeSurfaceSound(p.surfaceSound);
+      const surfaceSound=normalizeSurfaceSound(p.surfaceSound),lamp=normalizeLamp(p);
       const terrain=p.terrain&&typeof p.terrain==='object'?normalizeTerrain(p.terrain,w*d):null;
       const model=p.model ? normalizeModelPack({version:1,models:[p.model]}).models[0] : null;
       if(model && !model.parts.length)throw Error('Le modèle doit contenir au moins une forme.');
@@ -65,7 +72,7 @@ export function parseMap(input){
         w,h:number(p.h,.01,256,.5),d,
         pitch:terrain?0:number(p.pitch,-180,180,0),yaw:terrain?terrainQuarterYaw(number(p.yaw,-360,360,0)):number(p.yaw,-360,360,0),roll:terrain?0:number(p.roll,-180,180,0),
         ...(terrain?{terrain}:{}),
-        ...(flight?{flight}:{}),
+        ...(flight?{flight}:{}),...(lamp?{lamp}:{}),
         ...(surfaceSound?{surfaceSound}:{}),
         ...(model?{model}:{}),
         primitive:['sphere','cylinder','cone','torus','capsule','ramp'].includes(p.primitive)?p.primitive:'box',
