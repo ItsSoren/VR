@@ -18,8 +18,16 @@ export function createMapLights(scene,limit=4){
   return {
     set(pieces){
       sources=pieces.filter(piece=>piece.lamp);
-      group.visible=Boolean(sources.length);
-      for(const light of lights)light.intensity=0;
+      const permanent=sources.filter(piece=>piece.lamp.permanent).slice(0,24);
+      while(group.children.length>limit)group.children.at(-1).removeFromParent();
+      for(const piece of permanent){
+        const light=new T.PointLight(piece.lamp.color,piece.lamp.power,piece.lamp.range,2);
+        light.position.set(piece.x,piece.y-.22,piece.z);
+        group.add(light);
+      }
+      sources=sources.filter(piece=>!piece.lamp.permanent);
+      group.visible=Boolean(sources.length||permanent.length);
+      for(const light of lights){light.intensity=0;light.visible=Boolean(sources.length);}
     },
     update(position,preview=false){
       if(!group.visible)return;

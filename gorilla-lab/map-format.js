@@ -26,7 +26,7 @@ function normalizeLamp(piece){
   if(!piece.lamp&&!legacy)return null;
   const color=piece.lamp?.color??piece.color;
   return {color:typeof color==='string'&&/^#[0-9a-f]{6}$/i.test(color)?color:'#d9fff1',
-    power:number(piece.lamp?.power,0,120,62),range:number(piece.lamp?.range,1,18,10)};
+    power:number(piece.lamp?.power,0,120,62),range:number(piece.lamp?.range,1,18,10),...(piece.lamp?.permanent===true?{permanent:true}:{})};
 }
 function normalizeFlight(value){
   if(!value||!Number.isFinite(value.seconds)||!(value.x>0||value.z>0))return null;

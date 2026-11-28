@@ -298,6 +298,7 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
       return {mesh,collider,custom:true,model:true};
     }
     let {material,custom,ownTexture}=piece.lamp?{material:mapLampMaterial(piece),custom:true}:card(piece);
+    if(piece.lamp&&piece.texture)ownTexture=acquireTexture(piece.texture,material);
     if(piece.terrain){
       if(!custom){
         const base=material;

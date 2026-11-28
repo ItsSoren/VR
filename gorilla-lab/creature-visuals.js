@@ -1,3 +1,4 @@
+import {createLarryRig} from './larry-model.js';
 import {sculptRig,playSculptClip} from './sculpt-rig.js';
 import * as T from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
@@ -116,7 +117,6 @@ export function createEntityVisuals(scene){
   const models=new Map(),looks=new Map(),geometryCache=new Map();
   const bodyMaterial=new T.MeshLambertMaterial({vertexColors:true});
   const lenses=[new T.MeshBasicMaterial({color:'#701516',toneMapped:false}),new T.MeshBasicMaterial({color:'#ce352d',toneMapped:false})];
-  const larryEyes=new T.MeshBasicMaterial({color:'#e9ead5',toneMapped:false});
   const beams=[beamMaterial(.034),beamMaterial(.056)];
   const lensGeometry=new T.SphereGeometry(.013,10,7);
   const source=new T.Vector3(),end=new T.Vector3(),hit=new T.Vector3(),normal=new T.Vector3(),direction=new T.Vector3();
@@ -124,6 +124,11 @@ export function createEntityVisuals(scene){
   let time=0;
   function make(p){
     const definition=looks.get(p.id);
+    if(definition?.look==='larry'&&!definition.sculpt){
+      const root=new T.Group(),rig=createLarryRig();
+      root.add(rig.mesh);root.position.set(p.x,p.y,p.z);root.rotation.y=p.yaw;scene.add(root);
+      return {root,rig,larry:true,clock:0};
+    }
     if(definition?.sculpt){
       const root=new T.Group(),rig=sculptRig(definition.sculpt);
       root.add(rig.mesh);root.position.set(p.x,p.y,p.z);root.rotation.y=p.yaw;scene.add(root);
@@ -156,13 +161,7 @@ export function createEntityVisuals(scene){
       return {sign,shoulder,elbow,hip};
     });
     root.position.set(p.x,p.y,p.z);root.rotation.y=p.yaw;scene.add(root);
-    if(definition?.look==='larry'){
-      for(const {beam,patch} of eyes){beam.visible=false;patch.visible=false;}
-      head.scale.set(1.14,1.12,1.15);
-      for(const {shoulder} of limbs)shoulder.scale.y=1.23;
-      for(const child of root.children)if(child.isMesh)child.scale.set(1.16,1.10,1.19);
-    }
-    return {root,head,eyes,limbs,larry:definition?.look==='larry',stride:0,gait:0,nextRay:0};
+    return {root,head,eyes,limbs,stride:0,gait:0,nextRay:0};
   }
   function project({root,head,eyes}){
     root.updateMatrixWorld();
@@ -218,6 +217,21 @@ export function createEntityVisuals(scene){
         root.position.z+=(p.z-root.position.z)*alpha;
       }
       root.rotation.y+=turn(root.rotation.y,p.yaw)*alpha;
+      if(art.larry&&art.rig){
+        if(!animate)continue;
+        art.clock+=dt;
+        const attack=p.state===entityState.caught;
+        const moving=Math.min(1,gap*alpha/Math.max(.001,dt));
+        const swing=Math.sin(art.clock*(p.state===entityState.chase?11:6))*moving*.46;
+        art.rig.bones[0].rotation.x=attack?-.33:.10;
+        art.rig.bones[1].rotation.x=attack?-.17:.02*Math.sin(art.clock*2);
+        for(const [sign,joint] of [[-1,2],[1,11]]){
+          art.rig.bones[joint].rotation.x=attack?-.96:.17+sign*swing;
+          art.rig.bones[joint+1].rotation.x=attack?-.33:.23;
+          art.rig.bones[joint+6].rotation.x=attack?.28:-sign*swing*.65;
+        }
+        continue;
+      }
       if(art.rig){
         const moving=gap*alpha>.002;
         const clip=p.state===entityState.caught?3:p.state===entityState.chase?2:moving?1:0;
@@ -245,16 +259,13 @@ export function createEntityVisuals(scene){
       const lookPitch=(search?.055:.034)*Math.sin(scan*.73-.7)-(alert?.028:0);
       head.rotation.y+=(lookYaw-head.rotation.y)*neckBlend;
       head.rotation.x+=(lookPitch-head.rotation.x)*neckBlend;
-      const lunge=art.larry&&p.state===entityState.caught;
-      root.scale.setScalar(lunge?1.26:1);
-      if(lunge)head.rotation.x=-.22;
       for(const {sign,shoulder,elbow,hip} of limbs){
-        shoulder.rotation.set(lunge?1.20:.22+sign*swing,0,sign*(.13+.08*Math.sin(art.stride-.6)*art.gait*2));
+        shoulder.rotation.set(.22+sign*swing,0,sign*(.13+.08*Math.sin(art.stride-.6)*art.gait*2));
         elbow.rotation.x=.20+Math.max(0,sign*swing)*.52;
         hip.rotation.x=.05-swing*sign*.59;
       }
-      for(const {lens,beam} of eyes){lens.material=art.larry?larryEyes:lenses[alert];beam.material=beams[alert];beam.visible=animate&&!art.larry;}
-      if(animate&&!art.larry&&time>=art.nextRay){
+      for(const {lens,beam} of eyes){lens.material=lenses[alert];beam.material=beams[alert];beam.visible=animate;}
+      if(animate&&time>=art.nextRay){
         project(art);
         art.nextRay=time+.045;
       }

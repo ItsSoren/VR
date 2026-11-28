@@ -1,3 +1,5 @@
+import {createBuiltinModelTemplates} from './model-assets.js';
+import {blackwaterTextures} from './blackwater-textures.js';
 const decks=[
   ['Observatoire','#718381',9,'district'],
   ['Confinement','#526856',8,'reactor'],
@@ -6,13 +8,18 @@ const decks=[
 ];
 export function blackwaterLab(){
   const pieces=[],soundZones=[],route=[];
+  const props=createBuiltinModelTemplates();
+  const pickup=(asset,name,x,y,z,w,h,d)=>{
+    const model=props.find(model=>model.assetId===asset);
+    box(name,x,y,z,w,h,d,'#ffffff',9,false,{model,sceneryId:'blackwater-pickup'});
+  };
   const box=(name,x,y,z,w,h,d,color,material=9,solid=true,extra={})=>
     pieces.push({name,x,y,z,w,h,d,color,material,solid,...extra});
-  const floor=(name,x,y,z,w,d,color,material=9)=>box(name,x,y-.18,z,w,.36,d,color,material);
-  const wall=(name,x,y,z,w,d,color,material=9)=>box(name,x,y+1.88,z,w,3.76,d,color,material);
+  const floor=(name,x,y,z,w,d,color,material=9)=>box(name,x,y-.18,z,w,.36,d,color,material,true,{texture:blackwaterTextures[material===13?4:3],uvScale:.95});
+  const wall=(name,x,y,z,w,d,color,material=9)=>box(name,x,y+1.88,z,w,3.76,d,color,material,true,{texture:blackwaterTextures[material===8?0:2]});
   const lamp=(x,y,z,color='#bdfff0')=>{
     box('Support de néon',x,y+3.54,z,2.2,.14,.32,'#354440',13,false);
-    box('Tube de sécurité',x,y+3.44,z,1.98,.10,.15,color,4,false,{lamp:{color,power:62,range:10}});
+    box('Tube de sécurité',x,y+3.44,z,1.98,.10,.15,color,4,false,{lamp:{color,power:48+((Math.round((x+30)*19+(z+24)*13-y*6)%5)*10),range:9,permanent:true}});
   };
   const sign=(x,y,z,w,name,color)=>{
     box(name,x,y+2.64,z,w,.42,.08,color,14,false);
@@ -34,7 +41,9 @@ export function blackwaterLab(){
     wall('Salle technique',1.5,y,-4.8,.26,10.8,tint,material);
     wall('Cloison basse',1.5,y,6.4,.26,5.3,tint,material);
     wall('Mur des alcôves',-8.5,y,0,.26,13.2,'#3c463e');
-    wall('Chicane',8.6,y,2.6,8.8,.24,i===0?'#52635e':'#49574d');
+    wall('Cloison du couloir',6,y,-2.1,.30,6.2,tint,material);
+    wall('Cloison du couloir',6,y,7.2,.30,5.2,tint,material);
+    wall('Séparation des salles',-3.5,y,3.6,3.5,.28,tint,material);
     box('Protection de mur',1.68,y+.48,-4.8,.10,.82,10.6,'#456751',14,false);
     sign(5,y,-11.76,2.3,name,['#6aab9d','#ad704b','#79a98d','#c6944e'][i]);
     lamp(-3.6,y,-8.4);
@@ -80,6 +89,16 @@ export function blackwaterLab(){
         {surfaceSound:{clip:'grating',volume:.48}});
     }
   }
+  pickup('spawn-flashlight','Lampe torche de secours',-11,.18,7.6,.33,.22,.22);
+  pickup('spawn-flashlight','Lampe du confinement',11,-3.82,9,.33,.22,.22);
+  pickup('spawn-flashlight','Lampe du laboratoire',10,-7.82,-8.8,.33,.22,.22);
+  pickup('spawn-flashlight','Lampe de maintenance',8,-11.82,8,.33,.22,.22);
+  pickup('spawn-cup','Gobelet',-6,.18,7.2,.18,.22,.18);
+  pickup('spawn-radio','Talkie de maintenance',11,-11.82,-9,.24,.25,.15);
+  for(const p of pieces){
+    const tile=p.name.includes('Tube')?5:p.name.includes('Support')?8:p.name.includes('Console')||p.name.includes('Paillasse')?6:p.name.includes('cellule')||p.name.includes('Barreau')?7:p.name.includes('Protection')||p.name.includes('Pompe')||p.name.includes('Générateur')?1:null;
+    if(tile!==null){p.texture=blackwaterTextures[tile];if(tile!==5)p.color='#ffffff';}
+  }
   box('Dalle de couverture',0,3.93,0,30,.32,24,'#38413c');
   box('Couverture escalier',19.7,3.93,0,9.4,.32,24,'#38413c');
   const at=(x,y,z)=>({x,y,z});
@@ -89,7 +108,7 @@ export function blackwaterLab(){
     at(17.35,0,-9.2),at(17.35,-4,9.2),at(22.05,-4,9.2),at(22.05,-8,-9.2),at(17.35,-8,-9.2),at(17.35,-12,9.2));
   return {format:'gorilla-lab-map',version:1,name:'BLACKWATER — Laboratoire 04',worldSize:56,
     spawn:at(-10,.04,8.4),environment:{preset:2,sky:'color',skyColor:'#101917',fog:true,fogColor:'#15211f',
-      fogNear:9,fogFar:32,sunPower:.18,sunHalo:0,sunRadiance:.1,ambientPower:1.12,ambientColor:'#b6c5b5',groundColor:'#44554c',
+      fogNear:9,fogFar:32,sunPower:.18,sunHalo:0,sunRadiance:.1,ambientPower:1.48,ambientColor:'#b6c5b5',groundColor:'#44554c',
       bloomThreshold:2.4,shadowRange:16},
     pieces,soundZones,entities:[{name:'Big Larry',look:'larry',x:10,y:-12,z:8.8,yaw:100,speed:2.15,sight:13,route}]};
 }

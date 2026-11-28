@@ -789,7 +789,8 @@ const placedModelTypes=new Map();
 function spawnPlacedModels(){
   for(const piece of maps.placedModels()){
     const key=JSON.stringify([piece.model,piece.w,piece.h,piece.d,piece.gravity,piece.bounce]);
-    let type=placedModelTypes.get(key);
+    const builtin=piece.sceneryId==='blackwater-pickup'?spawnAssetIds.indexOf(piece.model.assetId):-1;
+    let type=builtin>=0?builtin:placedModelTypes.get(key);
     if(type===undefined){
       const dimensions=new T.Vector3(piece.w,piece.h,piece.d);
       const geo=createModelUnitGeometry(piece.model,dimensions);

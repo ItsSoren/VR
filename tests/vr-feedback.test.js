@@ -925,7 +925,7 @@ test('Larry waits when watched at range and gives chase when the player turns aw
   assert.deepEqual(captures,[8]);
 });
 
-test('Blackwater lamps illuminate the spawn and select lights on the current deck',async()=>{
+test('Blackwater lamps illuminate the spawn and stay on across decks',async()=>{
   const {Scene}=await import('three');
   const {blackwaterLab}=await import('../gorilla-lab/blackwater-lab.js');
   const {createMapLights,mapLampMaterial}=await import('../gorilla-lab/map-lights.js');
@@ -937,13 +937,41 @@ test('Blackwater lamps illuminate the spawn and select lights on the current dec
   const active=()=>scene.children[0].children.filter(light=>light.intensity>0);
   lights.update({x:map.spawn.x,y:1.6,z:map.spawn.z});
   assert.ok(active().some(light=>Math.hypot(light.position.x-map.spawn.x,light.position.z-map.spawn.z)<3));
-  assert.ok(active().every(light=>light.position.y>3));
+  assert.equal(active().length,18);
+  const levels=active().map(light=>light.intensity);
+  assert.ok(new Set(levels).size>1);
   lights.update({x:12,y:-6.4,z:-9});
   assert.ok(active().length>0);
-  assert.ok(active().every(light=>light.position.y>-5&&light.position.y<-4));
+  assert.deepEqual(active().map(light=>light.intensity),levels);
+  assert.equal(map.pieces.filter(p=>p.model?.assetId==='spawn-flashlight').length,4);
+  assert.equal(new Set(map.pieces.map(p=>p.texture).filter(Boolean)).size,9);
   assert.equal(mapLampMaterial(fixtures[0]).toneMapped,false);
   const normalized=parseMap({...map,pieces:[{...fixtures[0],lamp:undefined}]});
   assert.ok(normalized.pieces[0].lamp);
   lights.set([]);
   assert.equal(active().length,0);
+});
+
+test('Larry has a single connected textured rig and detects players close behind him',async()=>{
+  const {createLarryRig}=await import('../gorilla-lab/larry-model.js');
+  const {createEntitySimulation,entityState}=await import('../gorilla-lab/creature-runtime.js');
+  const rig=createLarryRig(),geometry=rig.mesh.geometry;
+  assert.ok(rig.mesh.isSkinnedMesh&&geometry.attributes.uv);
+  const neighbors=Array.from({length:geometry.attributes.position.count},()=>[]);
+  const index=geometry.index.array;
+  for(let i=0;i<index.length;i+=3){
+    for(let j=0;j<3;j++){
+      const a=index[i+j],b=index[i+(j+1)%3];neighbors[a].push(b);neighbors[b].push(a);
+    }
+  }
+  const seen=new Set([0]),queue=[0];
+  for(let i=0;i<queue.length;i++)for(const next of neighbors[queue[i]])if(!seen.has(next)){seen.add(next);queue.push(next);}
+  assert.equal(seen.size,neighbors.length);
+  rig.dispose();
+  const sim=createEntitySimulation();
+  sim.set([{id:1,x:0,y:0,z:0,yaw:0,sight:13,speed:2,look:'larry',route:[]}]);
+  sim.update(.067,[{id:8,x:0,y:1,z:3,yaw:Math.PI}],[
+    {heightfield:true,xMin:-10,xMax:10,zMin:-10,zMax:10,height:()=>0},
+  ]);
+  assert.equal(sim.poses[0].state,entityState.chase);
 });

@@ -71,7 +71,7 @@ export function createEntitySimulation(onCapture=()=>{}){
   function targetVisible(e,p,boxes,radius,peripheral){
     const horizontal=distance(e,p);
     if(horizontal>radius||Math.abs(p.y-e.y-.8)>1.2||
-      (peripheral&&horizontal>.85&&Math.abs(turn(e.yaw,face(p.x-e.x,p.z-e.z)))>1.18))return false;
+      (peripheral&&horizontal>(e.definition.look==='larry'?3.4:.85)&&Math.abs(turn(e.yaw,face(p.x-e.x,p.z-e.z)))>1.18))return false;
     eyes.set(e.x,e.y+1.02,e.z);target.set(p.x,p.y,p.z);
     return !query.blocked(eyes,target,boxes);
   }

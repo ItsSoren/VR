@@ -26,8 +26,7 @@ export function sculptGeometry(base,vertices,indices){
 export function sculptVertices(geometry){
   return Array.from(geometry.attributes.position.array,n=>Math.round(n*1000));
 }
-export function sculptRig(data){
-  const geometry=sculptGeometry(data.base,data.vertices,data.indices);
+export function sculptRig(data,geometry=sculptGeometry(data.base,data.vertices,data.indices)){
   const material=new T.MeshStandardMaterial({color:data.color,roughness:.86,side:T.DoubleSide});
   const mesh=new T.SkinnedMesh(geometry,material);
   mesh.frustumCulled=false;
