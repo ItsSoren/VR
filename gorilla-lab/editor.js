@@ -404,7 +404,7 @@ entityEditor=createEntityEditor({container:$('entity-options'),scene,getMap:()=>
   if(!selectedPiece)return {x:point.x,y:point.y,z:point.z};
   const {x,y,z,h,terrain}=selectedPiece;
   return {x,y:terrain?y:y+h*.5,z};
-},remember,save:pendingSave,render:queueRender});
+},remember,save:pendingSave,render:()=>{paintPlan();queueRender();}});
 const neutralBackground=new T.Color('#8fb6c6');
 scene.background = neutralBackground;
 const ambient=new T.HemisphereLight('#f0f5ff', '#8e775c', 2.6);
