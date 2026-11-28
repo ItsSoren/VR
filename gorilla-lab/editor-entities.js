@@ -8,11 +8,17 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
   group.visible=false;scene.add(group);
   const previewGroup=new T.Group();scene.add(previewGroup);
   const preview=createEntityVisuals(previewGroup);
-  let previewKey,library=readSculpts(localStorage);
+  let previewKey,displayedDefinitions,library=readSculpts(localStorage);
+  const sculptStyles=new WeakMap();
+  function sculptStyle(sculpt){
+    if(!sculpt)return null;
+    if(!sculptStyles.has(sculpt))sculptStyles.set(sculpt,JSON.stringify([sculpt.color,sculpt.vertices,sculpt.indices]));
+    return sculptStyles.get(sculpt);
+  }
   const markerGeometry=new T.ConeGeometry(.30,.58,5);
   const nodeMaterial=new T.MeshBasicMaterial({color:'#74dadb',depthTest:false});
   const routeMaterial=new T.LineBasicMaterial({color:'#74dadb',depthTest:false});
-  let selected=0,visible=false,placement=null;
+  let selected=0,visible=false,placement=null,pendingSculpt=null;
   const make=(type,text)=>{
     const element=document.createElement(type);if(text)element.textContent=text;return element;
   };
@@ -33,12 +39,14 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
     delete current().face;
   }));
   function setPlacement(value){
+    pendingSculpt=null;
     placement=placement===value?null:value;
     refresh();render();
   }
   const place=button('Placer au clic',()=>setPlacement('spawn'));
   const waypoint=button('Tracer la patrouille',()=>setPlacement('route'));
-  actions.append(add,drop,place,waypoint);
+  const cancel=button('Annuler la pose',()=>{clearPlacement();refresh();render();});
+  actions.append(add,drop,place,waypoint,cancel);
   container.append(make('h3','Créatures de la carte'),desc,list,actions,form,route,message);
   const definitions=()=>getMap()?.entities??[];
   const current=()=>definitions()[selected];
@@ -51,7 +59,9 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
   }
   const source=make('select'),sourceLabel=make('label','Corps sculpté ');
   const sculptLink=make('a','Ouvrir l’atelier des entités');
-  sculptLink.href='./model-editor.html?sculpt=1';sculptLink.target='_blank';sculptLink.rel='noopener';
+  const sculptParams=new URLSearchParams({sculpt:'1'});
+  if(new URLSearchParams(location.search).get('exercise')==='entites')sculptParams.set('exercise','entites');
+  sculptLink.href='./model-editor.html?'+sculptParams;sculptLink.target='_blank';sculptLink.rel='noopener';
   sourceLabel.append(source);form.append(sourceLabel,sculptLink);
   source.onchange=()=>{
     const model=library.find(item=>item.id===source.value);
@@ -83,19 +93,23 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
   input('x','X','number',-1024,1024,.05);input('y','Sol Y','number',-2999,2999,.05);
   input('z','Z','number',-1024,1024,.05);input('yaw','Orientation (°)','number',-360,360,1);
   input('speed','Vitesse (m/s)','number',.5,4,.05);input('sight','Vue (m)','number',2,20,.25);
-  list.onchange=()=>{selected=Number(list.value);placement=null;refresh();render();};
-  function draw(d){
+  list.onchange=()=>{selected=Number(list.value);clearPlacement();refresh();render();};
+  function refreshPreviews(data){
+    if(data===displayedDefinitions)return;
+    displayedDefinitions=data;
+    const style=JSON.stringify(data.map(d=>[d.id,d.look,d.fur,d.face,sculptStyle(d.sculpt)]));
+    if(style!==previewKey){
+      previewKey=style;
+      preview.set(data);
+    }
+    preview.draw(data.map(d=>({...d,yaw:T.MathUtils.degToRad(d.yaw),state:0})),0,[],[],false);
+  }
+  function drawRoute(d){
     for(const child of [...group.children]){
       group.remove(child);
       if(child.isLine)child.geometry.dispose();
     }
-    const style=d&&visible?JSON.stringify([d.id,d.look,d.fur,d.face,d.sculpt]):null;
-    if(style!==previewKey){
-      previewKey=style;
-      preview.set(style?[d]:[]);
-    }
     if(!visible||!d)return;
-    preview.draw([{...d,yaw:T.MathUtils.degToRad(d.yaw),state:0}],0,[],[],false);
     const points=[d,...d.route];
     for(const p of d.route){
       const marker=new T.Mesh(markerGeometry,nodeMaterial);
@@ -109,15 +123,17 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
     }
   }
   function refresh(){
-    if(!visible)return;
     const data=definitions();
+    refreshPreviews(data);
+    if(!visible)return;
     selected=Math.min(selected,Math.max(0,data.length-1));
     list.replaceChildren(...(data.length?data.map((d,i)=>new Option(d.name,String(i))):[new Option('Aucune créature','')]));
     list.value=data.length?String(selected):'';
     const d=current();
     add.disabled=data.length>=maxMapEntities;drop.disabled=place.disabled=!d;
-    if(!d||placement==='route'&&d.route.length>=maxPatrolPoints)placement=null;
+    if(!pendingSculpt&&(!d||placement==='route'&&d.route.length>=maxPatrolPoints))placement=null;
     waypoint.disabled=!d||d.route.length>=maxPatrolPoints;
+    cancel.hidden=!pendingSculpt&&!placement;
     place.setAttribute('aria-pressed',String(placement==='spawn'));
     waypoint.setAttribute('aria-pressed',String(placement==='route'));
     form.hidden=!d;route.replaceChildren();
@@ -137,18 +153,49 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
         route.append(row);
       }
     }
-    message.textContent=placement==='spawn'?'Clique au sol pour placer la créature.':
+    message.textContent=pendingSculpt?'Clique sur un sol pour placer « '+pendingSculpt.name+' ».':placement==='spawn'?'Clique au sol pour placer la créature.':
       placement==='route'?'Clique au sol pour ajouter des points. Reclique sur Tracer la patrouille pour terminer.':
       d?d.route.length+' / '+maxPatrolPoints+' points':'';
-    draw(d);
+    drawRoute(d);
   }
   window.addEventListener('storage',event=>{if(event.key===sculptStorage){library=readSculpts(localStorage);refresh();}});
-  return {refresh,get placing(){return visible&&Boolean(placement)&&Boolean(current());},
+  function clearPlacement(){
+    pendingSculpt=null;placement=null;
+  }
+  return {
+    refresh,
+    startSculptPlacement(id){
+      library=readSculpts(localStorage);
+      const model=library.find(item=>item.id===id);
+      if(!model)return 'Entité introuvable. Enregistre-la dans l’atelier des modèles, puis réessaie.';
+      if(definitions().length>=maxMapEntities)return 'Cette carte contient déjà '+maxMapEntities+' entités.';
+      pendingSculpt=model;placement=null;refresh();render();
+      return null;
+    },
+    get placing(){return visible&&(Boolean(pendingSculpt)||Boolean(placement)&&Boolean(current()));},
+    cancelPlacement(){
+      if(!this.placing)return false;
+      clearPlacement();refresh();render();return true;
+    },
     place(point){
       if(!point)return;
+      if(pendingSculpt){
+        const map=getMap(),model=pendingSculpt;
+        clearPlacement();
+        if(!map||definitions().length>=maxMapEntities){refresh();return;}
+        commit(()=>{
+          (map.entities??=[]).push({...point,name:model.name,sculptId:model.id,sculpt:model.sculpt});
+          selected=map.entities.length-1;
+        });
+        return model.name;
+      }
       if(placement==='spawn'){placement=null;commit(()=>Object.assign(current(),point));}
       else if(placement==='route')commit(()=>current().route.push(point));
     },
-    setVisible(value){visible=value;if(!value){placement=null;draw(null);}
-      group.visible=value;previewGroup.visible=value;refresh();render();}};
+    setVisible(value){
+      visible=value;
+      if(!value){clearPlacement();drawRoute(null);}
+      group.visible=value;refresh();render();
+    },
+  };
 }

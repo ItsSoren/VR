@@ -47,6 +47,7 @@ function refreshModelSelectors(preferredModel){
 }
 const editorParams=new URLSearchParams(location.search);
 const requestedModel=editorParams.get('model');
+const requestedEntity=editorParams.get('entity');
 const modelEditKey='gorilla-lab-edit-map-model';
 refreshModelSelectors(requestedModel);
 function selectedModel() { return modelLibrary.find(model => model.id === $('model-library').value); }
@@ -680,12 +681,12 @@ function drawFootprint(piece, fill, stroke, lineWidth, opacity) {
 }
 
 // Dessine le point de départ et son orientation dans le plan.
-function drawMarker(point, isGhost) {
+function drawMarker(point, isGhost, isEntity=false) {
   const [x, z] = transform(point.x, point.z);
   context.save();
   context.translate(x, z);
   context.rotate(T.MathUtils.degToRad(-point.yaw));
-  context.strokeStyle = isGhost ? '#fff0bb' : '#ffd16e';
+  context.strokeStyle = isEntity ? '#ff8b86' : isGhost ? '#fff0bb' : '#ffd16e';
   context.lineWidth = 2;
   context.beginPath();
   context.arc(0,0,6,0,Math.PI*2);
@@ -728,6 +729,7 @@ function paintPlan() {
     drawFootprint(piece, color, index === selected||multiSelection.has(index) ? '#ffe095' : '#a4bac7', index === selected||multiSelection.has(index) ? 2 : 1, piece.solid ? .86 : .38);
   }
   drawMarker(map.spawn, false);
+  for(const entity of map.entities??[])drawMarker(entity,false,true);
   if (ghost) {
     if (tool === 'spawn') drawMarker(ghost, true);
     else drawFootprint(ghost, '#8ee7fc', '#afefff', 2, .45);
@@ -1454,14 +1456,19 @@ function pieceRoot(object){
   while(node&&node.parent!==group)node=node.parent;
   return node?.parent===group?node:null;
 }
-function pointUnderPointer(canvas, event) {
+function pointUnderPointer(canvas, event, floorOnly=false) {
   setEventRay(canvas, event);
   const objects=previewHill.visible&&map.arenaBase?[...group.children,previewHill]:group.children;
   const hits=raycaster.intersectObjects(objects,true);
   for(const hit of hits){
-    if(hit.object===previewHill)return hit;
-    const root=pieceRoot(hit.object);
-    if(root)return {...hit,object:root};
+    const isHill=hit.object===previewHill,root=isHill?previewHill:pieceRoot(hit.object);
+    if(!root)continue;
+    if(floorOnly){
+      if(!hit.face||!isHill&&!map.pieces[group.children.indexOf(root)]?.solid)continue;
+      const normal=hit.face.normal.clone().applyNormalMatrix(normalMatrix.getNormalMatrix(hit.object.matrixWorld));
+      if(normal.y<=.30)continue;
+    }
+    return {...hit,object:root};
   }
   return null;
 }
@@ -1578,11 +1585,11 @@ function commitPlacement(canvas, event) {
 function beginGesture(canvas, event) {
   if(entityEditor.placing&&event.button===0&&event.isPrimary&&!gesture&&!gizmo.dragging){
     event.stopImmediatePropagation();
-    const hit=pointUnderPointer(canvas,event);
-    if(hit){
-      const {x,y,z}=hit.point;
-      entityEditor.place({x,y,z});
-    }
+    const hit=pointUnderPointer(canvas,event,true);
+    if(!hit){notice('Clique sur le dessus d’un sol ou d’une plateforme solide.');return;}
+    const {x,y,z}=hit.point;
+    const name=entityEditor.place({x,y,z});
+    if(name)notice(name+' est dans la carte. Tu peux tracer sa patrouille.');
     return;
   }
   if (tool==='view'||event.button !== 0 || !event.isPrimary || gesture||gizmo.dragging) return;
@@ -2304,6 +2311,7 @@ const toolKeys = { v: 'move', c: 'view', g: 'translate', r: 'rotate', s: 'scale'
 document.addEventListener('keydown', event => {
   if (event.target.closest?.('input, select, textarea, [contenteditable]') || gesture||gizmo.dragging) return;
   const key = event.key.toLowerCase();
+  if(key==='escape'&&entityEditor.cancelPlacement()){event.preventDefault();return;}
   if (event.ctrlKey || event.metaKey) {
     if (key === 'z') undo();
     else if (key === 'd') duplicatePiece();
@@ -2426,7 +2434,16 @@ resizeRenderer();
 resizePlan();
 fitViews();
 applyLayout();
-if(entityDemo||new URLSearchParams(location.search).get('tab')==='entities')window.setInspectorTab('entities');
+if(entityDemo||requestedEntity||editorParams.get('tab')==='entities')window.setInspectorTab('entities');
+if(requestedEntity){
+  const url=new URL(location.href);
+  url.searchParams.delete('entity');
+  history.replaceState(history.state,'',url);
+  document.body.classList.remove('inspector-hidden');
+  resizeRenderer();resizePlan();
+  const error=entityEditor.startSculptPlacement(requestedEntity);
+  notice(error??'Clique sur un sol dans la vue 3D ou sur le plan pour poser ton entité.');
+}
 if(requestedModel){
   const selectedFromFoundry=modelLibrary.find(model=>model.id===requestedModel);
   if(selectedFromFoundry){

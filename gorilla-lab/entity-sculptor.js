@@ -14,7 +14,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     <input data-ui="name" aria-label="Nom" maxlength="36">
     <button data-ui="sphere">Nouvelle sph&egrave;re</button><button data-ui="cube">Nouveau cube</button>
     <button class="strong" data-ui="save">Enregistrer l&rsquo;entit&eacute;</button>
-    <a href="./editor.html?tab=entities" target="_blank" rel="noopener">Placer sur une carte</a>`);
+    <button type="button" data-ui="place">Placer sur la carte</button>`);
   const brushes=[
     ['hook','K','Allonger','Prolonge une forme dans la direction du trait'],
     ['grab','G','Déplacer','Déplace le volume sous la brosse'],
@@ -191,7 +191,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
   $('color').oninput=()=>{data.color=$('color').value;material.color.set(data.color);edit();};
   $('name').oninput=edit;
   $('contact').onchange=()=>{data.contact=$('contact').value;edit();};
-  $('save').onclick=()=>{
+  function saveSculpt(){
     if(!id&&models.length>=20){status('La bibliothèque contient déjà 20 créatures.');return;}
     const sculpt=normalizeSculpt({...data,...snapshot()});
     if(!sculpt){status('Le maillage de cette entité est invalide.');return;}
@@ -199,7 +199,17 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     const next=[...models.filter(model=>model.id!==id),entry];
     try{localStorage.setItem(sculptStorage,JSON.stringify(next));}
     catch{status('Sauvegarde impossible. Le stockage du navigateur est plein ou bloqué.');return;}
-    models.splice(0,models.length,...next);id=entry.id;dirty=false;library();status('Enregistrée. Choisis-la dans Entités, sur ta carte.');
+    models.splice(0,models.length,...next);id=entry.id;dirty=false;library();
+    status('Entité enregistrée.');
+    return entry;
+  }
+  $('save').onclick=saveSculpt;
+  $('place').onclick=()=>{
+    const entry=saveSculpt();
+    if(!entry)return;
+    const params=new URLSearchParams({tab:'entities',entity:entry.id});
+    if(new URLSearchParams(location.search).get('exercise')==='entites')params.set('exercise','entites');
+    location.assign('./editor.html?'+params);
   };
   $('joint').onchange=()=>{updateControls();requestRender();};
   pivots.forEach((input,i)=>{input.onchange=()=>{

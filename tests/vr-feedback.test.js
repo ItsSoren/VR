@@ -812,3 +812,54 @@ test('local mesh simplification preserves sharp edges, untouched regions and a c
   assert.equal(rig.mesh.geometry.attributes.position.count,count());
   rig.dispose();geometry.dispose();
 });
+
+test('a sculpt handoff places the saved entity in the map and keeps its preview across tabs',async t=>{
+  const {Scene}=await import('three');
+  const {createEntityEditor}=await import('../gorilla-lab/editor-entities.js');
+  const {entityExercise}=await import('../gorilla-lab/entity-format.js');
+  const {sculptGeometry,sculptVertices}=await import('../gorilla-lab/sculpt-rig.js');
+  class Element{
+    constructor(){this.children=[];}
+    append(...children){for(const child of children){child.parentElement=this;this.children.push(child);}}
+    replaceChildren(...children){this.children=[];this.append(...children);}
+    add(child){this.append(child);}
+    setAttribute(){}
+  }
+  const geometry=sculptGeometry('cube');
+  const sculpt={base:'cube',vertices:sculptVertices(geometry),color:'#572734'};
+  geometry.dispose();
+  const globals={
+    document:{createElement:()=>new Element()},
+    Option:class extends Element{constructor(text,value){super();Object.assign(this,{textContent:text,value});}},
+    window:{addEventListener(){}},
+    location:{search:''},
+    localStorage:{getItem:()=>JSON.stringify([{id:'sculpt-test',name:'Mon monstre',sculpt}])},
+  };
+  const originals=Object.fromEntries(Object.keys(globals).map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)]));
+  for(const [name,value] of Object.entries(globals))Object.defineProperty(globalThis,name,{value,configurable:true});
+  t.after(()=>{for(const [name,descriptor] of Object.entries(originals)){
+    if(descriptor)Object.defineProperty(globalThis,name,descriptor);
+    else delete globalThis[name];
+  }});
+  const map=parseMap({...entityExercise(),entities:[]}),scene=new Scene();
+  let saved;
+  const editor=createEntityEditor({container:new Element(),scene,getMap:()=>map,
+    getPoint:()=>({x:0,y:0,z:0}),remember(){},save(){saved=JSON.stringify(map);},render(){}});
+  editor.setVisible(true);
+  assert.ok(editor.startSculptPlacement('missing'));
+  assert.equal(editor.startSculptPlacement('sculpt-test'),null);
+  assert.ok(editor.placing);
+  assert.equal(map.entities,undefined);
+  assert.equal(editor.place({x:2,y:.4,z:-2}),'Mon monstre');
+  assert.equal(editor.placing,false);
+  const entity=parseMap(saved).entities[0];
+  assert.deepEqual([entity.x,entity.y,entity.z],[2,.4,-2]);
+  assert.equal(entity.sculptId,'sculpt-test');
+  assert.deepEqual(entity.sculpt.vertices,sculpt.vertices);
+  assert.equal(entity.sculpt.color,sculpt.color);
+  editor.setVisible(false);
+  let visibleMesh;
+  scene.traverseVisible(node=>{if(node.isSkinnedMesh)visibleMesh=node;});
+  assert.ok(visibleMesh);
+  assert.ok(visibleMesh.getWorldPosition(new Vector3()).distanceTo(new Vector3(2,.4,-2))<1e-6);
+});
