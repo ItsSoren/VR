@@ -467,6 +467,16 @@ export function applyTerrainProjection(material,piece){
   material.customProgramCacheKey=()=>previousKey+(regolith?'|terrain-regolith':'|terrain-triplanar');
 }
 
+export function reducedTerrainGeometry(piece,detail){
+  const grid=gridFor(piece),terrain={...piece.terrain,detail,amplitude:0};
+  const layout=terrainLayout(terrain),stride=detail+1;
+  terrain.heights=Array.from({length:stride**2},(_,i)=>{
+    const x=((layout?.x[i]??i%stride)/detail-.5)*piece.w;
+    const z=((layout?.z[i]??Math.floor(i/stride))/detail-.5)*piece.d;
+    return localHeight(grid,x,z);
+  });
+  return terrainGeometry({...piece,terrain});
+}
 export function terrainGeometry(piece) {
   const {w,d,terrain}=piece;
   const {detail,layout,diagonalSeed}=gridFor(piece);
@@ -745,5 +755,3 @@ export function disposeVegetation(group) {
   group.clear();
   group.removeFromParent();
 }
-
-

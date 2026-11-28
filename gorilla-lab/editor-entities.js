@@ -55,14 +55,38 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
     const map=getMap();
     map.entities=normalizeEntities(map.entities);
     if(!map.entities.length)delete map.entities;
-    void save();refresh();render();
+    const saving=save();refresh();render();return saving;
   }
   const source=make('select'),sourceLabel=make('label','Corps sculpté ');
   const sculptLink=make('a','Ouvrir l’atelier des entités');
   const sculptParams=new URLSearchParams({sculpt:'1'});
   if(new URLSearchParams(location.search).get('exercise')==='entites')sculptParams.set('exercise','entites');
   sculptLink.href='./model-editor.html?'+sculptParams;sculptLink.target='_blank';sculptLink.rel='noopener';
-  sourceLabel.append(source);form.append(sourceLabel,sculptLink);
+    const editSculpt=button('Modifier le corps et le squelette',async()=>{
+    const d=current();
+    if(!d?.sculpt)return;
+    const chosen=readSculpts(localStorage);
+    let id=d.sculptId;
+    try{
+      if(!id||!chosen.some(item=>item.id===id)){
+        if(chosen.length>=20){message.textContent='La bibliothèque contient déjà 20 corps.';return;}
+        id??=crypto.randomUUID();
+        localStorage.setItem(sculptStorage,JSON.stringify([...chosen,{id,name:d.name,sculpt:d.sculpt}]));
+        library=readSculpts(localStorage);
+        if(await commit(()=>{d.sculptId=id;})===false){
+          message.textContent='Sauvegarde la carte avant d’ouvrir la sculpture.';return;
+        }
+      }
+    }catch{message.textContent='Impossible de récupérer la sculpture dans ce navigateur.';return;}
+    const params=new URLSearchParams(sculptParams);
+    params.set('entity',id);params.set('mode','motion');
+    location.assign('./model-editor.html?'+params);
+  });
+  const updateSculpt=button('Appliquer le corps enregistré',()=>{
+    const model=readSculpts(localStorage).find(item=>item.id===current()?.sculptId);
+    if(model)commit(()=>{current().sculpt=model.sculpt;});
+  });
+  sourceLabel.append(source);form.append(sourceLabel,sculptLink,editSculpt,updateSculpt);
   source.onchange=()=>{
     const model=library.find(item=>item.id===source.value);
     commit(()=>{
@@ -92,6 +116,9 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
   input('fur','Pelage','color');input('face','Visage','color');form.append(resetColors);
   input('x','X','number',-1024,1024,.05);input('y','Sol Y','number',-2999,2999,.05);
   input('z','Z','number',-1024,1024,.05);input('yaw','Orientation (°)','number',-360,360,1);
+  const fly=make('input');fly.type='checkbox';
+  const flyLabel=make('label','Peut voler ');flyLabel.className='check';flyLabel.append(fly);form.append(flyLabel);
+  fly.onchange=()=>commit(()=>{current().flying=fly.checked;});
   input('speed','Vitesse (m/s)','number',.5,4,.05);input('sight','Vue (m)','number',2,20,.25);
   list.onchange=()=>{selected=Number(list.value);clearPlacement();refresh();render();};
   function refreshPreviews(data){
@@ -144,6 +171,9 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
       source.value=d.sculpt?(d.sculptId??'embedded'):'';
       for(const key of ['look','fur','face'])fields[key].parentElement.hidden=Boolean(d.sculpt);
       resetColors.hidden=Boolean(d.sculpt);
+      fly.checked=Boolean(d.flying);
+      editSculpt.hidden=!d.sculpt;
+      updateSculpt.hidden=!d.sculptId||!library.some(model=>model.id===d.sculptId);
       const palette=creaturePalette(d);
       for(const [key,element] of Object.entries(fields))element.value=palette[key]??d[key];
       for(const [i,p] of d.route.entries()){

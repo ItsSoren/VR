@@ -841,7 +841,7 @@ maps=connectMaps({scene,arena,boot,onReset:angle=>{
   }
   spawnPlacedModels();
 },onVisual:applyVisual,
-  getLevel:()=>liveLevel,defaultObjects:[...arena.builtObjects,...scene.children.filter(n=>!beforeFixtures.has(n)),mirrorBacking],
+  getLevel:()=>liveLevel,lowTerrainDetail:()=>renderer.xr.isPresenting&&liveLevel<=3&&!settings.mapEdit,defaultObjects:[...arena.builtObjects,...scene.children.filter(n=>!beforeFixtures.has(n)),mirrorBacking],
 });
 const spectator=addSpectator({scene,localColor:avatarColor,currentMap:()=>maps.signature||'arena-r25-'+arena.hillSeed,
   seedArena:seed=>arena.setHillSeed(seed),
@@ -1480,12 +1480,12 @@ enter.onclick=async()=>{
     applyVisual();
     refreshRate=session.frameRate||72;
     refreshOptions=Array.from(session.supportedFrameRates??[]).sort((a,b)=>a-b);
-    const requested=refreshOptions.includes(120)?120:(refreshOptions.find(hz=>hz>=100)??refreshOptions.at(-1));
+    const requested=refreshOptions.includes(90)?90:refreshOptions.filter(hz=>hz<=90).at(-1)??refreshOptions[0];
     if(requested&&session.updateTargetFrameRate){
       try{await session.updateTargetFrameRate(requested);}catch{}
     }
     refreshRate=session.frameRate||refreshRate;
-    fpsGoal=Math.min(100,refreshRate);
+    fpsGoal=Math.min(90,refreshRate);
     if(settings.auto){liveLevel=Math.min(liveLevel,4);qualityTimer=lowCount=highCount=0;}
     rawFrameMs=[];diagnostics.reset();frameSampleIndex=0;diagAt=0;contactFrames=trackedFrames=launchCount=0;lastLaunch=null;reportHadVR=true;capturedVRThisSession=false;lastVR=null;
     standingHeight=NaN;drop=0;resetPlayer();applyVisual();
@@ -1902,7 +1902,7 @@ function updateFps(dt,inVR){
   readings.textContent=fps+' FPS · qualité '+liveLevel+'/10 · '+(settings.auto?'auto':'manuel');
   if(!settings.auto||qualityTimer<5)return;
   qualityTimer=0;
-  const target=inVR?Math.min(100,renderer.xr.getSession()?.frameRate||refreshRate):60;
+  const target=inVR?Math.min(90,renderer.xr.getSession()?.frameRate||refreshRate):60;
   if(inVR)fpsGoal=target;
   lowCount=fps<target-4?lowCount+1:0;
   highCount=fps>=target-1?highCount+1:0;

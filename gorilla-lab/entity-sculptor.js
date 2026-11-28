@@ -6,6 +6,8 @@ import {sculptGeometry,sculptVertices,sculptRig,applySculptPose,playSculptClip} 
 
 export function openEntitySculptor({canvas,renderer,onClose}){
   const models=readSculpts(localStorage);
+  const params=new URLSearchParams(location.search);
+  const requested=params.get('entity');
   const make=(tag,className,markup)=>{
     const element=document.createElement(tag);element.className=className;element.innerHTML=markup;return element;
   };
@@ -38,6 +40,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
           <label><input data-ui="mirror" type="checkbox" checked> Sym&eacute;trie gauche / droite</label>
           <label><input data-ui="adaptive" type="checkbox" checked> Ajouter des polygones sous la brosse</label>
           <p data-ui="mesh-count"></p>
+          <button data-ui="simplify-all">Simplifier tout le mod&egrave;le</button>
           <label><input data-ui="wire" type="checkbox"> Afficher les polygones</label>
           <label>Couleur <input data-ui="color" type="color"></label>
           <button data-ui="undo">Annuler</button> <button data-ui="redo">R&eacute;tablir</button>
@@ -45,6 +48,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
         </div>
         <div data-ui="motion" hidden>
           <label>Articulation <select data-ui="joint"></select></label>
+          <label>Souplesse des articulations <input data-ui="blend" type="range" min="0" max="1" step=".05" value=".5"></label>
           <p>Clique une articulation pour la choisir. Glisse-la pour d&eacute;placer son pivot en pose de repos.</p>
           <fieldset><legend>Pivot XYZ (m)</legend><div data-ui="pivot" style="display:flex;gap:4px"></div></fieldset>
           <fieldset><legend>Rotation XYZ (&deg;)</legend><div data-ui="rotation" style="display:flex;gap:4px"></div></fieldset>
@@ -176,6 +180,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     pose=sculptPose();frame=0;undo.length=redo.length=0;dirty=false;
     $('name').value=model?.name??'Ma créature';$('contact').value=data.contact;
     $('color').value=data.color;material.color.set(data.color);
+    $('blend').value=data.skinBlend??.5;
     $('mode').value='sculpt';status('');library();updateMode();
   }
   function canLeave(){return !dirty||confirm('Quitter ce brouillon sans enregistrer les modifications ?');}
@@ -187,6 +192,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     else library();
   };
   $('mode').onchange=updateMode;
+  $('blend').onchange=()=>{data.skinBlend=Number($('blend').value);edit();updateMode();};
   $('wire').onchange=()=>{material.wireframe=$('wire').checked;requestRender();};
   $('color').oninput=()=>{data.color=$('color').value;material.color.set(data.color);edit();};
   $('name').oninput=edit;
@@ -307,6 +313,19 @@ export function openEntitySculptor({canvas,renderer,onClose}){
   function remember(prior=snapshot()){
     undo.push(prior);if(undo.length>16)undo.shift();redo.length=0;
   }
+  $('simplify-all').onclick=()=>{
+    if(stroke||!mesh.visible)return;
+    const geometry=mesh.geometry,prior=snapshot();
+    geometry.computeBoundingSphere();
+    const {center,radius}=geometry.boundingSphere;
+    let reduced=false;
+    for(let i=0;i<6;i++){
+      if(!simplifySculpt(geometry,[center],radius+.01,Math.max(.03,radius*.14)))break;
+      reduced=true;
+    }
+    if(!reduced){status('Aucune arête courte ne peut être fusionnée.');return;}
+    remember(prior);adaptiveMesh=true;adjacency=sculptNeighbors(geometry);updateCount();edit();
+  };
   function topologyStamp(point,radius){
     const centers=stroke.mirror?[point,reflected(point)]:[point];
     const spacing=Number($('spacing').value)*radius/Number($('radius').value);
@@ -493,6 +512,9 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     renderer.render(scene,camera);
     if(started!==null)requestRender();
   }
-  const last=models.at(-1);load(last?.sculpt.base??'sphere',last);requestRender();
+  const opening=models.find(model=>model.id===requested)??models.at(-1);
+  load(opening?.sculpt.base??'sphere',opening);
+  if(params.get('mode')==='motion'){$('mode').value='motion';updateMode();}
+  requestRender();
   return {requestRender,close};
 }

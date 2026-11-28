@@ -6,14 +6,14 @@ import {clearLocalMap,writeLocalMap} from './map-storage.js';
 import * as T from 'three';
 import {shouldKeepArenaAsset} from './arena-map-pieces.js';
 import {tiledBox,transformUVs,decorPrimitiveGeometry,rampGeometry} from './texture-geometry.js';
-import {terrainGeometry,applyTerrainProjection,terrainCollider,terrainVegetation,terrainInstanceBoxes,disposeVegetation,sculptTerrain,normalizeTerrain,resizeTerrain} from './terrain-edit.js';
+import {terrainGeometry,reducedTerrainGeometry,applyTerrainProjection,terrainCollider,terrainVegetation,terrainInstanceBoxes,disposeVegetation,sculptTerrain,normalizeTerrain,resizeTerrain} from './terrain-edit.js';
 import {applyMechanism} from './model-hinge.js';
 import {boxCollider,colliderFor} from './physics.js';
 import {createModelUnitGeometry,createModelMaterial,modelCollisionZones,modelCollisionGeometry,disposeModelMaterial,createModelPartGeometry,createModelPartMaterial,modelBounds} from './model-pack.js';
 import {mapCode,maxSyncedHinges} from './cloud-link.js';
 import {parseMap,makePiece,snapPlacement,maxPieces,maxMapBytes,storageKey,downloadMap} from './map-format.js';
 
-export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,defaultObjects}){
+export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerrainDetail=()=>false,defaultObjects}){
   const builtBoxes=arena.boxes.slice();
   const replaceableMeshes=new Set(builtBoxes.filter(box=>box.half&&box.mesh?.isObject3D).map(box=>box.mesh));
   const group=new T.Group();scene.add(group);
@@ -77,7 +77,8 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,defaultO
       for(const mesh of row.mesh.children){mesh.geometry.dispose();disposeModelMaterial(mesh.material);}
       return;
     }
-    row.mesh.geometry.dispose();
+    (row.fullGeometry??row.mesh.geometry).dispose();
+    row.lowGeometry?.dispose();
     if(row.vegetation)disposeVegetation(row.vegetation);
     if(row.custom){row.ownTexture?.materials.delete(row.mesh.material);if(row.model)disposeModelMaterial(row.mesh.material);else row.mesh.material.dispose();}
   }
@@ -323,12 +324,19 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,defaultO
     if(piece.terrain.projection==='regolith')mesh.castShadow=false;
     const vegetation=terrainVegetation(piece);
     if(vegetation)mesh.add(vegetation);
-    return {mesh,collider:terrainCollider(piece,mesh),custom,ownTexture,vegetation};
+    return {mesh,collider:terrainCollider(piece,mesh),custom,ownTexture,vegetation,fullGeometry:geometry};
   }
   function refreshMaterials(){
     for(const row of meshRows){
       const model=map?.pieces[row.mesh.userData.mapIndex];
-      if(!model||row.ownTexture||row.model)continue;
+      if(!model)continue;
+      if(row.fullGeometry&&model.terrain?.projection==='regolith'&&model.terrain.detail>128&&Math.min(model.w,model.d)>=128){
+        if(lowTerrainDetail()){
+          row.lowGeometry??=transformUVs(reducedTerrainGeometry(model,128),model);
+          row.mesh.geometry=row.lowGeometry;
+        }else row.mesh.geometry=row.fullGeometry;
+      }
+      if(row.ownTexture||row.model)continue;
       const base=arena.mapMaterial(model.material,getLevel());
       if(!row.custom)row.mesh.material=base;
       else if(row.mesh.material.map!==base.map){

@@ -283,7 +283,7 @@ export function createCloudClient({onStatus=()=>{},onPose=()=>{},onPeer=()=>{},o
     }
     if(socket&&socket.readyState===0&&time-startedAt>10_000){closeSocket();retry(1006);}
     networkStats.bufferedBytes=socket?.bufferedAmount??0;
-    const interval=role==='pc'?spectatorInterval:playerInterval;
+    const interval=role==='pc'?spectatorInterval:adaptive&&senders.size===1?50:playerInterval;
     if(!data||!role||socket?.readyState!==1||networkStats.bufferedBytes>4096||time-openedAt<(role==='vr'?hostProbe:350)||time-lastSend<interval)return false;
     if(role==='player'){
       const active=peerPoses().filter(p=>p.role==='player');

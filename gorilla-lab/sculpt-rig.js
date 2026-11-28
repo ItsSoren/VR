@@ -47,12 +47,13 @@ export function sculptRig(data){
     return new T.Line3(from,pivots[i]);
   });
   const pos=geometry.attributes.position,indices=[],weights=[];
+  const blend=4.6-4*(data.skinBlend??.5);
   const point=new T.Vector3(),near=new T.Vector3();
   for(let i=0;i<pos.count;i++){
     point.fromBufferAttribute(pos,i);
     const selected=segments.map((segment,j)=>[j,(segment.distanceSq()<1e-10?segment.end:segment.closestPointToPoint(point,true,near)).distanceToSquared(point)])
       .sort((a,b)=>a[1]-b[1]).slice(0,4);
-    const strength=selected.map(([,dist])=>1/(.0018+dist)**2.6);
+    const strength=selected.map(([,dist])=>1/(.0018+dist)**blend);
     const total=strength.reduce((a,b)=>a+b,0);
     for(let j=0;j<4;j++){indices.push(selected[j][0]);weights.push(strength[j]/total);}
   }

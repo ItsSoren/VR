@@ -863,3 +863,30 @@ test('a sculpt handoff places the saved entity in the map and keeps its preview 
   assert.ok(visibleMesh);
   assert.ok(visibleMesh.getWorldPosition(new Vector3()).distanceTo(new Vector3(2,.4,-2))<1e-6);
 });
+
+test('ground creatures land from twenty metres and resume patrolling a heightfield',async()=>{
+  const {createEntitySimulation}=await import('../gorilla-lab/creature-runtime.js');
+  const {normalizeEntities}=await import('../gorilla-lab/entity-format.js');
+  const [ground,flying]=normalizeEntities([
+    {x:-64,y:20,z:-64,route:[{x:-59,y:18,z:-64}]},
+    {x:-64,y:20,z:-62,flying:true,route:[{x:-64,y:23,z:-62}]},
+  ]);
+  const sim=createEntitySimulation();
+  sim.set([ground,flying]);
+  const terrain={heightfield:true,xMin:-100,xMax:100,zMin:-100,zMax:100,height:()=>0};
+  for(let i=0;i<80;i++)sim.update(.067,[],[terrain]);
+  assert.equal(sim.poses[0].y,0);
+  assert.ok(sim.poses[0].x>-62);
+  assert.ok(sim.poses[1].y>22);
+});
+
+test('low-detail terrain geometry reduces render triangles without changing the collider',async()=>{
+  const {terrainGeometry,reducedTerrainGeometry,terrainCollider}=await import('../gorilla-lab/terrain-edit.js');
+  const piece={x:0,y:0,z:0,w:512,d:512,terrain:{detail:256,amplitude:0,seed:7}};
+  const full=terrainGeometry(piece),reduced=reducedTerrainGeometry(piece,128);
+  assert.equal(full.index.count,256*256*6);
+  assert.equal(reduced.index.count,full.index.count/4);
+  assert.equal(piece.terrain.detail,256);
+  assert.equal(terrainCollider(piece,{geometry:reduced}).height(-64,-64),0);
+  full.dispose();reduced.dispose();
+});

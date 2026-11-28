@@ -40,6 +40,7 @@ export function normalizeSculpt(raw){
       duration:bounded(frame?.duration,.08,2,.35),
       pose:sculptJoints.map((_,j)=>[0,1,2].map(axis=>bounded(frame?.pose?.[j]?.[axis],-180,180))),
     }))),
+    ...(Number.isFinite(raw.skinBlend)?{skinBlend:bounded(raw.skinBlend,0,1,.5)}:{}),
     contact:raw.contact==='animate'?'animate':'kill',
   };
 }

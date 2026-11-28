@@ -41,8 +41,8 @@ function createEntityQueries(){
     }
     return false;
   }
-  function floor(x,y,z,boxes){
-    from.set(x,y+.38,z);to.set(x,y-.56,z);
+  function floor(x,y,z,boxes,drop=.56){
+    from.set(x,y+.38,z);to.set(x,y-drop,z);
     let highest=-Infinity;
     for(const box of boxes){
       if(box.heightfield){
@@ -66,7 +66,7 @@ export function createEntitySimulation(onCapture=()=>{}){
   function set(definitions){
     entities.length=0;protectedPlayers.clear();accumulator=time=0;
     for(const p of definitions)entities.push({id:p.id,definition:p,x:p.x,y:p.y,z:p.z,yaw:p.yaw*Math.PI/180,
-      waypoint:0,state:entityState.patrol,holdUntil:0,searchUntil:0,lookAt:0,seen:null,memory:null,caught:0,captureSeq:0,strike:null});
+      waypoint:0,state:entityState.patrol,holdUntil:0,searchUntil:0,lookAt:0,seen:null,memory:null,caught:0,captureSeq:0,strike:null,fallSpeed:0,avoid:0});
   }
   function targetVisible(e,p,boxes,radius,peripheral){
     const horizontal=distance(e,p);
@@ -76,18 +76,28 @@ export function createEntitySimulation(onCapture=()=>{}){
     return !query.blocked(eyes,target,boxes);
   }
   function move(e,goal,boxes,velocity){
+    const vertical=e.definition.flying?Math.max(-1,Math.min(1,((goal.y??e.y)-e.y)/.65)):0;
     const gap=distance(e,goal);
-    if(gap<.015)return;
+    if(gap<.015){
+      if(vertical){
+        eyes.set(e.x,e.y+.64,e.z);next.copy(eyes);next.y+=vertical*velocity*tick;
+        if(!query.blocked(eyes,next,boxes,.21))e.y=next.y-.64;
+      }
+      return;
+    }
     const heading=face(goal.x-e.x,goal.z-e.z);
     const length=Math.min(gap,velocity*tick);
     eyes.set(e.x,e.y+.64,e.z);
-    for(const offset of [0,.56,-.56,1.08,-1.08]){
+    const side=e.avoid||1;
+    for(const offset of [0,.56*side,1.08*side,1.52*side,-.56*side,-1.08*side,-1.52*side]){
       direction.set(0,0,-1).applyAxisAngle(yAxis,heading+offset);
       next.copy(eyes).addScaledVector(direction,length);
+      next.y+=vertical*velocity*tick;
       if(query.blocked(eyes,next,boxes,.21))continue;
-      const floor=query.floor(next.x,e.y,next.z,boxes);
+      const floor=e.definition.flying?next.y-.64:query.floor(next.x,e.y,next.z,boxes);
       if(!Number.isFinite(floor))continue;
       e.x=next.x;e.y=floor;e.z=next.z;
+      if(offset)e.avoid=Math.sign(offset);
       e.yaw+=turn(e.yaw,heading+offset)*.43;
       return;
     }
@@ -95,6 +105,17 @@ export function createEntitySimulation(onCapture=()=>{}){
   }
   function step(e,players,boxes){
     const {definition:d}=e;
+    if(!d.flying){
+      e.fallSpeed=Math.min(24,e.fallSpeed+9.81*tick);
+      const depth=e.fallSpeed*tick;
+      const floor=query.floor(e.x,e.y,e.z,boxes,Math.max(.065,depth));
+      if(Number.isFinite(floor)){e.y=floor;e.fallSpeed=0;}
+      else{
+        e.y-=depth;
+        if(e.y<d.y-60){e.x=d.x;e.y=d.y;e.z=d.z;e.fallSpeed=0;}
+        return;
+      }
+    }
     if(e.strike&&time>=e.strike.time){
       const player=players.find(candidate=>candidate.id===e.strike.id);
       e.strike=null;
@@ -148,7 +169,7 @@ export function createEntitySimulation(onCapture=()=>{}){
       if(d.route.length)e.waypoint=d.route.reduce((nearest,p,i)=>distance(e,p)<distance(e,d.route[nearest])?i:nearest,0);
     }
     const point=d.route[e.waypoint]??d;
-    if(distance(e,point)<.26){
+    if(distance(e,point)<.26&&(!d.flying||Math.abs(e.y-point.y)<.26)){
       if(d.route.length>1)e.waypoint=(e.waypoint+1)%d.route.length;
       else e.yaw+=.6*tick;
     }else move(e,point,boxes,d.speed);

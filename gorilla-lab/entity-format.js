@@ -29,6 +29,7 @@ export function normalizeEntities(input){
       ...(hex(entry.fur)?{fur:entry.fur.toLowerCase()}:{}),
       ...(hex(entry.face)?{face:entry.face.toLowerCase()}:{}),
       ...(sculpt?{sculpt,...(typeof entry.sculptId==='string'?{sculptId:entry.sculptId.slice(0,64)}:{})}:{}),
+      ...(entry.flying===true?{flying:true}:{}),
       yaw:finite(entry.yaw,-360,360,0),
       speed:finite(entry.speed,.5,4,1.65), sight:finite(entry.sight,2,20,10),
       route:(Array.isArray(entry.route)?entry.route:[]).slice(0,maxPatrolPoints).filter(coordinates).map(point),
