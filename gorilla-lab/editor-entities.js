@@ -50,6 +50,7 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
   container.append(make('h3','Créatures de la carte'),desc,list,actions,form,route,message);
   const definitions=()=>getMap()?.entities??[];
   const current=()=>definitions()[selected];
+  const routeLimit=d=>d?.look==='larry'?24:maxPatrolPoints;
   function commit(change){
     remember();change();
     const map=getMap();
@@ -98,7 +99,7 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
   const fields={};
   function input(key,label,type,min,max,step){
     const row=make('label',label+' '),element=make(type==='look'?'select':'input');
-    if(type==='look')for(const value of creatureLooks)element.add(new Option(value==='vigie'?'Vigie':'Sentinelle',value));
+    if(type==='look')for(const value of creatureLooks)element.add(new Option(value==='vigie'?'Vigie':value==='larry'?'Big Larry':'Sentinelle',value));
     else{
       element.type=type;
       if(type==='number')Object.assign(element,{min,max,step});
@@ -158,8 +159,8 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
     list.value=data.length?String(selected):'';
     const d=current();
     add.disabled=data.length>=maxMapEntities;drop.disabled=place.disabled=!d;
-    if(!pendingSculpt&&(!d||placement==='route'&&d.route.length>=maxPatrolPoints))placement=null;
-    waypoint.disabled=!d||d.route.length>=maxPatrolPoints;
+    if(!pendingSculpt&&(!d||placement==='route'&&d.route.length>=routeLimit(d)))placement=null;
+    waypoint.disabled=!d||d.route.length>=routeLimit(d);
     cancel.hidden=!pendingSculpt&&!placement;
     place.setAttribute('aria-pressed',String(placement==='spawn'));
     waypoint.setAttribute('aria-pressed',String(placement==='route'));
@@ -185,7 +186,7 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
     }
     message.textContent=pendingSculpt?'Clique sur un sol pour placer « '+pendingSculpt.name+' ».':placement==='spawn'?'Clique au sol pour placer la créature.':
       placement==='route'?'Clique au sol pour ajouter des points. Reclique sur Tracer la patrouille pour terminer.':
-      d?d.route.length+' / '+maxPatrolPoints+' points':'';
+      d?d.route.length+' / '+routeLimit(d)+' points':'';
     drawRoute(d);
   }
   window.addEventListener('storage',event=>{if(event.key===sculptStorage){library=readSculpts(localStorage);refresh();}});

@@ -1,3 +1,4 @@
+import {larryClips,larryBuffer} from './larry-audio.js';
 import {surfaceSounds,ambientSounds} from './map-audio-format.js';
 
 const tau=Math.PI*2;
@@ -66,6 +67,7 @@ function makeAmbience(context,id,variant){
   return result;
 }
 export function synthesizeMapSound(context,id){
+  if(Object.hasOwn(larryClips,id))return larryBuffer(context,id);
   if(Object.hasOwn(surfaceSounds,id))return Array.from({length:3},(_,i)=>makeImpact(context,id,i));
   if(Object.hasOwn(ambientSounds,id))return Array.from({length:3},(_,i)=>makeAmbience(context,id,i));
   return null;

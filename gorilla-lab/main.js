@@ -1,3 +1,5 @@
+import {blackwaterLab} from './blackwater-lab.js';
+import {createLarryAudio} from './larry-audio.js';
 import {createEntitySimulation} from './creature-runtime.js';
 import {createEntityVisuals} from './creature-visuals.js';
 import {entityExercise} from './entity-format.js';
@@ -88,7 +90,7 @@ try{
   const saved=Number(localStorage.getItem('gorilla-lab-step-volume'));
   if(Number.isInteger(saved)&&saved>=1&&saved<=10)settings.stepVolume=saved;
 }catch{}
-const steps=createStepSound(),mapAudio=createMapAudio(()=>steps.context);
+const steps=createStepSound(),mapAudio=createMapAudio(()=>steps.context),larryAudio=createLarryAudio(mapAudio);
 const heldItems=createHeldItems(scene,()=>steps.context,showGameHint,renderer);
 const phoneUI=createPhoneUI(scene,renderer,showGameHint,hand=>pulseHand(hand,.19,24),sendPhonePhoto,togglePhonePower,()=>avatarHead);
 const micOption=document.querySelector('#radio-monitor');
@@ -815,8 +817,8 @@ function spawnPlacedModels(){
   }
 }
 const entityVisuals=createEntityVisuals(scene);
-let activeEntityDefinitions,entityAuthority,pendingCreatureCapture=false;
-const creatureSimulation=createEntitySimulation(player=>{if(player.id===0)pendingCreatureCapture=true;});
+let activeEntityDefinitions,entityAuthority,pendingCreatureCapture=null,larryResetAt=0;
+const creatureSimulation=createEntitySimulation((player,entity)=>{if(player.id===0)pendingCreatureCapture=entity;});
 const localCreaturePlayer={id:0,x:0,y:0,z:0};
 maps=connectMaps({scene,arena,boot,onReset:angle=>{
   cancelSphereBenchmark('carte changée');
@@ -846,7 +848,7 @@ maps=connectMaps({scene,arena,boot,onReset:angle=>{
 const spectator=addSpectator({scene,localColor:avatarColor,currentMap:()=>maps.signature||'arena-r25-'+arena.hillSeed,
   seedArena:seed=>arena.setHillSeed(seed),
   acceptPhoto:receivePhonePhoto,onReplicaRemove:mesh=>phoneUI.remove(mesh),
-  onEntityCapture:()=>{pendingCreatureCapture=true;},
+  onEntityCapture:entity=>{pendingCreatureCapture=entity;},
   onRoomMap:(value,expected,active,progress,signal)=>maps.loadRoomMap(value,candidate=>{
     const signature=candidate?'custom-'+mapCode(JSON.stringify(candidate)):'arena-r25-'+arena.hillSeed;
     return active()&&mapCode(signature)===expected;
@@ -1956,6 +1958,7 @@ let startingMap=true;
 async function restoreStartingMap(){
   try{
     if(mapQuery.has('map'))await maps.loadURL(mapQuery.get('map'));
+    else if(mapQuery.get('exercise')==='blackwater')maps.load(blackwaterLab());
     else if(mapQuery.get('exercise')==='entites')maps.load(entityExercise());
     else if(mapQuery.get('exercise')==='appuis')maps.load(thinSurfaceCourse());
     else if(mapQuery.get('exercise')==='boules')maps.load(sphereTestCourse());
@@ -2080,14 +2083,23 @@ renderer.setAnimationLoop((time,frame)=>{
     activeEntityDefinitions=maps.entities;
     entityVisuals.set(activeEntityDefinitions??[]);
     creatureSimulation.set(activeEntityDefinitions??[]);
-    pendingCreatureCapture=false;
+    pendingCreatureCapture=null;larryResetAt=0;larryAudio.reset();
   }
   const authority=!spectator.role||spectator.role==='vr';
   if(authority!==entityAuthority){
     entityAuthority=authority;creatureSimulation.set(activeEntityDefinitions??[]);
   }
   if(pendingCreatureCapture){
-    pendingCreatureCapture=false;
+    const hit=pendingCreatureCapture;
+    pendingCreatureCapture=null;
+    if(activeEntityDefinitions?.some(d=>d.id===hit.id&&d.look==='larry')){
+      larryAudio.scream({x:hit.x,y:hit.y+.85,z:hit.z});
+      larryResetAt=time+680;
+      showGameHint('BIG LARRY');
+    }else larryResetAt=time;
+  }
+  if(larryResetAt&&time>=larryResetAt){
+    larryResetAt=0;
     resetPlayer();
     showGameHint('La créature t’a attrapé · retour au départ');
   }
@@ -2211,7 +2223,7 @@ renderer.setAnimationLoop((time,frame)=>{
     flatFiring:blasterTrigger.held||keys.has('KeyJ'),
   });
   if(authority&&activeEntityDefinitions?.length){
-    localCreaturePlayer.x=worldHead.x;localCreaturePlayer.y=worldHead.y;localCreaturePlayer.z=worldHead.z;
+    localCreaturePlayer.yaw=bodyYaw;localCreaturePlayer.x=worldHead.x;localCreaturePlayer.y=worldHead.y;localCreaturePlayer.z=worldHead.z;
     const players=spectator.role==='vr'?[localCreaturePlayer,...spectator.entityPlayers()]:[localCreaturePlayer];
     if(spectator.role||!menu)creatureSimulation.update(inputDt,players,arena.boxes);
   }
@@ -2258,7 +2270,11 @@ renderer.setAnimationLoop((time,frame)=>{
     }
   }
   heldItems.update(inputDt,arena.boxes,beamObjectBoxes);
-  if(activeEntityDefinitions?.length)entityVisuals.draw(authority?creatureSimulation.poses:spectator.entityPoses(),inputDt,arena.boxes,beamObjectBoxes);
+  if(activeEntityDefinitions?.length){
+    const poses=authority?creatureSimulation.poses:spectator.entityPoses();
+    entityVisuals.draw(poses,inputDt,arena.boxes,beamObjectBoxes);
+    larryAudio.update(poses,activeEntityDefinitions,time);
+  }
   actions.clear();
   const debugStart=performance.now();
   debugView.update({settings,boxes:activeBoxes,bodies:remoteWorld?(settings.debugHitboxes?replicaBlockers():noBodies):objects,hands,locomotion,velocity,

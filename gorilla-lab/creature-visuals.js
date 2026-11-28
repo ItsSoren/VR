@@ -116,6 +116,7 @@ export function createEntityVisuals(scene){
   const models=new Map(),looks=new Map(),geometryCache=new Map();
   const bodyMaterial=new T.MeshLambertMaterial({vertexColors:true});
   const lenses=[new T.MeshBasicMaterial({color:'#701516',toneMapped:false}),new T.MeshBasicMaterial({color:'#ce352d',toneMapped:false})];
+  const larryEyes=new T.MeshBasicMaterial({color:'#e9ead5',toneMapped:false});
   const beams=[beamMaterial(.034),beamMaterial(.056)];
   const lensGeometry=new T.SphereGeometry(.013,10,7);
   const source=new T.Vector3(),end=new T.Vector3(),hit=new T.Vector3(),normal=new T.Vector3(),direction=new T.Vector3();
@@ -155,7 +156,13 @@ export function createEntityVisuals(scene){
       return {sign,shoulder,elbow,hip};
     });
     root.position.set(p.x,p.y,p.z);root.rotation.y=p.yaw;scene.add(root);
-    return {root,head,eyes,limbs,stride:0,gait:0,nextRay:0};
+    if(definition?.look==='larry'){
+      for(const {beam,patch} of eyes){beam.visible=false;patch.visible=false;}
+      head.scale.set(1.14,1.12,1.15);
+      for(const {shoulder} of limbs)shoulder.scale.y=1.23;
+      for(const child of root.children)if(child.isMesh)child.scale.set(1.16,1.10,1.19);
+    }
+    return {root,head,eyes,limbs,larry:definition?.look==='larry',stride:0,gait:0,nextRay:0};
   }
   function project({root,head,eyes}){
     root.updateMatrixWorld();
@@ -238,13 +245,16 @@ export function createEntityVisuals(scene){
       const lookPitch=(search?.055:.034)*Math.sin(scan*.73-.7)-(alert?.028:0);
       head.rotation.y+=(lookYaw-head.rotation.y)*neckBlend;
       head.rotation.x+=(lookPitch-head.rotation.x)*neckBlend;
+      const lunge=art.larry&&p.state===entityState.caught;
+      root.scale.setScalar(lunge?1.26:1);
+      if(lunge)head.rotation.x=-.22;
       for(const {sign,shoulder,elbow,hip} of limbs){
-        shoulder.rotation.set(.22+sign*swing,0,sign*(.13+.08*Math.sin(art.stride-.6)*art.gait*2));
+        shoulder.rotation.set(lunge?1.20:.22+sign*swing,0,sign*(.13+.08*Math.sin(art.stride-.6)*art.gait*2));
         elbow.rotation.x=.20+Math.max(0,sign*swing)*.52;
         hip.rotation.x=.05-swing*sign*.59;
       }
-      for(const {lens,beam} of eyes){lens.material=lenses[alert];beam.material=beams[alert];beam.visible=animate;}
-      if(animate&&time>=art.nextRay){
+      for(const {lens,beam} of eyes){lens.material=art.larry?larryEyes:lenses[alert];beam.material=beams[alert];beam.visible=animate&&!art.larry;}
+      if(animate&&!art.larry&&time>=art.nextRay){
         project(art);
         art.nextRay=time+.045;
       }

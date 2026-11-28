@@ -890,3 +890,37 @@ test('low-detail terrain geometry reduces render triangles without changing the 
   assert.equal(terrainCollider(piece,{geometry:reduced}).height(-64,-64),0);
   full.dispose();reduced.dispose();
 });
+
+test('Blackwater imports and Larry completes a four-deck patrol on its solid geometry',async()=>{
+  const {blackwaterLab}=await import('../gorilla-lab/blackwater-lab.js');
+  const {createEntitySimulation}=await import('../gorilla-lab/creature-runtime.js');
+  const map=parseMap(JSON.stringify(blackwaterLab()));
+  assert.equal(map.entities[0].look,'larry');
+  assert.equal(map.soundZones.length,4);
+  const boxes=map.pieces.filter(p=>p.solid).map(p=>({position:new Vector3(p.x,p.y,p.z),
+    half:new Vector3(p.w/2,p.h/2,p.d/2),quaternion:new Quaternion()}));
+  const sim=createEntitySimulation(),reached=new Set(),decks=new Set();
+  sim.set(map.entities);
+  for(let i=0;i<1850;i++){
+    sim.update(.067,[],boxes);
+    const {waypoint,y}=sim.poses[0];
+    reached.add(waypoint);
+    if(Math.abs(y/4-Math.round(y/4))<.001)decks.add(Math.round(y));
+  }
+  assert.deepEqual([...decks].sort((a,b)=>a-b),[-12,-8,-4,0]);
+  assert.equal(reached.size,map.entities[0].route.length);
+});
+
+test('Larry waits when watched at range and gives chase when the player turns away',async()=>{
+  const {createEntitySimulation,entityState}=await import('../gorilla-lab/creature-runtime.js');
+  const captures=[];
+  const sim=createEntitySimulation(player=>captures.push(player.id));
+  sim.set([{id:1,x:0,y:0,z:0,yaw:0,sight:13,speed:2,look:'larry',route:[]}]);
+  const player={id:8,x:0,y:1,z:-4,yaw:Math.PI};
+  const boxes=[{heightfield:true,xMin:-10,xMax:10,zMin:-10,zMax:10,height:()=>0}];
+  for(let i=0;i<3;i++)sim.update(.067,[player],boxes);
+  assert.equal(sim.poses[0].state,entityState.patrol);
+  player.yaw=0;
+  for(let i=0;i<45;i++)sim.update(.067,[player],boxes);
+  assert.deepEqual(captures,[8]);
+});

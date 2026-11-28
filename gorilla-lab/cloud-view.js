@@ -187,7 +187,7 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
       for(const entity of pose.entities){
         if(entity.caught!==client.id||!entity.captureSeq||seenCaptures.get(entity.id)===entity.captureSeq)continue;
         seenCaptures.set(entity.id,entity.captureSeq);
-        if(!initial&&client.role==='player')onEntityCapture?.();
+        if(!initial&&client.role==='player')onEntityCapture?.(entity);
       }
       entityReplicas.receive(pose.entities,pose.time,pose.arrival);
     }

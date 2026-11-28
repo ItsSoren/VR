@@ -1,3 +1,4 @@
+import {blackwaterLab} from './blackwater-lab.js';
 import {createScreenBloom} from './hdr-bloom.js';
 import {environmentPreset,environmentPresets,maxSkyFileBytes,normalizeEnvironment} from './map-environment.js';
 import {readLocalMap,writeLocalMap} from './map-storage.js';
@@ -29,8 +30,9 @@ const $ = id => document.getElementById(id);
 const fields = ['name', 'x', 'y', 'z', 'w', 'h', 'd', 'pitch', 'yaw', 'roll', 'material', 'color', 'grip', 'gravity', 'bounce', 'solid'];
 const uvFields=['uvScale','uvRotation','uvOffsetX','uvOffsetY'];
 const toolButtons = [...document.querySelectorAll('.tool')];
-const entityDemo=new URLSearchParams(location.search).get('exercise')==='entites';
-const draftKey=entityDemo?'gorilla-lab-entity-exercise-draft':'gorilla-lab-editor-draft';
+const exercise=new URLSearchParams(location.search).get('exercise');
+const entityDemo=exercise==='entites';
+const draftKey=exercise==='blackwater'?'gorilla-lab-blackwater-draft':entityDemo?'gorilla-lab-entity-exercise-draft':'gorilla-lab-editor-draft';
 const modelPack = readModelPack(localStorage);
 const builtinModelLibrary=createBuiltinModelTemplates();
 const modelLibrary=[...new Map([...builtinModelLibrary,...modelPack.models.filter(model=>model.kind!=='avatar')].map(model=>[model.id,model])).values()].filter(model=>model.parts.length);
@@ -2408,6 +2410,7 @@ for(const canvas of [screen,plan])canvas.addEventListener('pointermove',event=>{
   $('debug-stats').textContent='X '+point.x.toFixed(2)+' · Y '+point.y.toFixed(2)+' · Z '+point.z.toFixed(2)+' m · '+map.pieces.length+' éléments';
 });
 async function startEditor(){
+if(exercise==='blackwater')map=parseMap(blackwaterLab());
 if(entityDemo)map=parseMap(entityExercise());
 try {
   const draft = await readLocalMap(draftKey);

@@ -1,14 +1,15 @@
 import {normalizeSculpt} from './sculpt-format.js';
 
 export const maxMapEntities=16, maxPatrolPoints=12;
-export const creatureLooks=['sentinelle','vigie'];
+export const creatureLooks=['sentinelle','vigie','larry'];
 const palettes={
   sentinelle:{fur:'#302c42',face:'#aaa398'},
+  larry:{fur:'#262727',face:'#766d60'},
   vigie:{fur:'#333d34',face:'#888974'},
 };
 const hex=value=>typeof value==='string'&&/^#[0-9a-f]{6}$/i.test(value);
 export function creaturePalette(entity){
-  const base=palettes[entity?.look==='vigie'?'vigie':'sentinelle'];
+  const base=palettes[creatureLooks.includes(entity?.look)?entity.look:'sentinelle'];
   return {fur:entity?.fur??base.fur,face:entity?.face??base.face};
 }
 const finite=(n,min,max,fallback)=>Number.isFinite(n)?Math.max(min,Math.min(max,n)):fallback;
@@ -32,7 +33,7 @@ export function normalizeEntities(input){
       ...(entry.flying===true?{flying:true}:{}),
       yaw:finite(entry.yaw,-360,360,0),
       speed:finite(entry.speed,.5,4,1.65), sight:finite(entry.sight,2,20,10),
-      route:(Array.isArray(entry.route)?entry.route:[]).slice(0,maxPatrolPoints).filter(coordinates).map(point),
+      route:(Array.isArray(entry.route)?entry.route:[]).slice(0,entry.look==='larry'?24:maxPatrolPoints).filter(coordinates).map(point),
     });
     if(entities.length===maxMapEntities)break;
   }

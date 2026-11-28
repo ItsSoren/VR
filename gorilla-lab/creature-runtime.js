@@ -136,6 +136,11 @@ export function createEntitySimulation(onCapture=()=>{}){
           min=range;closest=p;
         }
       }
+      if(d.look==='larry'&&closest&&e.state!==entityState.chase){
+        const angle=face(e.x-closest.x,e.z-closest.z);
+        const watched=Math.abs(turn(closest.yaw??angle,angle))<.90;
+        if(min>(watched?2.25:6.5))closest=null;
+      }
       e.seen=closest?.id??null;
     }
     const seen=e.seen===null?null:players.find(p=>p.id===e.seen);
@@ -148,7 +153,7 @@ export function createEntitySimulation(onCapture=()=>{}){
         const duration=d.sculpt?.clips[3].reduce((sum,frame)=>sum+frame.duration,0)||1.25;
         e.holdUntil=time+duration;
         protectedPlayers.set(seen.id,time+duration+1.75);
-        if(kills&&d.sculpt?.clips[3].length)e.strike={id:seen.id,time:time+Math.min(1,duration*.55)};
+        if(kills&&d.look!=='larry'&&d.sculpt?.clips[3].length)e.strike={id:seen.id,time:time+Math.min(1,duration*.55)};
         else if(kills){
           e.caught=seen.id;e.captureSeq=e.captureSeq%999+1;
           onCapture(seen,e);
@@ -169,8 +174,12 @@ export function createEntitySimulation(onCapture=()=>{}){
       if(d.route.length)e.waypoint=d.route.reduce((nearest,p,i)=>distance(e,p)<distance(e,d.route[nearest])?i:nearest,0);
     }
     const point=d.route[e.waypoint]??d;
+    if(d.look==='larry'&&e.pauseUntil>time)return;
     if(distance(e,point)<.26&&(!d.flying||Math.abs(e.y-point.y)<.26)){
-      if(d.route.length>1)e.waypoint=(e.waypoint+1)%d.route.length;
+      if(d.route.length>1){
+        if(d.look==='larry'&&e.waypoint%3===0)e.pauseUntil=time+1.3+(e.waypoint%5)*.55;
+        e.waypoint=(e.waypoint+1)%d.route.length;
+      }
       else e.yaw+=.6*tick;
     }else move(e,point,boxes,d.speed);
   }
