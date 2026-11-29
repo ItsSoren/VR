@@ -42,6 +42,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
         </div>
         <select data-ui="mode" hidden><option value="sculpt">Sculpture</option><option value="motion">Squelette</option><option value="animation">Animations</option><option value="textures">Textures</option></select>
         <label data-ui="preset-label">Modèle de départ <select data-ui="preset"><option value="">Choisir un modèle à copier</option><option value="sentinelle">Sentinelle</option><option value="vigie">Vigie</option><option value="larry">Big Larry</option></select></label>
+        <label><input data-ui="work-light" type="checkbox" checked> Éclairage de travail</label>
         <div data-ui="sculpt">
           <label>Rayon <input data-ui="radius" type="range" min="8" max="160" step="1" value="52"></label>
           <label data-ui="spacing-label" hidden>Taille des ar&ecirc;tes <input data-ui="spacing" type="range" min="3" max="34" step="1" value="11"><span data-ui="spacing-value">11 px</span></label>
@@ -100,7 +101,19 @@ export function openEntitySculptor({canvas,renderer,onClose}){
   const controls=new OrbitControls(camera,canvas);controls.target.set(0,.65,0);
   controls.mouseButtons={LEFT:null,MIDDLE:T.MOUSE.PAN,RIGHT:T.MOUSE.ROTATE};
   const sky=new T.HemisphereLight('#e5f0ff','#5c3d46',2.1),light=new T.DirectionalLight('#fff0e0',2.7);
-  light.position.set(-2,4,-3);scene.add(sky,light,new T.GridHelper(6,24,'#758698','#344250'));
+  const fill=new T.DirectionalLight('#eef5ff',0);
+  light.position.set(-2,4,-3);
+  scene.add(sky,light,fill,new T.GridHelper(6,24,'#758698','#344250'));
+  function applyWorkLight(){
+    const enabled=$('work-light').checked;
+    scene.background.set(enabled?'#344350':'#182029');
+    sky.color.set(enabled?'#f1f6ff':'#e5f0ff');
+    sky.groundColor.set(enabled?'#c3c9d5':'#5c3d46');
+    sky.intensity=enabled?3.2:2.1;
+    fill.intensity=enabled?2.7:0;
+  }
+  applyWorkLight();
+  $('work-light').onchange=()=>{applyWorkLight();requestRender();};
   const material=new T.MeshStandardMaterial({color:'#62566b',roughness:.84,side:T.DoubleSide});
   const brushMesh=new T.Mesh(new T.RingGeometry(.978,1,44),new T.MeshBasicMaterial({color:'#d0f1ff',side:T.DoubleSide,depthTest:false,depthWrite:false,transparent:true,opacity:.8}));
   brushMesh.renderOrder=4;
@@ -591,6 +604,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
       else guideLine.geometry.setAttribute('position',new T.Float32BufferAttribute(lines,3));
       guideLine.frustumCulled=false;
     }
+    if(fill.intensity)camera.getWorldDirection(fill.position).multiplyScalar(-4);
     renderer.render(scene,camera);
     if(started!==null)requestRender();
   }
