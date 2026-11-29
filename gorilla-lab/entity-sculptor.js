@@ -1,3 +1,4 @@
+import {sculptBrushAxes} from './sculpt-surface-paint.js';
 import {clipDuration,keyTimes,sampleSculptClip,moveSculptKey,insertSculptKey,resizeSculptClip,fitSculptPreset,removeSculptKey,minKeyGap,maxKeyGap} from './sculpt-timeline.js';
 import {larryBuffer} from './larry-audio.js';
 import * as T from 'three';
@@ -75,7 +76,11 @@ export function openEntitySculptor({canvas,renderer,onClose}){
             <p>En dessous de 100 %, le motif se répète. Au-dessus, il est agrandi.</p>
           </div>
           <section data-ui="paint-controls" hidden>
-            <label>Outil sur le modèle <select data-ui="paint-tool"><option value="view">Observer</option><option value="paint">Peindre la zone</option><option value="erase">Effacer de la zone</option></select></label>
+            <label>Outil sur le modèle <select data-ui="paint-tool"><option value="view">Observer</option><option value="paint">Peindre la zone</option><option value="erase">Effacer de la zone</option><option value="blend">Fondre avec la texture du dessous</option></select></label>
+            <label>Forme <select data-ui="paint-shape"><option value="0">Rond</option><option value="1">Ovale</option><option value="2">Carré</option><option value="3">Losange</option></select></label>
+            <label>Orientation (°) <input data-ui="paint-angle" type="number" min="-180" max="180" step="1" value="0"></label>
+            <label>Dureté du bord <output data-ui="paint-hardness-value">35 %</output><input data-ui="paint-hardness" type="range" min="0" max="100" value="35"></label>
+            <label>Opacité du pinceau <output data-ui="paint-opacity-value">100 %</output><input data-ui="paint-opacity" type="range" min="1" max="100" value="100"></label>
             <label>Rayon du pinceau (cm) <input data-ui="paint-radius" type="number" min="1.5" max="45" step=".5" value="8"></label>
             <label><input data-ui="paint-mask" type="checkbox"> Afficher le masque de sélection</label>
           </section>
@@ -189,7 +194,11 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     new T.MeshBasicMaterial({color:'#f9bb6c',wireframe:true,depthTest:false}));
   targetMarker.renderOrder=3;targetMarker.visible=false;scene.add(targetMarker);
   const material=new T.MeshStandardMaterial({color:'#62566b',roughness:.84,side:T.DoubleSide});
-  const brushMesh=new T.Mesh(new T.RingGeometry(.978,1,44),new T.MeshBasicMaterial({color:'#d0f1ff',side:T.DoubleSide,depthTest:false,depthWrite:false,transparent:true,opacity:.8}));
+  const roundBrush=new T.RingGeometry(.978,1,44);
+  const diamondBrush=new T.RingGeometry(.978,1,4);
+  const squareBrush=new T.RingGeometry(.978,1,4).rotateZ(Math.PI/4).scale(Math.SQRT2,Math.SQRT2,1);
+  const brushShapes=[roundBrush,roundBrush,squareBrush,diamondBrush];
+  const brushMesh=new T.Mesh(roundBrush,new T.MeshBasicMaterial({color:'#d0f1ff',side:T.DoubleSide,depthTest:false,depthWrite:false,transparent:true,opacity:.8}));
   brushMesh.renderOrder=4;
   scene.add(brushMesh);brushMesh.visible=false;
   const guides=new T.Group();scene.add(guides);
@@ -480,6 +489,9 @@ export function openEntitySculptor({canvas,renderer,onClose}){
   $('motion-tab').onclick=()=>showMode('motion');
   $('animation-tab').onclick=()=>showMode('animation');
   $('textures-tab').onclick=()=>showMode('textures');
+  for(const key of ['paint-hardness','paint-opacity'])$(key).oninput=()=>{
+    $(key+'-value').value=$(key).value+' %';
+  };
   $('texture-zone').onchange=()=>updateMode();
   $('show-textures').onchange=$('paint-mask').onchange=()=>updateMode();
   $('paint-add').onclick=()=>{
@@ -796,6 +808,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
   $('undo').onclick=()=>history(undo,redo);
   $('redo').onclick=()=>history(redo,undo);
   const brushNormal=new T.Vector3(),ringNormal=new T.Vector3(0,0,1),cameraPoint=new T.Vector3();
+  const brushU=new T.Vector3(),brushV=new T.Vector3(),brushFrame=new T.Matrix4();
   function radiusAt(point){
     cameraPoint.copy(point).applyMatrix4(camera.matrixWorldInverse);
     return Math.max(.004,Number($('radius').value)*2*Math.abs(cameraPoint.z)*Math.tan(T.MathUtils.degToRad(camera.fov/2))/Math.max(canvas.clientHeight,1));
@@ -812,11 +825,21 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     if(found){
       brushNormal.copy(found.face.normal);
       brushMesh.position.copy(found.point).addScaledVector(brushNormal,.002);
-      brushMesh.quaternion.setFromUnitVectors(ringNormal,brushNormal);
-      brushMesh.scale.setScalar(radius??radiusAt(found.point));
+      const shape=radius===undefined?0:brushShape();
+      brushMesh.geometry=brushShapes[shape];
+      if(radius===undefined){
+        brushMesh.quaternion.setFromUnitVectors(ringNormal,brushNormal);
+        brushMesh.scale.setScalar(radiusAt(found.point));
+      }else{
+        sculptBrushAxes(brushNormal,brushAngle(),brushU,brushV);
+        brushMesh.quaternion.setFromRotationMatrix(brushFrame.makeBasis(brushU,brushV,brushNormal));
+        brushMesh.scale.set(radius,radius*(shape===1?.5:1),radius);
+      }
     }
     requestRender();
   }
+  const brushShape=()=>Number($('paint-shape').value);
+  const brushAngle=()=>T.MathUtils.clamp($('paint-angle').valueAsNumber||0,-180,180);
   const paintRadius=()=>T.MathUtils.clamp(($('paint-radius').valueAsNumber||8)/100,.015,.45);
   const painting=()=>$('mode').value==='textures'&&selectedPaint()&&$('paint-tool').value!=='view';
   function paintAt(found){
@@ -826,7 +849,9 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     paintStroke.last=point.clone();
     const normal=found.face.normal;
     const stamps=paintStroke.zone.stamps;
-    stamps.push([...point,...normal,radius*paintStroke.sign].map(n=>Math.round(n*1000)/1000));
+    const {shape,angle,hardness,opacity,mode}=paintStroke;
+    stamps.push([...point,...normal,radius*(mode==='erase'?-1:1),shape,hardness,opacity,angle,Number(mode==='blend')]
+      .map(n=>Math.round(n*1000)/1000));
     if(stamps.length>maxPaintStamps)stamps.shift();
     paintDirty=true;edit();
   }
@@ -914,7 +939,9 @@ export function openEntitySculptor({canvas,renderer,onClose}){
       const found=hit();
       if(!found)return;
       rememberTexture();
-      paintStroke={id:event.pointerId,zone:selectedPaint(),sign:$('paint-tool').value==='erase'?-1:1};
+      paintStroke={id:event.pointerId,zone:selectedPaint(),mode:$('paint-tool').value,
+        shape:brushShape(),angle:brushAngle(),hardness:Number($('paint-hardness').value)/100,
+        opacity:Number($('paint-opacity').value)/100,x:event.clientX,y:event.clientY};
       canvas.setPointerCapture(event.pointerId);controls.enabled=false;
       paintAt(found);cursor(found,paintRadius());return;
     }
@@ -970,10 +997,17 @@ export function openEntitySculptor({canvas,renderer,onClose}){
   const delta=new T.Vector3(),tip=new T.Vector3();
   listen(canvas,'pointermove',event=>{
     if(painting()){
+      if(paintStroke?.id===event.pointerId){
+        const {x,y}=paintStroke;
+        const steps=Math.min(22,Math.max(1,Math.ceil(Math.hypot(event.clientX-x,event.clientY-y)/5)));
+        for(let i=1;i<=steps;i++){
+          setRay(T.MathUtils.lerp(x,event.clientX,i/steps),T.MathUtils.lerp(y,event.clientY,i/steps));
+          paintAt(hit());
+        }
+        paintStroke.x=event.clientX;paintStroke.y=event.clientY;
+      }
       setRay(event.clientX,event.clientY);
-      const found=hit();
-      if(paintStroke?.id===event.pointerId)paintAt(found);
-      cursor(found,paintRadius());return;
+      cursor(hit(),paintRadius());return;
     }
     if(poseDrag?.id===event.pointerId){
       const {index,axis,from,value,translate}=poseDrag;
@@ -1058,6 +1092,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     const resources=new Set();
     scene.traverse(node=>{if(node.geometry)resources.add(node.geometry);if(node.material)resources.add(node.material);});
     resources.add(activeMaterial);resources.add(jointMaterial);
+    for(const geometry of brushShapes)resources.add(geometry);
     for(const resource of resources)resource.dispose();
     delete document.body.dataset.workspace;delete document.body.dataset.sculptPanel;
     if(wasFullscreen)document.body.classList.add('preview-fullscreen');

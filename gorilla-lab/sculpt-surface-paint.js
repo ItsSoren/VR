@@ -1,6 +1,14 @@
+import {Vector3} from 'three';
+
 const cellSize=.18;
 const cell=value=>Math.floor(value/cellSize);
 const key=(x,y,z)=>x+','+y+','+z;
+
+export function sculptBrushAxes(normal,angle,u,v){
+  u.set(0,Math.abs(normal.y)<.95?1:0,Math.abs(normal.y)<.95?0:1).cross(normal).normalize();
+  u.applyAxisAngle(normal,angle*Math.PI/180);
+  v.crossVectors(normal,u);
+}
 
 export function buildSculptPaintLayers(zones,slots){
   return zones.flatMap((zone,i)=>{
@@ -8,34 +16,56 @@ export function buildSculptPaintLayers(zones,slots){
     if(material===undefined||!zone.stamps.length)return [];
     const bins=new Map();
     for(const stamp of zone.stamps){
-      const [x,y,z,,,,size]=stamp,r=Math.abs(size);
-      for(let a=cell(x-r);a<=cell(x+r);a++){
-        for(let b=cell(y-r);b<=cell(y+r);b++){
-          for(let c=cell(z-r);c<=cell(z+r);c++){
+      const [x,y,z,nx,ny,nz,size,shape=0,hardness=1,opacity=1,angle=0,blend=0]=stamp;
+      const radius=Math.abs(size),normal=new Vector3(nx,ny,nz).normalize();
+      const u=new Vector3(),v=new Vector3();
+      sculptBrushAxes(normal,angle,u,v);
+      const event={x,y,z,radius,normal,u,v,shape,hardness,opacity,erase:size<0,blend};
+      const extent=shape===2?radius*Math.SQRT2:radius;
+      for(let a=cell(x-extent);a<=cell(x+extent);a++){
+        for(let b=cell(y-extent);b<=cell(y+extent);b++){
+          for(let c=cell(z-extent);c<=cell(z+extent);c++){
             const id=key(a,b,c);
             let list=bins.get(id);
             if(!list){list=[];bins.set(id,list);}
-            list.push(stamp);
+            list.push(event);
           }
         }
       }
     }
-    return [{material,bins}];
+    return [{index:i,material,bins}];
   });
+}
+
+function coverage(stamps,point,normal){
+  let value=0;
+  for(const event of stamps??[]){
+    const dx=point.x-event.x,dy=point.y-event.y,dz=point.z-event.z;
+    const {u,v,normal:n,radius,shape,hardness,opacity}=event;
+    if(n.dot(normal)<.23)continue;
+    const h=Math.abs(dx*u.x+dy*u.y+dz*u.z)/radius;
+    const k=Math.abs(dx*v.x+dy*v.y+dz*v.z)/radius;
+    const depth=(dx*n.x+dy*n.y+dz*n.z)/radius;
+    const planar=shape===2?Math.max(h,k):shape===3?h+k:Math.hypot(h,shape===1?k*2:k);
+    const distance=Math.hypot(planar,depth);
+    if(distance>1)continue;
+    const t=distance<=hardness?1:(1-distance)/(1-hardness);
+    const strength=opacity*t*t*(3-2*t);
+    const target=event.blend?.5:event.erase?0:1;
+    value+=(target-value)*strength;
+  }
+  return value;
+}
+
+export function sampleSculptPaint(layers,point,normal,target,offset){
+  const id=key(cell(point.x),cell(point.y),cell(point.z));
+  for(const {index,bins} of layers)target[offset+index]=coverage(bins.get(id),point,normal);
 }
 
 export function paintedSculptMaterial(layers,point,normal){
   const id=key(cell(point.x),cell(point.y),cell(point.z));
   for(let i=layers.length-1;i>=0;i--){
     const {bins,material}=layers[i];
-    const stamps=bins.get(id);
-    if(!stamps)continue;
-    for(let j=stamps.length-1;j>=0;j--){
-      const [x,y,z,nx,ny,nz,r]=stamps[j];
-      if((point.x-x)**2+(point.y-y)**2+(point.z-z)**2>r*r||normal.x*nx+normal.y*ny+normal.z*nz<.23)continue;
-      if(r>0)return material;
-      break;
-    }
+    if(coverage(bins.get(id),point,normal)>=.5)return material;
   }
-  return undefined;
 }

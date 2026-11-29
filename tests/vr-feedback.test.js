@@ -1176,3 +1176,30 @@ test('sculpt paint zones retain facing, erasure and layer order after map export
   assert.equal(paintedSculptMaterial(layers,{x:.09,y:1,z:0},front),2);
   assert.equal(paintedSculptMaterial(layers,{x:.09,y:1,z:0},back),undefined);
 });
+
+test('sculpt paint mixes independent zone weights with soft edges and shaped strokes',async()=>{
+  const {buildSculptPaintLayers,sampleSculptPaint}=await import('../gorilla-lab/sculpt-surface-paint.js');
+  const slots=new Map([[0,1],[1,2]]);
+  const zones=[{stamps:[[0,0,0,0,0,1,.2]]},{
+    stamps:[[0,0,0,0,0,1,.2,2,0,.8,0,0]],
+  }];
+  const weights=new Float32Array(4);
+  const sample=(x,y)=>{
+    weights.fill(0);
+    sampleSculptPaint(buildSculptPaintLayers(zones,slots),{x,y,z:0},{x:0,y:0,z:1},weights,0);
+    return Array.from(weights);
+  };
+  const center=sample(0,0);
+  assert.equal(center[0],1);
+  assert.ok(Math.abs(center[1]-.8)<1e-6);
+  const edge=sample(.15,.15);
+  assert.equal(edge[0],0);
+  assert.ok(edge[1]>0&&edge[1]<.2);
+  zones[1].stamps.push([0,0,0,0,0,1,.1,0,1,1,0,1]);
+  assert.equal(sample(0,0)[1],.5);
+  zones[1].stamps.push([0,0,0,0,0,1,-.1,0,1,.5,0,0]);
+  assert.equal(sample(0,0)[1],.25);
+  zones[1].stamps=[[0,0,0,0,0,1,.2,1,1,1,90,0]];
+  assert.equal(sample(.15,0)[1],0);
+  assert.equal(sample(0,.15)[1],1);
+});

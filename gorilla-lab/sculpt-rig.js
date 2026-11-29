@@ -1,8 +1,34 @@
 import {sampleSculptClip} from './sculpt-timeline.js';
 import * as T from 'three';
 import {mergeVertices} from 'three/addons/utils/BufferGeometryUtils.js';
-import {buildSculptPaintLayers,paintedSculptMaterial} from './sculpt-surface-paint.js';
-import {sculptRigJoints,sculptTextureScale,sculptTexturePlacement} from './sculpt-format.js';
+import {buildSculptPaintLayers,sampleSculptPaint} from './sculpt-surface-paint.js';
+import {sculptRigJoints,sculptTextureScale,sculptTexturePlacement,maxPaintZones} from './sculpt-format.js';
+
+function enableSculptPaint(material,paints){
+  material.onBeforeCompile=shader=>{
+    const uniforms=[],layers=[];
+    for(const [i,paint] of paints){
+      const name='sculptLayer'+i;
+      shader.uniforms[name+'Color']={value:paint.color};
+      uniforms.push('uniform vec3 '+name+'Color;');
+      let color=name+'Color';
+      if(paint.map){
+        shader.uniforms[name+'Map']={value:paint.map};
+        shader.uniforms[name+'Matrix']={value:paint.map.matrix};
+        uniforms.push('uniform sampler2D '+name+'Map;','uniform mat3 '+name+'Matrix;');
+        color+=' * texture2D('+name+'Map,('+name+'Matrix * vec3(vSculptUv,1.0)).xy).rgb';
+      }
+      layers.push('if (vSculptPaint['+i+'] > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, '+color+', vSculptPaint['+i+']);');
+    }
+    shader.vertexShader=shader.vertexShader.replace('#include <common>',
+      '#include <common>\nattribute vec4 sculptPaint; varying vec4 vSculptPaint; varying vec2 vSculptUv;')
+      .replace('#include <uv_vertex>','#include <uv_vertex>\nvSculptPaint = sculptPaint; vSculptUv = uv;');
+    shader.fragmentShader=shader.fragmentShader.replace('#include <common>',
+      '#include <common>\nvarying vec4 vSculptPaint; varying vec2 vSculptUv;\n'+uniforms.join('\n'))
+      .replace('#include <map_fragment>','#include <map_fragment>\n'+layers.join('\n'));
+  };
+  material.customProgramCacheKey=()=>[...paints].map(([i,paint])=>i+Number(Boolean(paint.map))*maxPaintZones).join(',');
+}
 
 export function sculptGeometry(base,vertices,indices){
   if(indices){
@@ -73,7 +99,7 @@ export function sculptRig(data,geometry=sculptGeometry(data.base,data.vertices,d
     const {angle,u,v}=sculptTexturePlacement(placement);
     map.center.setScalar(.5);
     map.rotation=T.MathUtils.degToRad(angle);
-    map.offset.set(u,v);
+    map.offset.set(u,v);map.updateMatrix();
   }
   if((data.textures||data.paintZones?.length)&&typeof document!=='undefined'&&document.createElementNS){
     function materialSlot(source,color='#ffffff'){
@@ -89,33 +115,44 @@ export function sculptRig(data,geometry=sculptGeometry(data.base,data.vertices,d
     }
     for(const zone of slots.keys())setTextureScale(zone,data.textureScales?.[zone],data.texturePlacement?.[zone]);
     for(const index of paintSlots.keys())setTextureScale(index,data.paintZones[index].scale,data.texturePlacement?.['zone-'+index]);
+    const baseMaterialCount=materials.length-paintSlots.size;
     const original=geometry.index.array,uv=[];
     geometry.computeBoundingBox();
     const {min,max}=geometry.boundingBox;
     const width=Math.max(.001,max.x-min.x),height=Math.max(.001,max.y-min.y);
     for(let i=0;i<pos.count;i++)uv.push((pos.getX(i)-min.x)/width,(pos.getY(i)-min.y)/height);
     geometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
-    const center=new T.Vector3(),normal=new T.Vector3(),leg1=new T.Vector3(),leg2=new T.Vector3();
-    refreshPaint=()=>{
-      const layers=buildSculptPaintLayers(data.paintZones??[],paintSlots);
-      const buckets=materials.map(()=>[]);
-      for(let i=0;i<original.length;i+=3){
-        const a=original[i],b=original[i+1],c=original[i+2];
-        center.fromBufferAttribute(pos,a);
-        leg1.fromBufferAttribute(pos,b).sub(center);
-        leg2.fromBufferAttribute(pos,c).sub(center);
-        center.addScaledVector(leg1,1/3).addScaledVector(leg2,1/3);
-        const y=(center.y-min.y)/height,x=Math.abs((center.x-min.x)/width-.5);
-        const zone=y>.77?'head':x>.26?'arms':y<.35?'legs':'body';
-        const painted=layers.length?paintedSculptMaterial(layers,center,normal.crossVectors(leg1,leg2).normalize()):undefined;
-        buckets[painted??slots.get(zone)??slots.get('all')??0].push(a,b,c);
-      }
-      geometry.clearGroups();
-      let start=0;
-      for(const [i,bucket] of buckets.entries()){if(bucket.length)geometry.addGroup(start,bucket.length,i);start+=bucket.length;}
-      geometry.setIndex(buckets.flat());
-    };
-    refreshPaint();mesh.material=materials;
+    const center=new T.Vector3(),normal=new T.Vector3();
+    if(paintSlots.size){
+      const weights=new T.Float32BufferAttribute(new Float32Array(pos.count*maxPaintZones),maxPaintZones);
+      geometry.setAttribute('sculptPaint',weights);
+      weights.setUsage(T.DynamicDrawUsage);
+      const paints=new Map([...paintSlots].map(([i,slot])=>[i,materials[slot]]));
+      for(const material of materials.slice(0,baseMaterialCount))enableSculptPaint(material,paints);
+      refreshPaint=()=>{
+        const layers=buildSculptPaintLayers(data.paintZones??[],paintSlots);
+        weights.array.fill(0);
+        if(layers.length)for(let i=0;i<pos.count;i++){
+          center.fromBufferAttribute(pos,i);
+          normal.fromBufferAttribute(geometry.attributes.normal,i);
+          sampleSculptPaint(layers,center,normal,weights.array,i*maxPaintZones);
+        }
+        weights.needsUpdate=true;
+      };
+      refreshPaint();
+    }
+    const buckets=materials.slice(0,baseMaterialCount).map(()=>[]);
+    for(let i=0;i<original.length;i+=3){
+      const a=original[i],b=original[i+1],c=original[i+2];
+      const y=((pos.getY(a)+pos.getY(b)+pos.getY(c))/3-min.y)/height;
+      const x=Math.abs(((pos.getX(a)+pos.getX(b)+pos.getX(c))/3-min.x)/width-.5);
+      const zone=y>.77?'head':x>.26?'arms':y<.35?'legs':'body';
+      buckets[slots.get(zone)??slots.get('all')??0].push(a,b,c);
+    }
+    geometry.clearGroups();
+    let start=0;
+    for(const [i,bucket] of buckets.entries()){if(bucket.length)geometry.addGroup(start,bucket.length,i);start+=bucket.length;}
+    geometry.setIndex(buckets.flat());mesh.material=materials.slice(0,baseMaterialCount);
   }
   return {mesh,bones,restPositions:bones.map(bone=>bone.position.clone()),refreshPaint,setTextureScale,dispose(){
     mesh.removeFromParent();mesh.skeleton.dispose();geometry.dispose();

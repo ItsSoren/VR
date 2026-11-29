@@ -26,9 +26,10 @@ function normalizePaintZones(raw){
     ...(isSculptTexture(zone?.texture)?{texture:zone.texture}:{}),
     ...(sculptTextureScale(zone?.scale)!==1?{scale:sculptTextureScale(zone.scale)}:{}),
     stamps:(Array.isArray(zone?.stamps)?zone.stamps:[]).slice(-maxPaintStamps).filter(stamp=>
-      Array.isArray(stamp)&&stamp.length===7&&stamp.every(Number.isFinite)&&Math.hypot(...stamp.slice(3,6))>.5
+      Array.isArray(stamp)&&[7,12].includes(stamp.length)&&stamp.every(Number.isFinite)&&Math.hypot(...stamp.slice(3,6))>.5
     ).map(stamp=>stamp.map((value,j)=>Math.round((j<3?bounded(value,-3,3):
-      j<6?bounded(value,-1,1):Math.sign(value||1)*bounded(Math.abs(value),.015,.45))*1000)/1000)),
+      j<6?bounded(value,-1,1):j===6?Math.sign(value||1)*bounded(Math.abs(value),.015,.45):
+      j===7?Math.round(bounded(value,0,3)):j===10?bounded(value,-180,180):bounded(value,0,1))*1000)/1000)),
   }));
 }
 export const sculptStorage='gorilla-lab-entity-models-v1';
