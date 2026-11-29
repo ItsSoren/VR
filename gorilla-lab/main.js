@@ -417,7 +417,7 @@ const lightSlots=Array.from({length:3},()=>{
   return {light,mesh:null,distance:Infinity};
 });
 let activeLights=lightSlots;
-const lightView=new T.Vector3();
+const lightView=new T.Vector3(),lightGaze=new T.Vector3();
 function addPropLight(mesh){
   const mat=Array.isArray(mesh.material)?mesh.material[0]:mesh.material;
   if(!mesh.visible||!mat||mat.emissiveIntensity<1||mat.emissive.getHex()===0)return;
@@ -2123,7 +2123,8 @@ renderer.setAnimationLoop((time,frame)=>{
   mapAudio.setAssets(maps.soundAssets);
   mapAudio.setZones(maps.soundZones);
   if(spectating)camera.getWorldPosition(lightView);
-  maps.updateLights(spectating?lightView:worldHead);
+  camera.getWorldDirection(lightGaze);
+  maps.updateLights(spectating?lightView:worldHead,lightGaze);
   mapAudio.update(inputDt,spectating?lightView:worldHead,spectating?yaw:bodyYaw,settings.ambienceAudio?settings.ambienceVolume/10:0);
   const ownsReactionDoors=!spectator.role||spectator.role==='vr';
   if(!inVR&&!spectating)for(const event of maps.checkTriggers(worldHead,ownsReactionDoors)){

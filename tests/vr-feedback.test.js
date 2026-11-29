@@ -1007,3 +1007,26 @@ test('an editable projector survives map export and follows fixture rotation',as
   assert.equal(spot.distance,8);
   assert.equal(spot.intensity,52);
 });
+
+test('projectors keep large user values, support narrow beams and glare only towards the viewer',async()=>{
+  const {Scene}=await import('three');
+  const {createMapLights}=await import('../gorilla-lab/map-lights.js');
+  const fixture={name:'Projecteur',x:0,y:2,z:0,solid:false,lamp:{kind:'spot',color:'#ffeeaa',
+    angle:1,power:4500,range:150,permanent:true}};
+  const input={format:'gorilla-lab-map',version:1,pieces:[fixture,
+    {...fixture,x:30,lamp:{...fixture.lamp,angle:100000}},
+    {...fixture,x:-30,lamp:{...fixture.lamp,enabled:false}}]};
+  const map=parseMap(JSON.stringify(parseMap(input)));
+  assert.equal(map.pieces[0].lamp.power,4500);
+  assert.equal(map.pieces[0].lamp.range,150);
+  assert.equal(map.pieces[0].lamp.angle,1);
+  assert.equal(map.pieces[1].lamp.angle,100000);
+  const scene=new Scene(),lighting=createMapLights(scene);
+  lighting.set(map.pieces);
+  lighting.update({x:0,y:2,z:-5},false,new Vector3(0,0,1));
+  assert.ok(scene.children.some(node=>node.isSprite&&node.visible));
+  lighting.update({x:0,y:2,z:-5},false,new Vector3(0,0,-1));
+  assert.ok(!scene.children.some(node=>node.isSprite&&node.visible));
+  let active=0;scene.traverse(node=>{if(node.isLight&&node.intensity>0)active++;});
+  assert.equal(active,2);
+});

@@ -26,8 +26,9 @@ function normalizeLamp(piece){
   if(!piece.lamp&&!legacy)return null;
   const color=piece.lamp?.color??piece.color;
   return {color:typeof color==='string'&&/^#[0-9a-f]{6}$/i.test(color)?color:'#d9fff1',
-    power:number(piece.lamp?.power,0,120,62),range:number(piece.lamp?.range,1,18,10),
-    ...(piece.lamp?.kind==='spot'?{kind:'spot',angle:number(piece.lamp.angle,12,80,36)}:{}),...(piece.lamp?.permanent===true?{permanent:true}:{})};
+    power:number(piece.lamp?.power,0,Infinity,62),range:number(piece.lamp?.range,0,Infinity,10),
+    ...(piece.lamp?.enabled===false?{enabled:false}:{}),
+    ...(piece.lamp?.kind==='spot'?{kind:'spot',angle:number(piece.lamp.angle,0,Infinity,36)}:{}),...(piece.lamp?.permanent===true?{permanent:true}:{})};
 }
 function normalizeFlight(value){
   if(!value||!Number.isFinite(value.seconds)||!(value.x>0||value.z>0))return null;

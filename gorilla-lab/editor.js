@@ -351,13 +351,19 @@ function buildWorkspaceShell(){
   lighting.innerHTML=`<h3>Lumi&egrave;res</h3>
     <div class="piece-actions"><button id="light-add">Ajouter une lumi&egrave;re</button></div>
     <label class="compact"><input type="checkbox" id="work-light" checked> &Eacute;clairage de travail</label>
-    <p id="light-help">S&eacute;lectionne un luminaire dans la vue ou la hi&eacute;rarchie.</p>
+    <label>Luminaire<select id="light-list"></select></label>
+    <div class="piece-actions">
+      <button id="light-convert">Faire &eacute;mettre la pi&egrave;ce</button>
+      <button id="light-remove">Supprimer le luminaire</button>
+    </div>
+    <label class="compact"><input type="checkbox" id="light-hitboxes"> Afficher les volumes de collision</label>
     <div class="fields" id="light-fields" hidden>
+      <label class="compact"><input type="checkbox" data-lamp="enabled"> &Eacute;mission active</label>
       <label>Type<select data-lamp="kind"><option value="">Omnidirectionnelle</option><option value="spot">Projecteur</option></select></label>
       <label>Couleur<input type="color" data-lamp="color"></label>
-      <label>Puissance<input type="number" min="0" max="120" data-lamp="power"></label>
-      <label>Port&eacute;e (m)<input type="number" min="1" max="18" step=".5" data-lamp="range"></label>
-      <label>Ouverture (&deg;)<input type="number" min="12" max="80" data-lamp="angle"></label>
+      <label>Puissance<input type="number" min="0" step="any" data-lamp="power"></label>
+      <label>Port&eacute;e (m)<input type="number" min="0" step="any" data-lamp="range"></label>
+      <label>Ouverture (&deg;)<input type="number" min="0" step="any" data-lamp="angle"></label>
       <label>Inclinaison (&deg;)<input type="number" min="-180" max="180" data-lamp-transform="pitch"></label>
       <label>Orientation (&deg;)<input type="number" min="-360" max="360" data-lamp-transform="yaw"></label>
       <label class="compact"><input type="checkbox" data-lamp="permanent"> Allum&eacute;e en permanence</label>
@@ -412,7 +418,7 @@ controls.mouseButtons.MIDDLE = T.MOUSE.PAN;
 controls.maxDistance = 580;
 controls.maxPolarAngle = Math.PI - .035;
 
-const scene = new T.Scene(),mapLights=createMapLights(scene);
+const scene = new T.Scene(),mapLights=createMapLights(scene),editorLightGaze=new T.Vector3();
 audioEditor=createAudioEditor({container:$('audio-options'),scene,getMap:()=>map,getPiece:current,
   getCenter:()=>controls.target.toArray(),remember,save:pendingSave,render:queueRender});
 trafficEditor=createTrafficEditor({container:$('traffic-options'),scene,getMap:()=>map,getPiece:current,
@@ -622,7 +628,7 @@ function queueRender() {
     camera.far=Math.max(reducedRange,T.MathUtils.lerp(camera.far,desired,.20));
     camera.updateProjectionMatrix();
     previewArena.centerSky(camera.position,camera.far);
-    mapLights.update(camera.position,true);
+    mapLights.update(camera.position,true,camera.getWorldDirection(editorLightGaze));
     const started=performance.now();
     if(!previewBloom.render(scene,camera,$('environment-bloom-preview').checked&&previewArena.sunDisk.visible?previewArena.bloomProfile:null))renderer.render(scene,camera);
     const elapsed=performance.now()-started;
@@ -1188,11 +1194,18 @@ function updateInspector() {
   trafficEditor.refresh();
   entityEditor.refresh();
   const lamp=piece?.lamp;
+  const list=$('light-list');
+  const options=[new Option('Choisir un luminaire',''),...map.pieces.flatMap((part,index)=>
+    part.lamp?[new Option(part.name+' · X '+part.x.toFixed(1)+' / Y '+part.y.toFixed(1)+' / Z '+part.z.toFixed(1),String(index))]:[])];
+  list.replaceChildren(...options);list.value=lamp?String(selected):'';
+  $('light-convert').disabled=!piece||Boolean(lamp)||Boolean(piece.model||piece.terrain);
+  $('light-remove').disabled=!lamp;
+  $('light-hitboxes').checked=$('debug-hitboxes').checked;
   $('light-fields').hidden=!lamp;
   if(lamp){
     for(const field of $('light-fields').querySelectorAll('[data-lamp]')){
       const key=field.dataset.lamp;
-      if(field.type==='checkbox')field.checked=Boolean(lamp[key]);
+      if(field.type==='checkbox')field.checked=key==='enabled'?lamp.enabled!==false:Boolean(lamp[key]);
       else field.value=lamp[key]??(key==='angle'?36:'');
     }
     for(const field of $('light-fields').querySelectorAll('[data-lamp-transform]'))field.value=piece[field.dataset.lampTransform];
@@ -1257,6 +1270,21 @@ $('environment-aim-sun').onclick=()=>{
 };
 $('environment-fog-preview').onchange=applyEnvironmentPreview;
 $('work-light').onchange=applyEnvironmentPreview;
+$('light-list').onchange=event=>{
+  if(event.target.value==='')return;
+  setTool('move');choose(Number(event.target.value));
+};
+$('light-convert').onclick=()=>{
+  const piece=current();
+  if(!piece||piece.model||piece.terrain||piece.lamp)return;
+  remember();
+  piece.lamp={color:piece.color,power:52,range:8,permanent:true};
+  map=parseMap(map);sync();
+};
+$('light-remove').onclick=()=>{if(current()?.lamp)removePiece();};
+$('light-hitboxes').onchange=event=>{
+  $('debug-hitboxes').checked=event.target.checked;refreshDiagnostics();
+};
 $('light-add').onclick=()=>{
   if(map.pieces.length>=maxPieces){notice('La carte a atteint sa limite de pièces.');return;}
   remember();
@@ -1510,6 +1538,10 @@ function pointUnderPointer(canvas, event, floorOnly=false) {
   setEventRay(canvas, event);
   const objects=previewHill.visible&&map.arenaBase?[...group.children,previewHill]:group.children;
   const hits=raycaster.intersectObjects(objects,true);
+  if(!floorOnly&&canvas===plan&&$('scene-sidebar').dataset.tab==='lights'){
+    const fixture=hits.find(hit=>map.pieces[pieceRoot(hit.object)?.userData.mapIndex]?.lamp);
+    if(fixture)return {...fixture,object:pieceRoot(fixture.object)};
+  }
   for(const hit of hits){
     const isHill=hit.object===previewHill,root=isHill?previewHill:pieceRoot(hit.object);
     if(!root)continue;
