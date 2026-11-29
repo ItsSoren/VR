@@ -77,7 +77,7 @@ export function createMapLights(scene,limit=4){
       staticLights.clear();
       for(const piece of permanent){
         const {color,power,range,kind,angle}=piece.lamp;
-        const light=kind==='spot'&&angle<360?new T.SpotLight(color,power,range,coneAngle(angle),.35,2):
+        const light=kind==='spot'&&angle<360?new T.SpotLight(color,power,range,coneAngle(angle),(piece.lamp.dispersion??35)/100,2):
           new T.PointLight(color,power,range,2);
         moveLight(light,piece);
         if(light.isSpotLight)staticLights.add(light.target);

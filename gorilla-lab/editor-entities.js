@@ -13,7 +13,7 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
   const sculptStyles=new WeakMap();
   function sculptStyle(sculpt){
     if(!sculpt)return null;
-    if(!sculptStyles.has(sculpt))sculptStyles.set(sculpt,JSON.stringify([sculpt.color,sculpt.vertices,sculpt.indices]));
+    if(!sculptStyles.has(sculpt))sculptStyles.set(sculpt,JSON.stringify([sculpt.color,sculpt.vertices,sculpt.indices,sculpt.skinTexture,sculpt.textures]));
     return sculptStyles.get(sculpt);
   }
   const markerGeometry=new T.ConeGeometry(.30,.58,5);
@@ -118,7 +118,7 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
     };
     row.append(element);form.append(row);fields[key]=element;
   }
-  form.className='fields';
+  form.className='fields entity-fields';
   input('name','Nom','text');input('look','Modèle','look');
   input('fur','Pelage','color');input('face','Visage','color');form.append(resetColors);
   input('x','X','number',-1024,1024,.05);input('y','Sol Y','number',-2999,2999,.05);
@@ -193,7 +193,7 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
       editSculpt.textContent=d.sculpt?'Modifier le corps et le squelette':'Créer une copie modifiable';
       updateSculpt.hidden=!d.sculptId||!library.some(model=>model.id===d.sculptId);
       const palette=creaturePalette(d);
-      for(const [key,element] of Object.entries(fields))element.value=palette[key]??d[key];
+      for(const [key,element] of Object.entries(fields))element.value=typeof d[key]==='number'?Number(d[key].toFixed(3)):palette[key]??d[key];
       for(const [i,p] of d.route.entries()){
         const row=make('li',p.x.toFixed(2)+' / '+p.y.toFixed(2)+' / '+p.z.toFixed(2)+' ');
         row.append(button('Replacer',()=>commit(()=>Object.assign(p,getPoint()))),

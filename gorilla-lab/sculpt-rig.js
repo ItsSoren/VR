@@ -59,7 +59,39 @@ export function sculptRig(data,geometry=sculptGeometry(data.base,data.vertices,d
   geometry.setAttribute('skinIndex',new T.Uint16BufferAttribute(indices,4));
   geometry.setAttribute('skinWeight',new T.Float32BufferAttribute(weights,4));
   mesh.bind(new T.Skeleton(bones));
-  return {mesh,bones,dispose(){mesh.removeFromParent();mesh.skeleton.dispose();geometry.dispose();material.dispose();}};
+  const materials=[material],textures=[];
+  if(data.textures&&typeof document!=='undefined'&&document.createElementNS){
+    const slots=new Map();
+    for(const [zone,source] of Object.entries(data.textures)){
+      const texture=new T.TextureLoader().load(source,data.onTextureLoad);
+      texture.colorSpace=T.SRGBColorSpace;texture.anisotropy=4;
+      textures.push(texture);
+      slots.set(zone,materials.length);
+      materials.push(new T.MeshStandardMaterial({color:'#ffffff',map:texture,roughness:.86,side:T.DoubleSide}));
+    }
+    const indices=geometry.index.array,buckets=materials.map(()=>[]),uv=[];
+    geometry.computeBoundingBox();
+    const {min,max}=geometry.boundingBox;
+    const width=Math.max(.001,max.x-min.x),height=Math.max(.001,max.y-min.y);
+    for(let i=0;i<pos.count;i++)uv.push((pos.getX(i)-min.x)/width,(pos.getY(i)-min.y)/height);
+    for(let i=0;i<indices.length;i+=3){
+      const a=indices[i],b=indices[i+1],c=indices[i+2];
+      const y=((pos.getY(a)+pos.getY(b)+pos.getY(c))/3-min.y)/height;
+      const x=Math.abs(((pos.getX(a)+pos.getX(b)+pos.getX(c))/3-min.x)/width-.5);
+      const zone=y>.77?'head':x>.26?'arms':y<.35?'legs':'body';
+      buckets[slots.get(zone)??slots.get('all')??0].push(a,b,c);
+    }
+    geometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+    geometry.clearGroups();
+    let start=0;
+    for(const [i,bucket] of buckets.entries()){if(bucket.length)geometry.addGroup(start,bucket.length,i);start+=bucket.length;}
+    geometry.setIndex(buckets.flat());mesh.material=materials;
+  }
+  return {mesh,bones,dispose(){
+    mesh.removeFromParent();mesh.skeleton.dispose();geometry.dispose();
+    for(const m of materials)m.dispose();
+    for(const texture of textures)texture.dispose();
+  }};
 }
 export function applySculptPose(rig,pose){
   for(const [i,bone] of rig.bones.entries())bone.rotation.set(...pose[i].map(T.MathUtils.degToRad));

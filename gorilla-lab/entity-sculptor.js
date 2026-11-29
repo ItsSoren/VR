@@ -2,7 +2,7 @@ import * as T from 'three';
 import {defaultSculptClips} from './sculpt-motion.js';
 import {sculptPreset,applyLarryTexture} from './larry-model.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {readSculpts,normalizeSculpt,sculptStorage,sculptJoints,sculptStates,sculptPose,maxSculptVertices} from './sculpt-format.js';
+import {readSculpts,normalizeSculpt,sculptStorage,sculptJoints,sculptStates,sculptPose,maxSculptVertices,sculptTextureZones} from './sculpt-format.js';
 import {sculptNeighbors,refineSculpt,simplifySculpt,sculptInfluence,shapeSculpt} from './sculpt-brush.js';
 import {sculptGeometry,sculptVertices,sculptRig,applySculptPose,playSculptClip} from './sculpt-rig.js';
 
@@ -36,10 +36,12 @@ export function openEntitySculptor({canvas,renderer,onClose}){
         <h2>Entité</h2>
         <div class="sculpt-tabs" aria-label="Mode de travail">
           <button data-ui="sculpt-tab">Sculpture</button>
-          <button data-ui="motion-tab">Squelette et animations</button>
+          <button data-ui="motion-tab">Squelette</button>
+          <button data-ui="animation-tab">Animations</button>
+          <button data-ui="textures-tab">Textures</button>
         </div>
-        <select data-ui="mode" hidden><option value="sculpt">Sculpture</option><option value="motion">Animation</option></select>
-        <label>Modèle de départ <select data-ui="preset"><option value="">Choisir un modèle à copier</option><option value="sentinelle">Sentinelle</option><option value="vigie">Vigie</option><option value="larry">Big Larry</option></select></label>
+        <select data-ui="mode" hidden><option value="sculpt">Sculpture</option><option value="motion">Squelette</option><option value="animation">Animations</option><option value="textures">Textures</option></select>
+        <label data-ui="preset-label">Modèle de départ <select data-ui="preset"><option value="">Choisir un modèle à copier</option><option value="sentinelle">Sentinelle</option><option value="vigie">Vigie</option><option value="larry">Big Larry</option></select></label>
         <div data-ui="sculpt">
           <label>Rayon <input data-ui="radius" type="range" min="8" max="160" step="1" value="52"></label>
           <label data-ui="spacing-label" hidden>Taille des ar&ecirc;tes <input data-ui="spacing" type="range" min="3" max="34" step="1" value="11"><span data-ui="spacing-value">11 px</span></label>
@@ -53,19 +55,30 @@ export function openEntitySculptor({canvas,renderer,onClose}){
           <button data-ui="undo">Annuler</button> <button data-ui="redo">R&eacute;tablir</button>
           <p data-ui="hint"></p>
         </div>
+        <div data-ui="textures" hidden>
+          <label>Zone <select data-ui="texture-zone"></select></label>
+          <label>Importer une image <input data-ui="texture-file" type="file" accept="image/png,image/jpeg,image/webp"></label>
+          <button data-ui="texture-remove">Retirer la texture de cette zone</button>
+          <p data-ui="texture-summary"></p>
+        </div>
         <div data-ui="motion" hidden>
+          <section data-ui="skeleton">
           <label>Articulation <select data-ui="joint"></select></label>
+          <div data-ui="bind-settings">
           <label>Souplesse des articulations <input data-ui="blend" type="range" min="0" max="1" step=".05" value=".5"></label>
           <p>Clique une articulation pour la choisir. Glisse-la pour d&eacute;placer son pivot en pose de repos.</p>
           <fieldset><legend>Pivot XYZ (m)</legend><div data-ui="pivot" style="display:flex;gap:4px"></div></fieldset>
+          </div>
           <fieldset><legend>Rotation XYZ (&deg;)</legend><div data-ui="rotation" style="display:flex;gap:4px"></div></fieldset>
+          </section><section data-ui="animation">
           <label>Animation <select data-ui="clip"></select></label>
           <button data-ui="default-motion">Générer les animations de base</button>
           <label>Pose <select data-ui="frame"></select></label>
           <label>Dur&eacute;e de la pose <input data-ui="duration" type="number" min=".08" max="2" step=".05" value=".35"> s</label>
-          <div><button data-ui="add">Ajouter une pose</button><button data-ui="replace">Mettre &agrave; jour</button><button data-ui="delete">Supprimer</button></div>
-          <div><button data-ui="rest">Remettre la pose &agrave; z&eacute;ro</button><button data-ui="play">Lire</button></div>
+          <div class="entity-actions"><button data-ui="add">Ajouter une pose</button><button data-ui="replace">Mettre &agrave; jour</button><button data-ui="delete">Supprimer</button></div>
+          <div class="entity-actions"><button data-ui="rest">Remettre la pose &agrave; z&eacute;ro</button><button data-ui="play">Lire</button></div>
           <label>Au contact <select data-ui="contact"><option value="kill">Animation + &eacute;limination</option><option value="animate">Animation seule</option></select></label>
+          </section>
         </div>
         <output data-ui="status" role="status"></output>
   `);
@@ -103,6 +116,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
   let activeBrush='hook',adaptiveMesh=false;
   let id,mesh,rig,data,pose,dirty=false,stroke,pivotDrag,frame=0,started=null,raf=0,adjacency=[];
   const option=(value,label)=>new Option(label,value);
+  $('texture-zone').replaceChildren(...Object.entries(sculptTextureZones).map(([id,label])=>new Option(label,id)));
   $('joint').replaceChildren(...sculptJoints.map(([name],i)=>option(i,name)));
   $('clip').replaceChildren(...sculptStates.map((name,i)=>option(i,name)));
   const fields=(key,step,min,max)=>{
@@ -171,15 +185,25 @@ export function openEntitySculptor({canvas,renderer,onClose}){
   }
   function updateMode(){
     stop();rig?.dispose();rig=null;
-    $('sculpt-tab').setAttribute('aria-pressed',String($('mode').value==='sculpt'));
-    $('motion-tab').setAttribute('aria-pressed',String($('mode').value==='motion'));
-    mesh.visible=$('mode').value==='sculpt';guides.visible=!mesh.visible;brushMesh.visible=false;
-    $('sculpt').hidden=!mesh.visible;$('motion').hidden=mesh.visible;
+    const mode=$('mode').value;
+    for(const key of ['sculpt','motion','animation','textures']){
+      $(key+'-tab').setAttribute('aria-pressed',String(key===mode));
+    }
+    mesh.visible=mode==='sculpt';guides.visible=mode==='motion'||mode==='animation';brushMesh.visible=false;
+    $('sculpt').hidden=mode!=='sculpt';
+    $('motion').hidden=mode!=='motion'&&mode!=='animation';
+    $('bind-settings').hidden=mode!=='motion';$('animation').hidden=mode!=='animation';
+    $('preset-label').hidden=mode!=='sculpt';
+    document.body.dataset.sculptPanel=mode;
+    $('textures').hidden=mode!=='textures';rail.hidden=mode!=='sculpt';
+    const zones=Object.keys(data.textures??{});
+    $('texture-summary').textContent=zones.length?zones.map(zone=>sculptTextureZones[zone]).join(' · '):'Aucune texture importée.';
+    $('texture-remove').disabled=!data.textures?.[$('texture-zone').value];
     for(const button of rail.querySelectorAll('[data-brush]'))button.disabled=!mesh.visible;
-    title.textContent=mesh.visible?'Entité / Sculpture':'Entité / Squelette et animations';
+    title.textContent='Entité / '+{sculpt:'Sculpture',motion:'Squelette',animation:'Animations',textures:'Textures'}[mode];
     if(!mesh.visible){
-      rig=sculptRig({...data,...snapshot()});
-      if(data.skinTexture==='larry')applyLarryTexture(rig.mesh);
+      rig=sculptRig({...data,...snapshot(),onTextureLoad:()=>{if(inspector.isConnected)requestRender();}});
+      if(data.skinTexture==='larry'&&!data.textures)applyLarryTexture(rig.mesh);
       scene.add(rig.mesh);applySculptPose(rig,pose);
     }
     updateControls();
@@ -211,6 +235,35 @@ export function openEntitySculptor({canvas,renderer,onClose}){
   const showMode=mode=>{$('mode').value=mode;updateMode();};
   $('sculpt-tab').onclick=()=>showMode('sculpt');
   $('motion-tab').onclick=()=>showMode('motion');
+  $('animation-tab').onclick=()=>showMode('animation');
+  $('textures-tab').onclick=()=>showMode('textures');
+  $('texture-zone').onchange=()=>{$('texture-remove').disabled=!data.textures?.[$('texture-zone').value];};
+  $('texture-remove').onclick=()=>{
+    if(!data.textures)return;
+    delete data.textures[$('texture-zone').value];
+    if(!Object.keys(data.textures).length)delete data.textures;
+    edit();updateMode();
+  };
+  $('texture-file').onchange=async event=>{
+    const file=event.target.files[0];event.target.value='';
+    if(!file)return;
+    const zone=$('texture-zone').value,target=data;
+    let bitmap;
+    try{
+      bitmap=await createImageBitmap(file);
+      const image=document.createElement('canvas');
+      const scale=Math.min(1,512/Math.max(bitmap.width,bitmap.height));
+      image.width=Math.max(1,Math.round(bitmap.width*scale));image.height=Math.max(1,Math.round(bitmap.height*scale));
+      image.getContext('2d').drawImage(bitmap,0,0,image.width,image.height);
+      let url=image.toDataURL('image/webp',.78);
+      if(url.length>160000)url=image.toDataURL('image/webp',.55);
+      if(url.length>160000)throw Error();
+      if(data!==target||!inspector.isConnected)return;
+      data.textures={...data.textures,[zone]:url};
+      edit();updateMode();
+    }catch{status('Image illisible ou trop lourde.');}
+    finally{bitmap?.close();}
+  };
   $('default-motion').onclick=()=>{
     data.clips=data.clips.map((clip,i)=>clip.length?clip:defaultSculptClips()[i]);
     frame=0;selectFrame();edit();
@@ -391,6 +444,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     if(event.button!==0||stroke||pivotDrag)return;
     setRay(event.clientX,event.clientY);
     if(!mesh.visible){
+      if($('mode').value!=='motion')return;
       const found=ray.intersectObjects(dots,false)[0];
       if(!found)return;
       const index=dots.indexOf(found.object);
@@ -495,7 +549,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     scene.traverse(node=>{if(node.geometry)resources.add(node.geometry);if(node.material)resources.add(node.material);});
     resources.add(activeMaterial);resources.add(jointMaterial);
     for(const resource of resources)resource.dispose();
-    delete document.body.dataset.workspace;
+    delete document.body.dataset.workspace;delete document.body.dataset.sculptPanel;
     if(wasFullscreen)document.body.classList.add('preview-fullscreen');
     title.textContent=previousTitle;footer.textContent=previousFooter;
     toolbar.remove();rail.remove();inspector.remove();views.remove();

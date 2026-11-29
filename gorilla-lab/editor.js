@@ -363,6 +363,7 @@ function buildWorkspaceShell(){
       <label>Couleur<input type="color" data-lamp="color"></label>
       <label>Puissance<input type="number" min="0" step="any" data-lamp="power"></label>
       <label>Port&eacute;e (m)<input type="number" min="0" step="any" data-lamp="range"></label>
+      <label>Dispersion du bord (%)<input type="number" min="0" max="100" data-lamp="dispersion"></label>
       <label>Ouverture (&deg;)<input type="number" min="0" step="any" data-lamp="angle"></label>
       <label>Inclinaison (&deg;)<input type="number" min="-180" max="180" data-lamp-transform="pitch"></label>
       <label>Orientation (&deg;)<input type="number" min="-360" max="360" data-lamp-transform="yaw"></label>
@@ -1206,7 +1207,7 @@ function updateInspector() {
     for(const field of $('light-fields').querySelectorAll('[data-lamp]')){
       const key=field.dataset.lamp;
       if(field.type==='checkbox')field.checked=key==='enabled'?lamp.enabled!==false:Boolean(lamp[key]);
-      else field.value=lamp[key]??(key==='angle'?36:'');
+      else field.value=lamp[key]??(key==='angle'?36:key==='dispersion'?35:'');
     }
     for(const field of $('light-fields').querySelectorAll('[data-lamp-transform]'))field.value=piece[field.dataset.lampTransform];
   }

@@ -1039,3 +1039,20 @@ test('projectors keep large user values, support narrow beams and glare only tow
   let active=0;scene.traverse(node=>{if(node.isLight&&node.intensity>0)active++;});
   assert.equal(active,2);
 });
+
+test('regional creature textures and independent light dispersion survive map normalization',async()=>{
+  const {sculptPreset}=await import('../gorilla-lab/larry-model.js');
+  const {Scene}=await import('three');
+  const {createMapLights}=await import('../gorilla-lab/map-lights.js');
+  const sample='data:image/png;base64,AAAA';
+  const map=parseMap({format:'gorilla-lab-map',version:1,
+    entities:[{x:0,y:0,z:0,sculpt:{...sculptPreset('vigie').sculpt,textures:{head:sample,arms:sample,other:sample}}}],
+    pieces:[{x:0,y:1,z:0,lamp:{kind:'spot',angle:36,dispersion:78,permanent:true}}]});
+  const reloaded=parseMap(JSON.stringify(map));
+  assert.deepEqual(reloaded.entities[0].sculpt.textures,{head:sample,arms:sample});
+  const scene=new Scene(),lighting=createMapLights(scene);
+  lighting.set(reloaded.pieces);
+  const active=[];scene.traverse(node=>{if(node.isSpotLight)active.push(node);});
+  assert.equal(active[0].penumbra,.78);
+  assert.ok(Math.abs(active[0].angle-Math.PI/10)<.00001);
+});

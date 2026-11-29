@@ -132,7 +132,7 @@ export function createEntityVisuals(scene){
     }
     if(definition?.sculpt){
       const root=new T.Group(),rig=sculptRig(definition.sculpt),fallback=defaultSculptClips();
-      if(definition.sculpt.skinTexture==='larry')applyLarryTexture(rig.mesh);
+      if(definition.sculpt.skinTexture==='larry'&&!definition.sculpt.textures)applyLarryTexture(rig.mesh);
       root.add(rig.mesh);root.position.set(p.x,p.y,p.z);root.rotation.y=p.yaw;scene.add(root);
       return {root,rig,clips:definition.sculpt.clips.map((clip,i)=>clip.length?clip:fallback[i]),state:null,clock:0,movingFor:0};
     }

@@ -1,4 +1,11 @@
 export const sculptStates=['Repos','Patrouille','Poursuite','Contact'];
+export const sculptTextureZones={all:'Tout le corps',head:'Tête',body:'Torse',arms:'Bras',legs:'Jambes'};
+function normalizeSculptTextures(raw){
+  return Object.fromEntries(Object.keys(sculptTextureZones).flatMap(key=>{
+    const value=raw?.[key];
+    return typeof value==='string'&&value.length<=160000&&/^data:image\/(?:png|jpeg|webp);base64,[a-z0-9+/]+={0,2}$/i.test(value)?[[key,value]]:[];
+  }));
+}
 export const sculptStorage='gorilla-lab-entity-models-v1';
 export const maxSculptVertices=12000;
 export const sculptVertexCounts={sphere:2562,cube:1946};
@@ -30,8 +37,10 @@ export function normalizeSculpt(raw){
     if(!Array.isArray(indices)||indices.length<12||indices.length%3!==0||indices.length>maxSculptVertices*7||
       !indices.every(index=>Number.isInteger(index)&&index>=0&&index<count))return null;
   }else if(count!==baseCount)return null;
+  const textures=normalizeSculptTextures(raw.textures);
   return {
     base:raw.base,
+    ...(Object.keys(textures).length?{textures}:{}),
     ...(indices?{indices}:{}),
     vertices:raw.vertices.map(value=>Math.round(bounded(value,-3000,3000))),
     ...(raw.skinTexture==='larry'?{skinTexture:'larry'}:{}),
