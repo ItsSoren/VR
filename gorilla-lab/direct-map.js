@@ -1,4 +1,4 @@
-import {roomMapImportBytes,isEncodedRoomMap} from './room-map-link.js';
+import {roomMapImportBytes,isEncodedRoomMap,bytesFromBase64,bytesToBase64} from './room-map-link.js';
 
 const maxChars=Math.ceil(roomMapImportBytes*1.36);
 const chunkSize=16_384;
@@ -87,11 +87,13 @@ export function createDirectMapSession({target,map,upload,onProgress,onSource,on
     channel.onclose=close;
     if(upload){
       let offset=0,current='',imageIndex=0,sendBinary=false;
+      const plan=channel.label==='gorilla-map-v2'&&upload.progressive?.shared?
+        upload.progressive.shared:upload.progressive;
       function pump(){
         try{
           while(!closed&&channel.readyState==='open'&&offset<current.length&&channel.bufferedAmount<bufferLimit){
             const fragment=current.slice(offset,offset+chunkSize);
-            channel.send(sendBinary?Uint8Array.from(atob(fragment),c=>c.charCodeAt(0)).buffer:fragment);
+            channel.send(sendBinary?bytesFromBase64(fragment).buffer:fragment);
             offset+=fragment.length;
           }
         }catch{close();}
@@ -113,16 +115,16 @@ export function createDirectMapSession({target,map,upload,onProgress,onSource,on
         signal=null;
         watchdog(45000);
         try{
-          const core=upload.progressive&&await upload.progressive.core;
+          const core=plan&&await plan.core;
           if(closed)return;
           send(core?'core':'full',core||await upload.full);
         }catch{close();}
       };
       channel.onmessage=event=>{
         if(event.data==='received'){close();return;}
-        if(event.data!=='next'||!upload.progressive)return;
+        if(event.data!=='next'||!plan)return;
         watchdog(45000);
-        const image=upload.progressive.images[imageIndex++];
+        const image=plan.images[imageIndex++];
         if(!image){close();return;}
         try{send('image:'+image.index,image.source);}catch{close();}
       };
@@ -148,7 +150,7 @@ export function createDirectMapSession({target,map,upload,onProgress,onSource,on
             return;
           }
           const fragment=event.data instanceof ArrayBuffer&&imageHeader
-            ?btoa(String.fromCharCode(...new Uint8Array(event.data))):event.data;
+            ?bytesToBase64(new Uint8Array(event.data)):event.data;
           const source=receiver.push(fragment);
           onProgress?.(receiver.progress,section);
           if(!source)return;
@@ -180,7 +182,7 @@ export function createDirectMapSession({target,map,upload,onProgress,onSource,on
   }
   if(upload)connection.ondatachannel=event=>attach(event.channel);
   else{
-    attach(connection.createDataChannel('gorilla-map'));
+    attach(connection.createDataChannel('gorilla-map-v2'));
     describe().catch(close);
   }
   return {accept,close,get signal(){return signal;},get closed(){return closed;}};

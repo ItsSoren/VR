@@ -1,3 +1,4 @@
+import {createMapTextureCache} from './map-textures.js';
 import {blackwaterLab} from './blackwater-lab.js';
 import {createScreenBloom} from './hdr-bloom.js';
 import {environmentPreset,environmentPresets,maxSkyFileBytes,normalizeEnvironment} from './map-environment.js';
@@ -24,7 +25,7 @@ import {resizedCenter,scaleHandleSigns} from './editor-scale.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   parseMap, arenaMap, exampleMap, makePiece, mapMaterials, materialColors, surfacePresets,
-  maxPieces, maxWorldReach, maxWorldHeight, maxObjectSize, maxTerrainSize, snapPlacement, downloadMap, storageKey,
+  maxPieces, maxMapBytes, maxWorldReach, maxWorldHeight, maxObjectSize, maxTerrainSize, snapPlacement, downloadMap, storageKey,
 } from './map-format.js';
 
 const $ = id => document.getElementById(id);
@@ -583,7 +584,7 @@ function alignTranslation(piece,raw,axes,free){
 }
 const sharedBox = new T.BoxGeometry(1, 1, 1);
 const sharedRamp = rampGeometry();
-const loader = new T.TextureLoader();
+const mapTextures=createMapTextureCache({onReady:queueRender});
 const spawnOffset=.025;
 const spawnGeometry=new T.RingGeometry(.24,.36,40).rotateX(-Math.PI/2);
 const spawnMaterial=new T.MeshBasicMaterial({color:'#ffcd63',side:T.DoubleSide});
@@ -937,8 +938,9 @@ function rebuildScene() {
       mesh.userData.pickProxy.material.dispose();
     }
     if(mesh.userData.vegetation)disposeVegetation(mesh.userData.vegetation);
-    if(mesh.userData.ownsTexture)mesh.material.map?.dispose();
-    disposeModelMaterial(mesh.material);
+    mesh.userData.textureEntry?.materials.delete(mesh.material);
+    if(mesh.userData.textureEntry)mesh.material.dispose();
+    else disposeModelMaterial(mesh.material);
   }
   arenaBackdrop.visible=Boolean(map.arenaBase);
   const mappedAssets=new Set(map.pieces.map(piece=>piece.model?.assetId).filter(Boolean));
@@ -979,12 +981,8 @@ function rebuildScene() {
       material.opacity=piece.solid?original.opacity:.40;
       material.transparent=!piece.solid||original.transparent;
     }
-    if (piece.texture) {
-      material.map = loader.load(piece.texture, queueRender);
-      material.map.colorSpace = T.SRGBColorSpace;
-      material.map.wrapS = material.map.wrapT = T.RepeatWrapping;
-      material.color.set(piece.color);
-    }
+    const textureEntry=piece.texture?mapTextures.acquire(piece.texture,material):null;
+    if(textureEntry)material.color.set(piece.color);
     if(piece.terrain){
       if(piece.terrain.projection==='regolith')material.flatShading=false;
       applyTerrainProjection(material,piece);
@@ -996,7 +994,7 @@ function rebuildScene() {
       (piece.texture||map.arenaBase)?tiledBox(piece.w,piece.h,piece.d).scale(1/piece.w,1/piece.h,1/piece.d):sharedBox;
     if(geometry!==sharedBox)transformUVs(geometry,piece);
     const mesh = new T.Mesh(geometry, material);
-    mesh.userData.ownsTexture=Boolean(piece.texture);
+    mesh.userData.textureEntry=textureEntry;
     if(piece.terrain){
       mesh.userData.generationMs=performance.now()-generationStarted;
       const vegetation=terrainVegetation(piece);
@@ -1005,6 +1003,7 @@ function rebuildScene() {
     group.add(mesh);
     placeMesh(mesh, piece);
   }
+  mapTextures.prune();
   collectMeshStats();
   spawn.position.set(map.spawn.x, map.spawn.y+spawnOffset, map.spawn.z);
   spawn.rotation.y=T.MathUtils.degToRad(map.spawn.yaw);
@@ -2185,7 +2184,9 @@ $('import-map').onchange = async event => {
   const file = event.target.files[0];
   if (!file) return;
   try {
-    loadMap(parseMap(await file.text()), 'Map chargée.');
+    if(file.size>maxMapBytes)throw Error('Cette map dépasse 16 Mo.');
+    notice('Ouverture de la carte…');
+    loadMap(parseMap(JSON.parse(await file.text())), 'Map chargée. Les textures apparaissent progressivement.');
   } catch (error) {
     notice(error.message);
   } finally {

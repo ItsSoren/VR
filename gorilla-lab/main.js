@@ -850,8 +850,8 @@ const spectator=addSpectator({scene,localColor:avatarColor,currentMap:()=>maps.s
   seedArena:seed=>arena.setHillSeed(seed),
   acceptPhoto:receivePhonePhoto,onReplicaRemove:mesh=>phoneUI.remove(mesh),
   onEntityCapture:entity=>{pendingCreatureCapture=entity;},
-  onRoomMap:(value,expected,active,progress,signal)=>maps.loadRoomMap(value,candidate=>{
-    const signature=candidate?'custom-'+mapCode(JSON.stringify(candidate)):'arena-r25-'+arena.hillSeed;
+  onRoomMap:(value,expected,active,progress,signal)=>maps.loadRoomMap(value,(candidate,preparedSignature)=>{
+    const signature=candidate?preparedSignature:'arena-r25-'+arena.hillSeed;
     return active()&&mapCode(signature)===expected;
   },progress,signal),
   roomMapIdentity:()=>maps.roomMapId,

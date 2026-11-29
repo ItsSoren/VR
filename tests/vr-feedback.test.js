@@ -1243,3 +1243,28 @@ test('optional creature hitbox respects its dimensions and intervening walls',as
     assert.equal(captures,expected);
   }
 });
+
+test('room maps send repeated media once and restore every shared texture without loss',async()=>{
+  const {encodeRoomMapLink,decodeRoomMapDocument}=await import('../gorilla-lab/room-map-link.js');
+  const {prepareProgressiveMap,decodeMapCore,putMapImage}=await import('../gorilla-lab/progressive-map.js');
+  const {randomBytes}=await import('node:crypto');
+  const a='data:image/webp;base64,'+randomBytes(42000).toString('base64');
+  const b='data:image/webp;base64,'+randomBytes(31000).toString('base64');
+  const map={pieces:Array.from({length:20},(_,i)=>({texture:i%2?a:b})),
+    environment:{sky:'image',skyImage:a}};
+  const [compact,legacy]=await Promise.all([encodeRoomMapLink(map,true),encodeRoomMapLink(map,true,false)]);
+  assert.ok(compact.length<legacy.length/5);
+  assert.deepEqual(await decodeRoomMapDocument(compact),map);
+  assert.deepEqual(await decodeRoomMapDocument(legacy),map);
+  await assert.rejects(decodeRoomMapDocument(compact,200000),/trop lourde/);
+  const plan=prepareProgressiveMap(map);
+  assert.equal(plan.images.length,21);
+  assert.equal(plan.shared.images.length,2);
+  const {map:restored,images,aliases}=await decodeMapCore(await plan.shared.core);
+  for(const image of plan.shared.images){
+    assert.ok(images.includes(image.index));
+    const group=aliases.find(group=>group[0]===image.index)??[image.index];
+    for(const index of group)assert.ok(putMapImage(restored,index,image.source));
+  }
+  assert.deepEqual(restored,map);
+});

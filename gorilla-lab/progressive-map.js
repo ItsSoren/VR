@@ -1,4 +1,4 @@
-import {encodeRoomMapLink,decodeRoomMapLink,roomMapImportBytes} from './room-map-link.js';
+import {encodeRoomMapLink,decodeRoomMapDocument,roomMapImportBytes} from './room-map-link.js';
 
 export function splitMapImages(map){
   const core={...map,pieces:map.pieces.slice()},images=[];
@@ -18,16 +18,40 @@ export function splitMapImages(map){
 export function prepareProgressiveMap(map){
   const {core,images}=splitMapImages(map);
   if(!images.length)return null;
-  return {
-    core:encodeRoomMapLink({map:core,images:images.map(image=>image.index)},true),
-    images,
-  };
+  const unique=[],bySource=new Map();
+  for(const image of images){
+    const existing=bySource.get(image.source);
+    if(existing)existing.aliases.push(image.index);
+    else{
+      const entry={...image,aliases:[]};
+      unique.push(entry);bySource.set(image.source,entry);
+    }
+  }
+  const shared=unique.length<images.length;
+  const legacy={core:encodeRoomMapLink({map:core,images:images.map(image=>image.index)},true,false),images};
+  if(!shared)return legacy;
+  return {...legacy,shared:{
+    core:encodeRoomMapLink({map:core,images:unique.map(image=>image.index),
+      aliases:unique.flatMap(image=>image.aliases.length?[[image.index,...image.aliases]]:[])},true),
+    images:unique,
+  }};
 }
 export async function decodeMapCore(source,maxBytes=roomMapImportBytes){
-  const data=JSON.parse(await decodeRoomMapLink(source,maxBytes));
+  const data=await decodeRoomMapDocument(source,maxBytes);
+  const valid=i=>Number.isInteger(i)&&i>=-1&&i<(data.map?.pieces?.length??0);
   if(!Array.isArray(data.images)||!data.images.length||data.images.length>513||
-      new Set(data.images).size!==data.images.length||
-      !data.images.every(i=>Number.isInteger(i)&&i>=-1&&i<(data.map?.pieces?.length??0)))throw Error('Liste des images invalide.');
+      new Set(data.images).size!==data.images.length||!data.images.every(valid))throw Error('Liste des images invalide.');
+  if(data.aliases!==undefined){
+    const used=new Set(data.images),primary=new Set();
+    if(!Array.isArray(data.aliases)||!data.aliases.every(group=>{
+      if(!Array.isArray(group)||group.length<2||!data.images.includes(group[0])||primary.has(group[0]))return false;
+      primary.add(group[0]);
+      return group.slice(1).every(index=>{
+        if(!valid(index)||used.has(index))return false;
+        used.add(index);return true;
+      });
+    }))throw Error('Références des images invalides.');
+  }
   return data;
 }
 export function putMapImage(map,index,source){

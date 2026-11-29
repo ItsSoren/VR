@@ -1,4 +1,5 @@
-import {encodeRoomMapLink,decodeRoomMapLink,isEncodedRoomMap} from './room-map-link.js';
+import {createMapTextureCache} from './map-textures.js';
+import {encodeRoomMapLink,decodeRoomMapDocument,isEncodedRoomMap} from './room-map-link.js';
 import {prepareProgressiveMap,decodeMapCore,putMapImage} from './progressive-map.js';
 
 import {createTraffic} from './traffic.js';
@@ -22,7 +23,8 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
   const meshRows=[],hingeRows=[],mirrorRows=[],history=[],triggerRows=[];
   const hingeById=new Map();
   let insideTriggers=new Set();
-  const loader=new T.TextureLoader(), textures=new Map();
+  const textures=createMapTextureCache({maxSize:2048,
+    onOversize:()=>inform('Une texture a été ignorée : maximum 2048 px.')});
   let loadRequest=0,roomBase=null,loadedSource=null,progressiveRoom=null;
   let map=null, signature='', selection=-1,moving=-1,status='', lastGhostKey='';
   const slab=new T.BoxGeometry(1,1,1),ramp=rampGeometry();
@@ -32,37 +34,6 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
   const statusNode=document.querySelector('#map-note');
   function inform(message){status=message;statusNode.textContent=message;}
   function memo(){if(history.length>=20)history.shift();history.push(JSON.stringify(map));}
-  // Une source commune partage sa texture entre les pièces, y compris pendant leur reconstruction.
-  function acquireTexture(source,material){
-    let entry=textures.get(source);
-    if(!entry){
-      entry={materials:new Set(),texture:null,failed:false};
-      textures.set(source,entry);
-      const reject=message=>{
-        if(textures.get(source)!==entry||entry.failed)return;
-        entry.failed=true;
-        for(const user of entry.materials){user.map=null;user.needsUpdate=true;}
-        entry.texture?.dispose();
-        if(message)inform(message);
-      };
-      const texture=loader.load(source,image=>{
-        if(image.image.width>2048||image.image.height>2048)reject('Une texture a été ignorée : maximum 2048 px.');
-      },undefined,()=>reject());
-      entry.texture=texture;
-      texture.colorSpace=T.SRGBColorSpace;
-      texture.wrapS=texture.wrapT=T.RepeatWrapping;
-    }
-    entry.materials.add(material);
-    material.map=entry.failed?null:entry.texture;
-    return entry;
-  }
-  function pruneTextures(){
-    for(const [source,entry] of textures){
-      if(entry.materials.size)continue;
-      textures.delete(source);
-      if(!entry.failed)entry.texture.dispose();
-    }
-  }
   function card(model){
     const base=arena.mapMaterial(model.material,getLevel());
     if(!model.texture&&model.color==='#ffffff')return {material:base,custom:false};
@@ -70,7 +41,7 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
     material.onBeforeCompile=base.onBeforeCompile;
     material.customProgramCacheKey=base.customProgramCacheKey;
     material.color.multiply(new T.Color(model.color));
-    return {material,custom:true,ownTexture:model.texture?acquireTexture(model.texture,material):null};
+    return {material,custom:true,ownTexture:model.texture?textures.acquire(model.texture,material):null};
   }
   function removeRow(row){
     group.remove(row.mesh);
@@ -298,7 +269,7 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
       return {mesh,collider,custom:true,model:true};
     }
     let {material,custom,ownTexture}=piece.lamp?{material:mapLampMaterial(piece),custom:true}:card(piece);
-    if(piece.lamp&&piece.texture)ownTexture=acquireTexture(piece.texture,material);
+    if(piece.lamp&&piece.texture)ownTexture=textures.acquire(piece.texture,material);
     if(piece.terrain){
       if(!custom){
         const base=material;
@@ -359,14 +330,14 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
   }
   let worldLimits=null;
   const worldBox=new T.Box3(),pieceBox=new T.Box3();
-  function rebuild(){
+  function rebuild(serialized=map?JSON.stringify(map):null,preparedSignature){
     progressiveRoom=null;
     for(const row of meshRows)removeRow(row);
     meshRows.length=hingeRows.length=0;hingeById.clear();
     flights.length=0;mirrorRows.length=0;triggerRows.length=0;insideTriggers.clear();hasUseReaction=false;
     const nodes=map?.pieces??[];
     traffic.set(map?.traffic);mapLights.set(nodes);
-    signature=map?'custom-'+mapCode(JSON.stringify(map)):'';
+    signature=preparedSignature??(map?'custom-'+mapCode(serialized):'');
     // Asset-backed map pieces replace their matching built-in fixture instead of stacking on it.
     const mappedAssets=new Set(nodes.map(piece=>piece.model?.assetId).filter(Boolean));
     const mappedScenery=new Set(nodes.map(piece=>piece.sceneryId).filter(Boolean));
@@ -389,7 +360,7 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
       }
     }
     for(const row of meshRows)if(row.mesh.userData.mirrorSize)mirrorRows.push(row);
-    pruneTextures();
+    textures.prune();
     if(map){
       const retained=builtBoxes.filter(box=>!replaceableMeshes.has(box.mesh)&&shouldKeepArenaAsset(map,box.editorAssetId,mappedAssets,mappedScenery));
       const colliders=meshRows.filter((row,i)=>nodes[i].solid&&nodes[i].model?.kind!=='prop'&&nodes[i].model?.properties?.collidable!==false)
@@ -414,17 +385,17 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
     arena.bakeLightmap();
     onVisual();
     if(!roomBase){
-      const write=map?writeLocalMap(storageKey,JSON.stringify(map)):clearLocalMap(storageKey);
+      const write=map?writeLocalMap(storageKey,serialized):clearLocalMap(storageKey);
       write.catch(()=>inform('Sauvegarde locale indisponible. Exporte la carte pour la conserver.'));
     }
   }
-  function applyMap(value){
+  function applyMap(value,serialized,preparedSignature){
     map=value;selection=moving=-1;
     boot.set(map?.spawn.x??0,map?.spawn.y??0,map?.spawn.z??3);
-    rebuild();onReset(map?.spawn.yaw??0);
+    rebuild(serialized,preparedSignature);onReset(map?.spawn.yaw??0);
   }
-  function load(value){
-    const validated=parseMap(value);
+  function load(value){loadValidated(parseMap(value));}
+  function loadValidated(validated){
     loadRequest++;roomBase=null;loadedSource=null;history.length=0;
     applyMap(validated);
     inform('Map : '+map.name+' · '+map.pieces.length+' pièces');
@@ -527,7 +498,7 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
     try{
       if(file.size>maxMapBytes)throw Error('Map trop lourde.');
       const contents=await file.text();
-      if(request===loadRequest)load(contents);
+      if(request===loadRequest)load(JSON.parse(contents));
     }catch(e){if(request===loadRequest)inform(e.message);}
   };
   // Une importation peut se terminer après un reset ou un autre import. Seule l’opération courante peut charger la carte.
@@ -540,25 +511,26 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
     if(!response.ok)throw Error('URL de map inaccessible ('+response.status+').');
     if(Number(response.headers.get('content-length'))>maxMapBytes)throw Error('Map trop lourde.');
     const reader=response.body.getReader(),decoder=new TextDecoder();
+    const total=response.headers.get('content-encoding')?0:Number(response.headers.get('content-length'));
     let contents='',bytes=0;
     try{
       for(;;){
         const {done,value}=await reader.read();
         if(done)break;
         bytes+=value.byteLength;
-        progress?.({loaded:bytes,total:Number(response.headers.get('content-length')),seconds:(performance.now()-start)/1000});
+        progress?.({loaded:bytes,total,seconds:(performance.now()-start)/1000});
         if(bytes>maxMapBytes){await reader.cancel();throw Error('Map trop lourde.');}
         contents+=decoder.decode(value,{stream:true});
       }
     }finally{reader.releaseLock();}
-    return {url:url.href,map:parseMap(contents+decoder.decode())};
+    return {url:url.href,map:parseMap(JSON.parse(contents+decoder.decode()))};
   }
   async function loadURL(value){
     const request=++loadRequest;
     try{
       const source=await fetchMap(value,false);
       if(request!==loadRequest)return;
-      load(source.map);
+      loadValidated(source.map);
       loadedSource={url:source.url,signature};
       return true;
     }catch(e){if(request===loadRequest)inform(e.message);}
@@ -568,12 +540,14 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
     const request=++loadRequest;
     try{
       if(value instanceof Blob&&value.size>maxMapBytes)throw Error('Carte trop lourde.');
-      const remote=value==='arena'?null:value instanceof Blob?parseMap(await value.text()):isEncodedRoomMap(value)?
-        parseMap(await decodeRoomMapLink(value,maxMapBytes,signal)):(await fetchMap(value,true,progress,signal)).map;
+      const remote=value==='arena'?null:value instanceof Blob?parseMap(JSON.parse(await value.text())):isEncodedRoomMap(value)?
+        parseMap(await decodeRoomMapDocument(value,maxMapBytes,signal)):(await fetchMap(value,true,progress,signal)).map;
       if(request!==loadRequest||signal?.aborted)return false;
-      if(!accepts(remote))return false;
+      const serialized=remote?JSON.stringify(remote):null;
+      const preparedSignature=remote?'custom-'+mapCode(serialized):'';
+      if(!accepts(remote,preparedSignature))return false;
       roomBase??={map,history:history.slice(),source:loadedSource};
-      history.length=0;applyMap(remote);
+      history.length=0;applyMap(remote,serialized,preparedSignature);
       inform(remote?'Carte du salon · '+remote.name:'Carte du salon · Arène intégrée');
       return true;
     }catch(e){
@@ -592,34 +566,41 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
   }
   async function loadRoomCore(value,expected,active){
     const request=++loadRequest;
-    const {map:data,images}=await decodeMapCore(value,maxMapBytes);
+    const {map:data,images,aliases=[]}=await decodeMapCore(value,maxMapBytes);
     const remote=parseMap(data),fingerprint=JSON.stringify(remote);
     if(request!==loadRequest||!active())return null;
     if(progressiveRoom?.id===expected&&progressiveRoom.fingerprint===fingerprint){
-      progressiveRoom.pending=new Set(images);
+      progressiveRoom.pending=new Set(images);progressiveRoom.aliases=new Map(aliases.map(([i,...rest])=>[i,rest]));
       return images.length;
     }
     roomBase??={map,history:history.slice(),source:loadedSource};
     history.length=0;
-    applyMap(remote);
-    progressiveRoom={id:expected,fingerprint,pending:new Set(images)};
+    applyMap(remote,fingerprint);
+    progressiveRoom={id:expected,fingerprint,bytes:new Blob([fingerprint]).size,pending:new Set(images),aliases:new Map(aliases.map(([i,...rest])=>[i,rest]))};
     inform('Carte du salon · '+map.name+' · images en cours');
     return images.length;
   }
   function loadRoomImage(index,source,expected){
     if(progressiveRoom?.id!==expected||!progressiveRoom.pending.has(index))return false;
-    const record=index===-1?map.environment:map.pieces[index];
-    if(!record)return false;
-    const old=index===-1?{sky:record.sky,skyImage:record.skyImage}:{texture:record.texture};
-    if(!putMapImage(map,index,source))return false;
-    const last=progressiveRoom.pending.size===1;
-    if(last&&mapCode('custom-'+mapCode(JSON.stringify(map)))!==expected){
-      Object.assign(record,old);
-      return false;
+    const indices=[index,...(progressiveRoom.aliases.get(index)??[])],original=[];
+    let bytes=progressiveRoom.bytes;
+    function revert(){for(const {record,old} of original)Object.assign(record,old);}
+    for(const target of indices){
+      const record=target===-1?map.environment:map.pieces[target];
+      if(!record){revert();return false;}
+      const old=target===-1?{sky:record.sky,skyImage:record.skyImage}:{texture:record.texture};
+      if(!putMapImage(map,target,source)){revert();return false;}
+      original.push({target,record,old});
+      bytes+=source.length-((old.skyImage??old.texture)?.length??2);
     }
-    if(index===-1)arena.setEnvironment(map.environment);
-    else if(old.texture!==source){
-      const row=meshRows[index],material=row.mesh.material;
+    if(bytes>maxMapBytes){revert();return false;}
+    const last=progressiveRoom.pending.size===1;
+    const finalSignature=last?'custom-'+mapCode(JSON.stringify(map)):null;
+    if(last&&mapCode(finalSignature)!==expected){revert();return false;}
+    for(const {target,old} of original){
+      if(target===-1){arena.setEnvironment(map.environment);continue;}
+      if(old.texture===source)continue;
+      const row=meshRows[target],material=row.mesh.material;
       if(!row.custom){
         row.mesh.material=material.clone();
         row.mesh.material.onBeforeCompile=material.onBeforeCompile;
@@ -627,13 +608,14 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
         row.custom=true;
       }
       row.ownTexture?.materials.delete(row.mesh.material);
-      row.ownTexture=acquireTexture(source,row.mesh.material);
+      row.ownTexture=textures.acquire(source,row.mesh.material);
       row.mesh.material.needsUpdate=true;
-      pruneTextures();
     }
+    textures.prune();
+    progressiveRoom.bytes=bytes;
     progressiveRoom.pending.delete(index);
     if(last){
-      signature='custom-'+mapCode(JSON.stringify(map));
+      signature=finalSignature;
       progressiveRoom=null;
       inform('Carte du salon · '+map.name);
     }
