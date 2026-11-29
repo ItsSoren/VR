@@ -235,6 +235,8 @@ export function createEntityVisuals(scene){
         continue;
       }
       if(art.rig){
+        const scare=looks.get(p.id)?.sculpt?.screamer;
+        root.scale.setScalar(animate&&scare&&p.state===entityState.caught?1+.16*Math.exp(-art.clock*4):1);
         art.movingFor=gap*alpha>.002?.27:Math.max(0,art.movingFor-dt);
         const moving=art.movingFor>0;
         const clip=p.state===entityState.caught?3:p.state===entityState.chase?2:moving?1:0;

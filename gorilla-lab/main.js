@@ -2093,10 +2093,11 @@ renderer.setAnimationLoop((time,frame)=>{
   if(pendingCreatureCapture){
     const hit=pendingCreatureCapture;
     pendingCreatureCapture=null;
-    if(activeEntityDefinitions?.some(d=>d.id===hit.id&&d.look==='larry')){
-      larryAudio.scream({x:hit.x,y:hit.y+.85,z:hit.z});
-      larryResetAt=time+680;
-      showGameHint('BIG LARRY');
+    const definition=activeEntityDefinitions?.find(d=>d.id===hit.id),scare=definition?.sculpt?.screamer;
+    if(scare||definition?.look==='larry'){
+      larryAudio.scream({x:hit.x,y:hit.y+.85,z:hit.z},scare?.volume);
+      if(definition?.sculpt?.contact!=='animate')larryResetAt=time+(scare?.duration??.68)*1000;
+      showGameHint(definition.name);
     }else larryResetAt=time;
   }
   if(larryResetAt&&time>=larryResetAt){

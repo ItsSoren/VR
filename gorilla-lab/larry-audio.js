@@ -32,7 +32,7 @@ export function createLarryAudio(audio){
   const hunt=profile('larry-hunt',.58,23),scream=profile('larry-scream',.75,15);
   return {
     reset(){voices.clear();},
-    scream(position){audio.playSurface(scream,position);},
+    scream(position,volume){audio.playSurface(volume===undefined?scream:{...scream,volume},position);},
     update(poses,definitions,time){
       for(const pose of poses){
         if(!definitions.some(d=>d.id===pose.id&&d.look==='larry'))continue;

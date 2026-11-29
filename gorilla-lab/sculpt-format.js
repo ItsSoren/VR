@@ -27,7 +27,9 @@ for(const [side,sign] of [['G',-1],['D',1]]){
   );
 }
 const bounded=(value,low,high,fallback=0)=>Number.isFinite(value)?Math.max(low,Math.min(high,value)):fallback;
-export const sculptPose=()=>sculptJoints.map(()=>[0,0,0]);
+export const maxExtraBones=12;
+export const sculptRigJoints=data=>[...sculptJoints,...(data?.extraBones??[]).map(bone=>[bone.name,bone.parent,[0,0,0]])];
+export const sculptPose=(data)=>sculptRigJoints(data).map(()=>[0,0,0]);
 export function normalizeSculpt(raw){
   const baseCount=sculptVertexCounts[raw?.base],count=raw?.vertices?.length/3;
   if(!Number.isInteger(baseCount)||!Array.isArray(raw.vertices)||!Number.isInteger(count)||
@@ -38,6 +40,13 @@ export function normalizeSculpt(raw){
       !indices.every(index=>Number.isInteger(index)&&index>=0&&index<count))return null;
   }else if(count!==baseCount)return null;
   const textures=normalizeSculptTextures(raw.textures);
+  const extraBones=(Array.isArray(raw.extraBones)?raw.extraBones:[]).slice(0,maxExtraBones).map((bone,i)=>({
+    name:typeof bone?.name==='string'&&bone.name.trim()?bone.name.trim().slice(0,24):'Os '+(i+1),
+    parent:Number.isInteger(bone?.parent)?bounded(bone.parent,0,sculptJoints.length+i-1):0,
+  }));
+  const joints=sculptRigJoints({extraBones});
+  const scare=raw.screamer;
+
   return {
     base:raw.base,
     ...(Object.keys(textures).length?{textures}:{}),
@@ -45,10 +54,12 @@ export function normalizeSculpt(raw){
     vertices:raw.vertices.map(value=>Math.round(bounded(value,-3000,3000))),
     ...(raw.skinTexture==='larry'?{skinTexture:'larry'}:{}),
     color:typeof raw.color==='string'&&/^#[0-9a-f]{6}$/i.test(raw.color)?raw.color.toLowerCase():'#62566b',
-    pivots:sculptJoints.map(([, ,point],i)=>point.map((v,a)=>bounded(raw.pivots?.[i]?.[a],-3,3,v))),
+    ...(extraBones.length?{extraBones}:{}),
+    ...(scare?.enabled===true?{screamer:{enabled:true,duration:bounded(scare.duration,.15,2,.68),volume:bounded(scare.volume,0,1,.7)}}:{}),
+    pivots:joints.map(([, ,point],i)=>point.map((v,a)=>bounded(raw.pivots?.[i]?.[a],-3,3,v))),
     clips:sculptStates.map((_,i)=>(Array.isArray(raw.clips?.[i])?raw.clips[i]:[]).slice(0,12).map(frame=>({
       duration:bounded(frame?.duration,.08,2,.35),
-      pose:sculptJoints.map((_,j)=>[0,1,2].map(axis=>bounded(frame?.pose?.[j]?.[axis],-180,180))),
+      pose:joints.map((_,j)=>[0,1,2].map(axis=>bounded(frame?.pose?.[j]?.[axis],-180,180))),
     }))),
     ...(Number.isFinite(raw.skinBlend)?{skinBlend:bounded(raw.skinBlend,0,1,.5)}:{}),
     contact:raw.contact==='animate'?'animate':'kill',

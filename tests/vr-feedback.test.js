@@ -1056,3 +1056,28 @@ test('regional creature textures and independent light dispersion survive map no
   assert.equal(active[0].penumbra,.78);
   assert.ok(Math.abs(active[0].angle-Math.PI/10)<.00001);
 });
+
+test('custom child bones survive export, animate and can trigger a scare without elimination',async()=>{
+  const {sculptPreset}=await import('../gorilla-lab/larry-model.js');
+  const {sculptRig,playSculptClip}=await import('../gorilla-lab/sculpt-rig.js');
+  const {createEntitySimulation}=await import('../gorilla-lab/creature-runtime.js');
+  const raw=sculptPreset('vigie').sculpt;
+  raw.extraBones=[{parent:2,name:'Griffe'}];
+  raw.pivots.push([-.3,.5,0]);
+  raw.clips[3][0].pose.push([42,0,0]);
+  raw.screamer={enabled:true,volume:.4,duration:.9};
+  raw.contact='animate';
+  const map=parseMap({format:'gorilla-lab-map',version:1,pieces:[],entities:[{x:0,y:0,z:0,sculpt:raw}]});
+  const entity=parseMap(JSON.stringify(map)).entities[0];
+  const rig=sculptRig(entity.sculpt);
+  assert.equal(rig.bones[20].parent,rig.bones[2]);
+  playSculptClip(rig,entity.sculpt.clips[3],0,false);
+  assert.ok(Math.abs(rig.bones[20].rotation.x-42*Math.PI/180)<.0001);
+  rig.dispose();
+  const contacts=[];
+  const sim=createEntitySimulation((player,hit)=>contacts.push([player.id,hit.definition.sculpt.contact]));
+  sim.set([entity]);
+  sim.update(.067,[{id:1234567,x:0,y:.8,z:-.3}],[{heightfield:true,xMin:-10,xMax:10,zMin:-10,zMax:10,height:()=>0}]);
+  assert.deepEqual(contacts,[[1234567,'animate']]);
+  assert.equal(sim.poses[0].captureSeq,1);
+});

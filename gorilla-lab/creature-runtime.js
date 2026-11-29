@@ -150,11 +150,12 @@ export function createEntitySimulation(onCapture=()=>{}){
       if(distance(e,seen)<.52&&(protectedPlayers.get(seen.id)??0)<=time&&targetVisible(e,seen,boxes,.55,false)){
         const kills=d.sculpt?.contact!=='animate';
         e.state=entityState.caught;
-        const duration=d.sculpt?.clips[3].reduce((sum,frame)=>sum+frame.duration,0)||1.25;
+        const clipDuration=d.sculpt?.clips[3].reduce((sum,frame)=>sum+frame.duration,0)||1.25;
+        const duration=Math.max(clipDuration,d.sculpt?.screamer?.duration??0);
         e.holdUntil=time+duration;
         protectedPlayers.set(seen.id,time+duration+1.75);
-        if(kills&&d.look!=='larry'&&d.sculpt?.clips[3].length)e.strike={id:seen.id,time:time+Math.min(1,duration*.55)};
-        else if(kills){
+        if(kills&&!d.sculpt?.screamer&&d.look!=='larry'&&d.sculpt?.clips[3].length)e.strike={id:seen.id,time:time+Math.min(1,duration*.55)};
+        else if(kills||d.sculpt?.screamer){
           e.caught=seen.id;e.captureSeq=e.captureSeq%999+1;
           onCapture(seen,e);
         }

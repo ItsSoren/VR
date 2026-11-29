@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {mergeVertices} from 'three/addons/utils/BufferGeometryUtils.js';
-import {sculptJoints} from './sculpt-format.js';
+import {sculptRigJoints} from './sculpt-format.js';
 
 export function sculptGeometry(base,vertices,indices){
   if(indices){
@@ -31,12 +31,13 @@ export function sculptRig(data,geometry=sculptGeometry(data.base,data.vertices,d
   const mesh=new T.SkinnedMesh(geometry,material);
   mesh.frustumCulled=false;
   const pivots=data.pivots.map(point=>new T.Vector3(...point));
-  const bones=sculptJoints.map((_,i)=>{
+  const joints=sculptRigJoints(data);
+  const bones=joints.map((_,i)=>{
     const bone=new T.Bone();
     bone.position.copy(pivots[i]);
     return bone;
   });
-  const segments=sculptJoints.map(([,parent],i)=>{
+  const segments=joints.map(([,parent],i)=>{
     if(parent<0)mesh.add(bones[i]);
     else{
       bones[parent].add(bones[i]);
@@ -94,7 +95,7 @@ export function sculptRig(data,geometry=sculptGeometry(data.base,data.vertices,d
   }};
 }
 export function applySculptPose(rig,pose){
-  for(const [i,bone] of rig.bones.entries())bone.rotation.set(...pose[i].map(T.MathUtils.degToRad));
+  for(const [i,bone] of rig.bones.entries())bone.rotation.set(...(pose[i]??[0,0,0]).map(T.MathUtils.degToRad));
 }
 export function playSculptClip(rig,frames,time,loop=true){
   if(!frames.length)return;
@@ -104,8 +105,8 @@ export function playSculptClip(rig,frames,time,loop=true){
     if(time>frame.duration&&i<frames.length-1){time-=frame.duration;continue;}
     const next=frames[loop?(i+1)%frames.length:Math.min(i+1,frames.length-1)];
     const t=T.MathUtils.smoothstep(time/frame.duration,0,1);
-    for(const [j,bone] of rig.bones.entries())bone.rotation.set(...frame.pose[j].map((v,axis)=>
-      T.MathUtils.degToRad(T.MathUtils.lerp(v,next.pose[j][axis],t))));
+    for(const [j,bone] of rig.bones.entries())bone.rotation.set(...(frame.pose[j]??[0,0,0]).map((v,axis)=>
+      T.MathUtils.degToRad(T.MathUtils.lerp(v,next.pose[j]?.[axis]??0,t))));
     return;
   }
 }
