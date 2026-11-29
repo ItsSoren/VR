@@ -309,7 +309,7 @@ function buildWorkspaceShell(){
   const tabs=make('nav','inspector-tabs');
   tabs.setAttribute('aria-label','Propriétés');
   const specs=[['object','Modéliser'],['terrain','Terrain'],['material','Texturer'],['props','Props'],['collision','Collisions'],
-    ['behavior','Physique'],['audio','Audio'],['traffic','Circulation'],['entities','Entités'],['scene','Scène'],['publish','Jouer / Exporter']];
+    ['behavior','Physique'],['audio','Audio'],['traffic','Circulation'],['entities','Entités'],['lights','Lumières'],['scene','Scène'],['publish','Jouer / Exporter']];
   for(const [key,label] of specs){
     const button=make('button','inspector-tab',label);
     button.type='button';
@@ -347,7 +347,22 @@ function buildWorkspaceShell(){
   const audio=make('section');audio.id='audio-options';
   const traffic=make('section');traffic.id='traffic-options';
   const entities=make('section');entities.id='entity-options';
-  content.append(objectSection,collision,behavior,audio,traffic,entities,publish);
+  const lighting=make('section');lighting.id='light-options';
+  lighting.innerHTML=`<h3>Lumi&egrave;res</h3>
+    <div class="piece-actions"><button id="light-add">Ajouter une lumi&egrave;re</button></div>
+    <label class="compact"><input type="checkbox" id="work-light" checked> &Eacute;clairage de travail</label>
+    <p id="light-help">S&eacute;lectionne un luminaire dans la vue ou la hi&eacute;rarchie.</p>
+    <div class="fields" id="light-fields" hidden>
+      <label>Type<select data-lamp="kind"><option value="">Omnidirectionnelle</option><option value="spot">Projecteur</option></select></label>
+      <label>Couleur<input type="color" data-lamp="color"></label>
+      <label>Puissance<input type="number" min="0" max="120" data-lamp="power"></label>
+      <label>Port&eacute;e (m)<input type="number" min="1" max="18" step=".5" data-lamp="range"></label>
+      <label>Ouverture (&deg;)<input type="number" min="12" max="80" data-lamp="angle"></label>
+      <label>Inclinaison (&deg;)<input type="number" min="-180" max="180" data-lamp-transform="pitch"></label>
+      <label>Orientation (&deg;)<input type="number" min="-360" max="360" data-lamp-transform="yaw"></label>
+      <label class="compact"><input type="checkbox" data-lamp="permanent"> Allum&eacute;e en permanence</label>
+    </div>`;
+  content.append(objectSection,collision,behavior,audio,traffic,entities,lighting,publish);
   const sceneOptions=make('section','scene-options');
   sceneOptions.id='scene-options';
   sceneOptions.append(make('h2','','Paramètres de carte'));
@@ -1172,17 +1187,28 @@ function updateInspector() {
   audioEditor.refresh();
   trafficEditor.refresh();
   entityEditor.refresh();
+  const lamp=piece?.lamp;
+  $('light-fields').hidden=!lamp;
+  if(lamp){
+    for(const field of $('light-fields').querySelectorAll('[data-lamp]')){
+      const key=field.dataset.lamp;
+      if(field.type==='checkbox')field.checked=Boolean(lamp[key]);
+      else field.value=lamp[key]??(key==='angle'?36:'');
+    }
+    for(const field of $('light-fields').querySelectorAll('[data-lamp-transform]'))field.value=piece[field.dataset.lampTransform];
+  }
 }
 
 function applyEnvironmentPreview(){
   const show=Boolean(map.arenaBase||map.environment);
-  sun.visible=ambient.visible=!show;
-  for(const light of previewArena.lighting)light.visible=show;
+  const work=$('work-light').checked;
+  sun.visible=ambient.visible=!show||work;
+  for(const light of previewArena.lighting)light.visible=show&&!work;
   const {sunDisk}=previewArena;
-  sunDisk.visible=show&&(map.environment?.sunPower??3)>0;
+  sunDisk.visible=show&&!work&&(map.environment?.sunPower??3)>0;
   scene.background=show?referenceScene.background:neutralBackground;
   scene.backgroundRotation.copy(referenceScene.backgroundRotation);
-  scene.fog=show&&$('environment-fog-preview').checked?referenceScene.fog:null;
+  scene.fog=show&&!work&&$('environment-fog-preview').checked?referenceScene.fog:null;
   scene.environment=show?referenceScene.environment:null;
   scene.environmentIntensity=referenceScene.environmentIntensity;
   queueRender();
@@ -1230,6 +1256,25 @@ $('environment-aim-sun').onclick=()=>{
   controls.update();queueRender();
 };
 $('environment-fog-preview').onchange=applyEnvironmentPreview;
+$('work-light').onchange=applyEnvironmentPreview;
+$('light-add').onclick=()=>{
+  if(map.pieces.length>=maxPieces){notice('La carte a atteint sa limite de pièces.');return;}
+  remember();
+  const {x,y,z}=controls.target;
+  map.pieces.push(makePiece({name:'Luminaire',x,y:y+1.8,z,w:.5,h:.13,d:.24,solid:false,color:'#fff4dc',
+    lamp:{color:'#fff4dc',kind:'spot',angle:40,power:52,range:8,permanent:true},pitch:-65}));
+  selected=map.pieces.length-1;multiSelection.clear();map=parseMap(map);sync();
+};
+for(const field of $('light-fields').querySelectorAll('input,select'))field.onchange=()=>{
+  const piece=current();
+  if(!piece?.lamp)return;
+  const value=field.type==='checkbox'?field.checked:field.type==='number'?field.valueAsNumber:field.value;
+  if(field.type==='number'&&!Number.isFinite(value))return;
+  remember();
+  if(field.dataset.lampTransform)piece[field.dataset.lampTransform]=value;
+  else piece.lamp[field.dataset.lamp]=value;
+  map=parseMap(map);sync();
+};
 $('environment-bloom-preview').onchange=queueRender;
 $('environment-image').onchange=event=>{
   const field=event.currentTarget,file=field.files[0],editingMap=map;

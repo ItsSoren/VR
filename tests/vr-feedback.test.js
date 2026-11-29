@@ -934,7 +934,7 @@ test('Blackwater lamps illuminate the spawn and stay on across decks',async()=>{
   assert.equal(fixtures.length,18);
   const scene=new Scene(),lights=createMapLights(scene);
   lights.set(map.pieces);
-  const active=()=>scene.children[0].children.filter(light=>light.intensity>0);
+  const active=()=>scene.children[0].children.flatMap(light=>light.isGroup?light.children:[light]).filter(light=>light.intensity>0);
   lights.update({x:map.spawn.x,y:1.6,z:map.spawn.z});
   assert.ok(active().some(light=>Math.hypot(light.position.x-map.spawn.x,light.position.z-map.spawn.z)<3));
   assert.equal(active().length,18);
@@ -974,4 +974,36 @@ test('Larry has a single connected textured rig and detects players close behind
     {heightfield:true,xMin:-10,xMax:10,zMin:-10,zMax:10,height:()=>0},
   ]);
   assert.equal(sim.poses[0].state,entityState.chase);
+});
+
+test('empty sculpt clips animate an imported creature and editable presets retain the Larry texture',async()=>{
+  const {Scene}=await import('three');
+  const {sculptPreset}=await import('../gorilla-lab/larry-model.js');
+  const {createEntityVisuals}=await import('../gorilla-lab/creature-visuals.js');
+  const {normalizeSculpt}=await import('../gorilla-lab/sculpt-format.js');
+  for(const look of ['sentinelle','vigie','larry'])assert.ok(normalizeSculpt(sculptPreset(look).sculpt));
+  const sculpt=normalizeSculpt({...sculptPreset('larry').sculpt,clips:[]});
+  assert.equal(sculpt.skinTexture,'larry');
+  const scene=new Scene(),visual=createEntityVisuals(scene);
+  visual.set([{id:1,look:'larry',sculpt}]);
+  visual.draw([{id:1,x:0,y:0,z:0,yaw:0,state:0}],.016);
+  visual.draw([{id:1,x:.2,y:0,z:0,yaw:0,state:0}],.016);
+  const mesh=scene.children[0].children[0];
+  assert.ok(Math.abs(mesh.skeleton.bones[2].rotation.x)>.05);
+  visual.clear();
+});
+
+test('an editable projector survives map export and follows fixture rotation',async()=>{
+  const {Scene}=await import('three');
+  const {createMapLights}=await import('../gorilla-lab/map-lights.js');
+  const map=parseMap({format:'gorilla-lab-map',version:1,pieces:[{name:'Projecteur',x:4,y:3,z:2,
+    solid:false,yaw:90,lamp:{kind:'spot',color:'#ffeeaa',angle:40,power:52,range:8,permanent:true}}]});
+  const scene=new Scene(),lighting=createMapLights(scene);
+  lighting.set(parseMap(JSON.stringify(map)).pieces);
+  const lights=[];scene.traverse(node=>{if(node.isSpotLight)lights.push(node);});
+  assert.equal(lights.length,1);
+  const [spot]=lights;
+  assert.ok(spot.target.position.x<spot.position.x-.99);
+  assert.equal(spot.distance,8);
+  assert.equal(spot.intensity,52);
 });

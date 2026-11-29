@@ -1,4 +1,5 @@
-import {createLarryRig} from './larry-model.js';
+import {defaultSculptClips} from './sculpt-motion.js';
+import {createLarryRig,applyLarryTexture} from './larry-model.js';
 import {sculptRig,playSculptClip} from './sculpt-rig.js';
 import * as T from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
@@ -130,9 +131,10 @@ export function createEntityVisuals(scene){
       return {root,rig,larry:true,clock:0};
     }
     if(definition?.sculpt){
-      const root=new T.Group(),rig=sculptRig(definition.sculpt);
+      const root=new T.Group(),rig=sculptRig(definition.sculpt),fallback=defaultSculptClips();
+      if(definition.sculpt.skinTexture==='larry')applyLarryTexture(rig.mesh);
       root.add(rig.mesh);root.position.set(p.x,p.y,p.z);root.rotation.y=p.yaw;scene.add(root);
-      return {root,rig,clips:definition.sculpt.clips,state:null,clock:0};
+      return {root,rig,clips:definition.sculpt.clips.map((clip,i)=>clip.length?clip:fallback[i]),state:null,clock:0,movingFor:0};
     }
     const palette=creaturePalette(definition);
     const key=palette.fur+palette.face;
@@ -233,7 +235,8 @@ export function createEntityVisuals(scene){
         continue;
       }
       if(art.rig){
-        const moving=gap*alpha>.002;
+        art.movingFor=gap*alpha>.002?.27:Math.max(0,art.movingFor-dt);
+        const moving=art.movingFor>0;
         const clip=p.state===entityState.caught?3:p.state===entityState.chase?2:moving?1:0;
         if(art.state!==clip){
           art.state=clip;art.clock=0;

@@ -65,7 +65,12 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
   sculptLink.href='./model-editor.html?'+sculptParams;sculptLink.target='_blank';sculptLink.rel='noopener';
     const editSculpt=button('Modifier le corps et le squelette',async()=>{
     const d=current();
-    if(!d?.sculpt)return;
+    if(!d)return;
+    if(!d.sculpt){
+      const params=new URLSearchParams(sculptParams);
+      params.set('preset',d.look);params.set('mode','motion');
+      location.assign('./model-editor.html?'+params);return;
+    }
     const chosen=readSculpts(localStorage);
     let id=d.sculptId;
     try{
@@ -173,7 +178,8 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
       for(const key of ['look','fur','face'])fields[key].parentElement.hidden=Boolean(d.sculpt);
       resetColors.hidden=Boolean(d.sculpt);
       fly.checked=Boolean(d.flying);
-      editSculpt.hidden=!d.sculpt;
+      editSculpt.hidden=false;
+      editSculpt.textContent=d.sculpt?'Modifier le corps et le squelette':'Créer une copie modifiable';
       updateSculpt.hidden=!d.sculptId||!library.some(model=>model.id===d.sculptId);
       const palette=creaturePalette(d);
       for(const [key,element] of Object.entries(fields))element.value=palette[key]??d[key];

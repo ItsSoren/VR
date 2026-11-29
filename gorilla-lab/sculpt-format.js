@@ -27,13 +27,14 @@ export function normalizeSculpt(raw){
     count<4||count>maxSculptVertices||!raw.vertices.every(Number.isFinite))return null;
   const indices=raw.indices;
   if(indices!==undefined){
-    if(!Array.isArray(indices)||indices.length!==(count-2)*6||
+    if(!Array.isArray(indices)||indices.length<12||indices.length%3!==0||indices.length>maxSculptVertices*7||
       !indices.every(index=>Number.isInteger(index)&&index>=0&&index<count))return null;
   }else if(count!==baseCount)return null;
   return {
     base:raw.base,
     ...(indices?{indices}:{}),
     vertices:raw.vertices.map(value=>Math.round(bounded(value,-3000,3000))),
+    ...(raw.skinTexture==='larry'?{skinTexture:'larry'}:{}),
     color:typeof raw.color==='string'&&/^#[0-9a-f]{6}$/i.test(raw.color)?raw.color.toLowerCase():'#62566b',
     pivots:sculptJoints.map(([, ,point],i)=>point.map((v,a)=>bounded(raw.pivots?.[i]?.[a],-3,3,v))),
     clips:sculptStates.map((_,i)=>(Array.isArray(raw.clips?.[i])?raw.clips[i]:[]).slice(0,12).map(frame=>({

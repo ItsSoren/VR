@@ -13,19 +13,29 @@ export function createMapLights(scene,limit=4){
     group.add(light);
     return light;
   });
+  const staticLights=new T.Group();
+  group.add(staticLights);
+  function aim(light,piece){
+    const rotation=new T.Euler(T.MathUtils.degToRad(piece.pitch??0),T.MathUtils.degToRad(piece.yaw??0),0,'YXZ');
+    light.target.position.set(0,0,-1).applyEuler(rotation).add(light.position);
+    staticLights.add(light.target);
+  }
   let sources=[];
   const nearest=[];
   return {
     set(pieces){
       sources=pieces.filter(piece=>piece.lamp);
-      const permanent=sources.filter(piece=>piece.lamp.permanent).slice(0,24);
-      while(group.children.length>limit)group.children.at(-1).removeFromParent();
+      const permanent=sources.filter(piece=>piece.lamp.permanent||piece.lamp.kind==='spot').slice(0,24);
+      staticLights.clear();
       for(const piece of permanent){
-        const light=new T.PointLight(piece.lamp.color,piece.lamp.power,piece.lamp.range,2);
+        const {color,power,range,kind,angle}=piece.lamp;
+        const light=kind==='spot'?new T.SpotLight(color,power,range,T.MathUtils.degToRad(angle),.35,2):
+          new T.PointLight(color,power,range,2);
         light.position.set(piece.x,piece.y-.22,piece.z);
-        group.add(light);
+        if(light.isSpotLight)aim(light,piece);
+        staticLights.add(light);
       }
-      sources=sources.filter(piece=>!piece.lamp.permanent);
+      sources=sources.filter(piece=>!piece.lamp.permanent&&piece.lamp.kind!=='spot');
       group.visible=Boolean(sources.length||permanent.length);
       for(const light of lights){light.intensity=0;light.visible=Boolean(sources.length);}
     },
