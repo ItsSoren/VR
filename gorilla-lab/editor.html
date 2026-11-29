@@ -247,15 +247,16 @@
   .terrain-rules td button{justify-self:end}
   .add-terrain-rule{width:100%;min-height:43px;margin-top:8px;border-style:dashed}
   .add-terrain-rule span{font-size:20px;vertical-align:middle;margin-right:4px}
-  #scene-sidebar #scene-options,#collision-options,#light-options,#behavior-options,#audio-options,#traffic-options,#entity-options,#publish-options{display:none}
+  #scene-sidebar #scene-options,#collision-options,#light-options,#behavior-options,#audio-options,#traffic-options,#entity-options,#water-options,#publish-options{display:none}
   #scene-sidebar[data-tab="collision"] #collision-options,
   #scene-sidebar[data-tab="behavior"] #behavior-options,
   #scene-sidebar[data-tab="audio"] #audio-options,
   #scene-sidebar[data-tab="traffic"] #traffic-options,
   #scene-sidebar[data-tab="entities"] #entity-options,
+  #scene-sidebar[data-tab="water"] #water-options,
   #scene-sidebar[data-tab="lights"] #light-options,
   #scene-sidebar[data-tab="publish"] #publish-options{display:block}
-  #scene-sidebar:is([data-tab="collision"],[data-tab="behavior"],[data-tab="audio"],[data-tab="traffic"],[data-tab="entities"],[data-tab="lights"],[data-tab="publish"]) #object-section{display:none}
+  #scene-sidebar:is([data-tab="collision"],[data-tab="behavior"],[data-tab="audio"],[data-tab="traffic"],[data-tab="entities"],[data-tab="water"],[data-tab="lights"],[data-tab="publish"]) #object-section{display:none}
   #audio-options section+section{border-top:1px solid var(--border);margin-top:12px;padding-top:8px}
   #audio-options section>label{margin-bottom:7px}
   #audio-options p,#traffic-options p,#entity-options p{color:var(--muted)}
@@ -362,6 +363,7 @@
       </select></label>
       <button id="sidebar-toggle" title="Masquer ou afficher le panneau de propriétés">Propriétés</button>
       <button id="workspace-fullscreen" aria-pressed="false" title="Éditeur plein écran">⛶ Plein écran</button>
+      <button id="new-poolroom">Pool room</button>
       <button id="new-example">Arène de départ</button>
       <button id="blank-map">Nouvelle map</button>
       <label class="file">Importer JSON<input id="import-map" type="file" accept=".json,application/json"></label>

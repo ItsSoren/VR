@@ -1,3 +1,4 @@
+import {mergeGeometries,mergeVertices} from 'three/addons/utils/BufferGeometryUtils.js';
 import {sculptBrushAxes} from './sculpt-surface-paint.js';
 import {clipDuration,keyTimes,sampleSculptClip,moveSculptKey,insertSculptKey,resizeSculptClip,fitSculptPreset,removeSculptKey,minKeyGap,maxKeyGap} from './sculpt-timeline.js';
 import {larryBuffer} from './larry-audio.js';
@@ -54,6 +55,14 @@ export function openEntitySculptor({canvas,renderer,onClose}){
           <label data-ui="strength-label">Intensit&eacute; <input data-ui="strength" type="range" min=".15" max="1" step=".05" value=".65"></label>
           <label><input data-ui="mirror" type="checkbox" checked> Sym&eacute;trie gauche / droite</label>
           <label><input data-ui="adaptive" type="checkbox" checked> Ajouter des polygones sous la brosse</label>
+          <details>
+            <summary>Ajouter des membres ou assembler deux maillages</summary>
+            <label>Pièce <select data-ui="mesh-part"></select></label>
+            <label>Placement <select data-ui="mesh-side"><option value="one">Une pièce</option><option value="pair">Paire gauche / droite</option></select></label>
+            <label>Taille <input data-ui="mesh-size" type="number" min=".05" max="2" step=".05" value=".65"></label>
+            <fieldset><legend>Centre XYZ (m)</legend><div data-ui="mesh-position" style="display:flex;gap:4px"></div></fieldset>
+            <button data-ui="mesh-merge">Assembler au maillage</button>
+          </details>
           <p data-ui="mesh-count"></p>
           <button data-ui="simplify-all">Simplifier tout le mod&egrave;le</button>
           <label><input data-ui="wire" type="checkbox"> Afficher les polygones</label>
@@ -100,7 +109,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
           <section data-ui="skeleton">
           <label>Articulation <select data-ui="joint"></select></label>
           <div data-ui="bind-settings">
-            <div class="entity-actions"><button data-ui="bone-add">Ajouter un os enfant</button><button data-ui="bone-remove">Retirer le dernier os ajouté</button></div>
+            <div class="entity-actions"><button data-ui="bone-add">Ajouter un os enfant</button><button data-ui="bone-pair">Ajouter une paire symétrique</button><button data-ui="bone-remove">Retirer le dernier os ajouté</button></div>
             <label data-ui="bone-name-label">Nom de l’os ajouté<input data-ui="bone-name" maxlength="24"></label>
           <label>Souplesse des articulations <input data-ui="blend" type="range" min="0" max="1" step=".05" value=".5"></label>
           <p>Clique une articulation pour la choisir. Glisse-la pour d&eacute;placer son pivot en pose de repos.</p>
@@ -305,6 +314,8 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     return inputs;
   };
   const pivots=fields('pivot',.02,-3,3),rotations=fields('rotation',1,-180,180),translations=fields('translation',.01,-3,3);
+  const meshPosition=fields('mesh-position',.05,-3,3);
+  [.46,.72,0].forEach((value,i)=>{meshPosition[i].value=value;});
   const requestRender=()=>{if(!raf)raf=requestAnimationFrame(render);};
   controls.addEventListener('change',requestRender);
   const observer=new ResizeObserver(requestRender);observer.observe(canvas);
@@ -371,6 +382,10 @@ export function openEntitySculptor({canvas,renderer,onClose}){
   function library(){
     $('library').replaceChildren(option('','Brouillon'),...models.map(model=>option(model.id,model.name)));
     $('library').value=id??'';
+    const part=$('mesh-part'),prior=part.value;
+    part.replaceChildren(option('sphere','Sphère'),option('capsule','Capsule / membre'),option('box','Bloc'),
+      ...models.filter(model=>model.id!==id).map(model=>option('model:'+model.id,model.name)));
+    if(Array.from(part.options).some(option=>option.value===prior))part.value=prior;
   }
   function stop(){
     started=null;$('play').textContent='Lire';
@@ -433,6 +448,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     $('frame').value=String(frame);
     renderTimeline();updatePlayhead();
     $('bone-add').disabled=(data.extraBones?.length??0)>=maxExtraBones;
+    $('bone-pair').disabled=(data.extraBones?.length??0)>maxExtraBones-2;
     $('bone-remove').disabled=!data.extraBones?.length;
     const extra=data.extraBones?.[joint()-sculptJoints.length];
     $('bone-name-label').hidden=!extra;
@@ -769,16 +785,35 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     playTime=keyTimes(clip())[frame]??0;
     stop();updateControls();
   }
-  $('bone-add').onclick=()=>{
-    const parent=joint(),index=data.pivots.length;
-    (data.extraBones??=[]).push({name:'Os '+(index-sculptJoints.length+1),parent});
-    const [x,y,z]=data.pivots[parent];data.pivots.push([x,Math.min(3,y+.12),z]);
+  function appendJoint(parent,pivot,name){
+    const index=data.pivots.length;
+    (data.extraBones??=[]).push({name:name??'Os '+(index-sculptJoints.length+1),parent});
+    data.pivots.push(pivot);
     pose.push([0,0,0]);offsets.push([0,0,0]);
     for(const keys of [...data.clips,...Object.values(data.variantClips??{})])for(const key of keys){
       key.pose.push([0,0,0]);key.offsets?.push([0,0,0]);
     }
+    return index;
+  }
+  function finishJointEdit(index){
     animationUndo.length=animationRedo.length=0;
     syncJoints(index);edit();updateMode();
+  }
+  $('bone-add').onclick=()=>{
+    const parent=joint(),[x,y,z]=data.pivots[parent];
+    finishJointEdit(appendJoint(parent,[x,Math.min(3,y+.12),z]));
+  };
+  $('bone-pair').onclick=()=>{
+    const parent=joint(),[x,y,z]=data.pivots[parent];
+    const offset=Math.max(.15,Math.abs(x)+.12);
+    const label='Os '+(data.pivots.length-sculptJoints.length+1);
+    const other=sculptRigJoints(data).findIndex((_,i)=>{
+      const [ox,oy,oz]=data.pivots[i];
+      return Math.abs(ox+x)+Math.abs(oy-y)+Math.abs(oz-z)<.035;
+    });
+    const first=appendJoint(x>0&&other>=0?other:parent,[-offset,y,z],label+' G');
+    appendJoint(x<0&&other>=0?other:parent,[offset,y,z],label+' D');
+    finishJointEdit(first);
   };
   $('bone-remove').onclick=()=>{
     if(!data.extraBones?.length)return;
@@ -920,6 +955,37 @@ export function openEntitySculptor({canvas,renderer,onClose}){
   }
   $('undo').onclick=()=>history(undo,redo);
   $('redo').onclick=()=>history(redo,undo);
+  $('mesh-merge').onclick=()=>{
+    const kind=$('mesh-part').value,saved=models.find(model=>'model:'+model.id===kind);
+    let part=saved?sculptGeometry(saved.sculpt.base,saved.sculpt.vertices,saved.sculpt.indices):
+      kind==='box'?new T.BoxGeometry(.6,.6,.6,3,3,3):
+      kind==='capsule'?new T.CapsuleGeometry(.19,.56,5,10):new T.IcosahedronGeometry(.38,3);
+    const base=mesh.geometry.clone(),scale=T.MathUtils.clamp($('mesh-size').valueAsNumber||.65,.05,2);
+    const xyz=meshPosition.map(input=>T.MathUtils.clamp(input.valueAsNumber||0,-3,3));
+    for(const geometry of [base,part])for(const attribute of Object.keys(geometry.attributes))
+      if(attribute!=='position')geometry.deleteAttribute(attribute);
+    if(!part.index){const source=part;part=mergeVertices(source,1e-5);source.dispose();}
+    part.scale(scale,scale,scale).translate(...xyz);
+    const pieces=[base,part];
+    if($('mesh-side').value==='pair'&&Math.abs(xyz[0])>.001){
+      const mirrored=part.clone().scale(-1,1,1);
+      const index=mirrored.index.array;
+      for(let i=0;i<index.length;i+=3)[index[i],index[i+1]]=[index[i+1],index[i]];
+      pieces.push(mirrored);
+    }
+    const merged=mergeGeometries(pieces);
+    for(const geometry of pieces)geometry.dispose();
+    if(!merged)return;
+    const welded=mergeVertices(merged,.001);merged.dispose();
+    if(welded.attributes.position.count>maxSculptVertices||welded.index.count>maxSculptVertices*7){
+      welded.dispose();status('Maillage trop dense. Simplifie la pièce avant de l’assembler.');return;
+    }
+    undo.push(snapshot());if(undo.length>35)undo.shift();redo.length=0;
+    mesh.geometry.dispose();mesh.geometry=welded;
+    adaptiveMesh=true;adjacency=sculptNeighbors(welded);updateCount();
+    if(data.skinTexture==='larry')applyLarryTexture(mesh);
+    changed();status('Pièce assemblée. Les sommets coïncidents ont été soudés.');
+  };
   const brushNormal=new T.Vector3(),ringNormal=new T.Vector3(0,0,1),cameraPoint=new T.Vector3();
   const brushU=new T.Vector3(),brushV=new T.Vector3(),brushFrame=new T.Matrix4();
   function radiusAt(point){

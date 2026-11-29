@@ -1,3 +1,5 @@
+import {applyWaterMotion,createWaterVision} from './water.js';
+import {poolRoom} from './pool-room.js';
 import {blackwaterLab} from './blackwater-lab.js';
 import {createLarryAudio} from './larry-audio.js';
 import {createEntitySimulation} from './creature-runtime.js';
@@ -110,6 +112,9 @@ const bodyProxies=[.18,.17,.105].map(radius=>({radius,position:new T.Vector3()})
 const boot=new T.Vector3(labSpawn.x,labSpawn.y,labSpawn.z);
 rig.position.copy(boot);
 const velocity=new T.Vector3();
+const swimSamples=[{point:new T.Vector3(),volume:null},{point:new T.Vector3(),volume:null}];
+const swimPoint=new T.Vector3(),swimStroke=new T.Vector3(),waterVision=createWaterVision();
+let swimmingLast=false,swimAscendHeld=false;
 const delta=new T.Vector3(), worldHead=new T.Vector3(), rotated=new T.Vector3(), head=new T.Vector3();
 const point=new T.Vector3(), prior=new T.Vector3(), candidate=new T.Vector3(), scratch=new T.Vector3();
 const priorPlayer=new T.Vector3(),appliedMove=new T.Vector3(),previousHead=new T.Vector3(),playerNormal=new T.Vector3();
@@ -329,6 +334,7 @@ function resetObjects(){
   }
 }
 function resetPlayer(){
+  swimmingLast=false;for(const sample of swimSamples)sample.volume=null;
   standingHeight=NaN;drop=0;underSurfaceCrouch=0;
   blaster.reset();
   rig.position.copy(boot);yaw=T.MathUtils.degToRad(maps.yaw);pitch=0;rig.rotation.y=yaw;
@@ -1407,12 +1413,12 @@ addEventListener('keydown',e=>{
   if(!renderer.xr.isPresenting&&(e.code==='Tab'||e.code==='Escape')){
     e.preventDefault();if(!e.repeat)toggleSettings();return;
   }
-  if(e.code==='Space')e.preventDefault();
+  if(e.code==='Space'){e.preventDefault();swimAscendHeld=true;}
   keyboard.down(e.code,e.repeat);
   if(e.code==='KeyR')resetPlayer();
 });
-addEventListener('keyup',e=>keyboard.up(e.code));
-addEventListener('blur',()=>{keyboard.clear();flat.clear();blasterTrigger.clear();});
+addEventListener('keyup',e=>{if(e.code==='Space')swimAscendHeld=false;keyboard.up(e.code);});
+addEventListener('blur',()=>{swimAscendHeld=false;keyboard.clear();flat.clear();blasterTrigger.clear();});
 function grabFlat(origin,direction){
   if(riddenVehicle){
     const body=riddenVehicle;riddenVehicle=null;driveSpeed=0;
@@ -1741,6 +1747,17 @@ function character(frame,space,pose,dt,inputDt=dt){
   const floor=surfaceAt(worldHead);
   const gravity=9.81*(settings.gravity/5)*(floor?.gravity??1);
   currentGravity=gravity;
+  const volume=maps.waterAt(worldHead.x,worldHead.z,rig.position.y+.14,worldHead.y);
+  const immersion=volume?T.MathUtils.clamp((volume.top-rig.position.y)/Math.max(.5,head.y),0,1):0;
+  const swimming=Boolean(volume&&immersion>.25&&!riddenVehicle);
+  if(swimming!==swimmingLast){
+    locomotion.reset();
+    if(swimming){
+      underSurfaceCrouch=0;
+      showGameHint(inVR?'Nage en repoussant l’eau avec les mains.':'Nage · Espace pour remonter · Ctrl pour plonger');
+    }
+  }
+  swimmingLast=swimming;
   priorPlayer.copy(rig.position);
   const blockers=spectator.guestActive?replicaBlockers():objects;
   if(inVR){
@@ -1750,11 +1767,33 @@ function character(frame,space,pose,dt,inputDt=dt){
     handBoxes.length=0;
     for(const box of activeBoxes)handBoxes.push(box);
     if(settings.collisions&&settings.objects)for(const body of blockers)if(body.handCollider&&!body.owner)handBoxes.push(body.handCollider);
-    locomotion.move({head:worldHead,dt,inputDt,gravity,settings,boxes:handBoxes,velocity,movement:delta,reach:armSegmentLength()*2+.16});
+    if(swimming){
+      for(const [i,h] of hands.entries()){
+        const sample=swimSamples[i];
+        const wet=h.valid?maps.waterAt(h.target.x,h.target.z,h.target.y):null;
+        if(wet){
+          swimPoint.copy(h.target).sub(rig.position);
+          if(sample.volume===wet&&inputDt>0&&inputDt<.12){
+            swimStroke.copy(sample.point).sub(swimPoint).multiplyScalar(1/inputDt);
+            if(swimStroke.lengthSq()>.06&&swimStroke.lengthSq()<81)
+              velocity.addScaledVector(swimStroke,wet.config.propulsion*2.2*dt);
+          }
+          sample.point.copy(swimPoint);
+        }
+        sample.volume=wet;
+        if(h.valid){h.locomotionTarget.copy(h.target);h.surface=null;h.groundContact=false;}
+      }
+      applyWaterMotion(velocity,volume,immersion,dt,gravity);
+      velocity.clampLength(0,6+volume.config.propulsion*1.5);
+      delta.copy(velocity).multiplyScalar(dt);
+    }else{
+      for(const sample of swimSamples)sample.volume=null;
+      locomotion.move({head:worldHead,dt,inputDt,gravity,settings,boxes:handBoxes,velocity,movement:delta,reach:armSegmentLength()*2+.16});
+    }
     for(const hand of hands)updateGroundHaptics(hand,settings.stepHaptics,inputDt,.08+settings.stepHapticStrength*.04,40);
   }else{
     updateTorso(false,inputDt);
-    velocity.y-=gravity*dt;
+    if(!swimming)velocity.y-=gravity*dt;
     const x=Number(keys.has('KeyD'))-Number(keys.has('KeyA')||keys.has('KeyQ'))+flat.movement.x;
     const z=Number(keys.has('KeyS'))-Number(keys.has('KeyW')||keys.has('KeyZ'))+flat.movement.z;
     if(riddenVehicle){
@@ -1773,6 +1812,18 @@ function character(frame,space,pose,dt,inputDt=dt){
       rig.position.copy(body.mesh.position).addScaledVector(up,body.shape.thickness*.42);
       worldHead.copy(rig.position).add(head);
       velocity.set(0,0,0);delta.set(0,0,0);
+    }else if(swimming){
+      scratch.set(x,0,z).clampLength(0,1).applyAxisAngle(up,yaw);
+      const thrust=volume.config.propulsion*5;
+      velocity.addScaledVector(scratch,thrust*dt);
+      const tapped=flat.consumeJump();
+      const ascend=swimAscendHeld||tapped;
+      const descend=keys.has('ControlLeft')||keys.has('ControlRight');
+      velocity.y+=(Number(ascend)-Number(descend))*thrust*1.35*dt+(tapped?.7:0);
+      applyWaterMotion(velocity,volume,immersion,dt,gravity);
+      velocity.clampLength(0,6+volume.config.propulsion*1.5);
+      delta.copy(velocity).multiplyScalar(dt);
+      actions.delete('Space');
     }else{
     const sprint=keys.has('ShiftLeft')||keys.has('ShiftRight');
     scratch.set(x,0,z).clampLength(0,1).applyAxisAngle(up,yaw).multiplyScalar(sprint?5.4:3.4);
@@ -1850,7 +1901,7 @@ function character(frame,space,pose,dt,inputDt=dt){
   const landedWithSound=!inVR&&settings.stepAudio&&!wasOnGround&&grounded&&landingSpeed>=2.2&&landingSound&&
     mapAudio.impact(rig,landingSound,rig.position,landingSpeed);
   steps.update({dt:inputDt,inVR,hands,grounded,travel:Math.hypot(appliedMove.x,appliedMove.z),
-    volume:settings.stepVolume,enabled:settings.stepAudio&&!landedWithSound,surface:walkingSupport.surface??floor,
+    volume:settings.stepVolume,enabled:settings.stepAudio&&!landedWithSound&&!swimming,surface:walkingSupport.surface??floor,
     position:rig.position,playSurface:mapAudio.playSurface});
   if(inVR){
     // L’impulsion utilise le déplacement réalisé, une fois les collisions du corps résolues.
@@ -1960,6 +2011,7 @@ async function restoreStartingMap(){
   try{
     if(mapQuery.has('map'))await maps.loadURL(mapQuery.get('map'));
     else if(mapQuery.get('exercise')==='blackwater')maps.load(blackwaterLab());
+    else if(mapQuery.get('exercise')==='poolroom')maps.load(poolRoom());
     else if(mapQuery.get('exercise')==='entites')maps.load(entityExercise());
     else if(mapQuery.get('exercise')==='appuis')maps.load(thinSurfaceCourse());
     else if(mapQuery.get('exercise')==='boules')maps.load(sphereTestCourse());
@@ -2321,6 +2373,7 @@ renderer.setAnimationLoop((time,frame)=>{
     }
   }
   phoneUI.flush();
+  maps.updateWater(time/1000);
   updateMirror(time,pose);
   const renderStart=performance.now();
   const bloomProfile=settings.bloom?arena.bloomProfile:null;
@@ -2330,6 +2383,8 @@ renderer.setAnimationLoop((time,frame)=>{
   const useVrTrace=inVR&&settings.rayTrace;
   updateRayProbe(useVrTrace,objects);
   const visibleField=settings.vrFov/100;
+  const restoreWaterView=waterVision(scene,maps.waterAt(lightView.x,lightView.z,lightView.y));
+  try{
   const vrPostRendered=useVrPost&&vrEffects.render(scene,camera,{bloom:vrBloomProfile,visibleField});
   if(!vrPostRendered){
     vrFovMask.material.uniforms.visibleField.value=visibleField;
@@ -2346,6 +2401,7 @@ renderer.setAnimationLoop((time,frame)=>{
       if(pcAvatar){pcAvatar.root.visible=rigVisible;pcAvatar.bones.head.visible=true;}
     }
   }
+  }finally{restoreWaterView();}
   renderSubmissionCpuMs=performance.now()-renderStart;
   const frameDiagnostics={mode:inVR?'VR':'PC',frameMs:actual*1000,physicsCpuMs,debugCpuMs,mirrorCpuMs,renderSubmissionCpuMs,objects:remoteWorld?spectator.replicaCount:objects.length,
     moving:remoteWorld?null:objects.filter(o=>!o.owner&&!o.frozen&&!o.sleeping&&o.velocity.lengthSq()>.0001).length,

@@ -127,6 +127,22 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
   const flyLabel=make('label','Peut voler ');flyLabel.className='check';flyLabel.append(fly);form.append(flyLabel);
   fly.onchange=()=>commit(()=>{current().flying=fly.checked;});
   input('speed','Vitesse (m/s)','number',.5,4,.05);input('sight','Vue (m)','number',2,20,.25);
+  const behavior=make('select');
+  for(const [key,label] of [['','Choisir un comportement'],['guard','Gardien de zone'],['hunter','Chasseur rapide'],['passive','Patrouille passive']])
+    behavior.append(new Option(label,key));
+  const behaviorLabel=make('label','Préréglage de comportement');behaviorLabel.append(behavior);form.append(behaviorLabel);
+  const passive=make('input');passive.type='checkbox';
+  const passiveLabel=make('label','Ignorer les joueurs');passiveLabel.className='check';passiveLabel.append(passive);form.append(passiveLabel);
+  passive.onchange=()=>commit(()=>{current().passive=passive.checked;});
+  behavior.onchange=()=>{
+    const settings={guard:{passive:false,leash:14,speed:1.45,chaseSpeed:1.45,sight:10,hearing:4},
+      hunter:{passive:false,leash:0,speed:2.25,chaseSpeed:1.95,sight:16,hearing:8},
+      passive:{passive:true,leash:0,speed:1.45,chaseSpeed:1,sight:8,hearing:0}}[behavior.value];
+    if(settings)commit(()=>Object.assign(current(),settings));
+    behavior.value='';
+  };
+  input('chaseSpeed','Multiplicateur de poursuite','number',.5,3,.05);
+  input('leash','Rayon de détection depuis le départ · 0 = libre','number',0,100,1);
   input('hearing','Ouïe (m)','number',0,20,.5);
   const wander=make('input');wander.type='checkbox';
   const wanderLabel=make('label','Errer sans parcours ');wanderLabel.className='check';
@@ -206,6 +222,7 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
       for(const key of ['look','fur','face'])fields[key].parentElement.hidden=Boolean(d.sculpt);
       resetColors.hidden=Boolean(d.sculpt);
       fly.checked=Boolean(d.flying);
+      passive.checked=Boolean(d.passive);
       wander.checked=Boolean(d.wanderRadius);
       wanderLabel.hidden=Boolean(d.route.length);
       fields.wanderRadius.parentElement.hidden=!wander.checked||wanderLabel.hidden;
@@ -213,7 +230,7 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
       editSculpt.textContent=d.sculpt?'Modifier le corps et le squelette':'Créer une copie modifiable';
       updateSculpt.hidden=!d.sculptId||!library.some(model=>model.id===d.sculptId);
       const palette=creaturePalette(d);
-      for(const [key,element] of Object.entries(fields))element.value=typeof d[key]==='number'?Number(d[key].toFixed(3)):palette[key]??d[key]??(key==='hearing'?4:'');
+      for(const [key,element] of Object.entries(fields))element.value=typeof d[key]==='number'?Number(d[key].toFixed(3)):palette[key]??d[key]??({hearing:4,leash:0,chaseSpeed:1.65}[key]??'');
       for(const [i,p] of d.route.entries()){
         const row=make('li',p.x.toFixed(2)+' / '+p.y.toFixed(2)+' / '+p.z.toFixed(2)+' ');
         row.append(button('Replacer',()=>commit(()=>Object.assign(p,getPoint()))),

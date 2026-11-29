@@ -215,11 +215,13 @@ export function createEntitySimulation(onCapture=()=>{}){
       return;
     }
     if(e.state===entityState.caught){e.state=entityState.patrol;e.memory=null;e.seen=null;}
+    const targets=d.passive?[]:players;
+    const reachable=p=>!d.leash||distance(d,p)<=d.leash;
     if(time>=e.lookAt){
       e.lookAt=time+.16+(e.id%3)*.016;
       let closest=null,min=Infinity;
-      for(const p of players){
-        if((protectedPlayers.get(p.id)??0)>time)continue;
+      for(const p of targets){
+        if(!reachable(p)||(protectedPlayers.get(p.id)??0)>time)continue;
         const range=distance(e,p);
         if(range<min&&(targetVisible(e,p,boxes,d.sight,e.state!==entityState.chase)||
           (withinHitbox(e,p)&&clearContact(e,p,boxes)))){
@@ -233,7 +235,7 @@ export function createEntitySimulation(onCapture=()=>{}){
       }
       e.seen=closest?.id??null;
       if(!closest&&e.state===entityState.patrol){
-        const heard=listenForPlayer(e,players,boxes);
+        const heard=listenForPlayer(e,d.leash?targets.filter(reachable):targets,boxes);
         if(heard){
           e.wanderGoal=null;
           e.state=entityState.search;
@@ -246,7 +248,7 @@ export function createEntitySimulation(onCapture=()=>{}){
         }
       }
     }
-    const seen=e.seen===null?null:players.find(p=>p.id===e.seen);
+    const seen=e.seen===null?null:targets.find(p=>p.id===e.seen&&reachable(p));
     if(seen){
       e.wanderGoal=null;
       e.state=entityState.chase;
@@ -268,7 +270,7 @@ export function createEntitySimulation(onCapture=()=>{}){
         }
         return;
       }
-      move(e,seen,boxes,d.speed*1.65);
+      move(e,seen,boxes,d.speed*(d.chaseSpeed??1.65));
       return;
     }
     if(e.state===entityState.chase){e.state=entityState.search;e.searchUntil=time+2.6;}

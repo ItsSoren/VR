@@ -1,3 +1,6 @@
+import {normalizeWater,makeWaterMesh,waterVolume,waterAt,createWaterVision} from './water.js';
+import {createWaterEditor} from './water-editor.js';
+import {poolRoom} from './pool-room.js';
 import {createMapTextureCache} from './map-textures.js';
 import {blackwaterLab} from './blackwater-lab.js';
 import {createScreenBloom} from './hdr-bloom.js';
@@ -34,7 +37,7 @@ const uvFields=['uvScale','uvRotation','uvOffsetX','uvOffsetY'];
 const toolButtons = [...document.querySelectorAll('.tool')];
 const exercise=new URLSearchParams(location.search).get('exercise');
 const entityDemo=exercise==='entites';
-const draftKey=exercise==='blackwater'?'gorilla-lab-blackwater-draft':entityDemo?'gorilla-lab-entity-exercise-draft':'gorilla-lab-editor-draft';
+const draftKey=exercise==='poolroom'?'gorilla-lab-poolroom-draft':exercise==='blackwater'?'gorilla-lab-blackwater-draft':entityDemo?'gorilla-lab-entity-exercise-draft':'gorilla-lab-editor-draft';
 const modelPack = readModelPack(localStorage);
 const builtinModelLibrary=createBuiltinModelTemplates();
 const modelLibrary=[...new Map([...builtinModelLibrary,...modelPack.models.filter(model=>model.kind!=='avatar')].map(model=>[model.id,model])).values()].filter(model=>model.parts.length);
@@ -72,6 +75,7 @@ $('model-library').addEventListener('change',()=>{
 const shapes = {
   block: makePiece({w:1,h:1,d:1}),
   ramp: makePiece({ name: 'Rampe', w: 3, h: 1.15, d: 4, primitive:'ramp', material: 5 }),
+  water:makePiece({name:'Volume d’eau',w:9,h:2,d:12,solid:false,water:normalizeWater({})}),
   terrain: makePiece({name:'Terrain',w:18,h:.12,d:18,y:0,material:3,terrain:normalizeTerrain({amplitude:.7,grassDensity:1.7})}),
   wall: makePiece({ name: 'Mur', w: .45, h: 2.5, d: 3.5, material: 2 }),
 };
@@ -309,7 +313,7 @@ function buildWorkspaceShell(){
   const detailsPane=make('section','property-pane');
   const tabs=make('nav','inspector-tabs');
   tabs.setAttribute('aria-label','Propriétés');
-  const specs=[['object','Modéliser'],['terrain','Terrain'],['material','Texturer'],['props','Props'],['collision','Collisions'],
+  const specs=[['object','Modéliser'],['terrain','Terrain'],['water','Eau'],['material','Texturer'],['props','Props'],['collision','Collisions'],
     ['behavior','Physique'],['audio','Audio'],['traffic','Circulation'],['entities','Entités'],['lights','Lumières'],['scene','Scène'],['publish','Jouer / Exporter']];
   for(const [key,label] of specs){
     const button=make('button','inspector-tab',label);
@@ -346,6 +350,7 @@ function buildWorkspaceShell(){
     publish.append(make('h3','',title),actions);
   }
   const audio=make('section');audio.id='audio-options';
+  const water=make('section');water.id='water-options';
   const traffic=make('section');traffic.id='traffic-options';
   const entities=make('section');entities.id='entity-options';
   const lighting=make('section');lighting.id='light-options';
@@ -370,7 +375,7 @@ function buildWorkspaceShell(){
       <label>Orientation (&deg;)<input type="number" min="-360" max="360" data-lamp-transform="yaw"></label>
       <label class="compact"><input type="checkbox" data-lamp="permanent"> Allum&eacute;e en permanence</label>
     </div>`;
-  content.append(objectSection,collision,behavior,audio,traffic,entities,lighting,publish);
+  content.append(objectSection,collision,behavior,audio,water,traffic,entities,lighting,publish);
   const sceneOptions=make('section','scene-options');
   sceneOptions.id='scene-options';
   sceneOptions.append(make('h2','','Paramètres de carte'));
@@ -431,6 +436,21 @@ entityEditor=createEntityEditor({container:$('entity-options'),scene,getMap:()=>
   const {x,y,z,h,terrain}=selectedPiece;
   return {x,y:terrain?y:y+h*.5,z};
 },remember,save:pendingSave,render:()=>{paintPlan();queueRender();}});
+const editorWaterVision=createWaterVision(),editorWaters=[],editorWaves=[];
+let dryCamera=null;
+const waterEditor=createWaterEditor({container:$('water-options'),current,place:()=>setTool('water'),
+  preview(piece){
+    if(dryCamera){
+      camera.position.copy(dryCamera.position);controls.target.copy(dryCamera.target);dryCamera=null;
+    }else{
+      dryCamera={position:camera.position.clone(),target:controls.target.clone()};
+      const angle=T.MathUtils.degToRad(piece.yaw),positionY=piece.y+piece.h*.5-Math.min(piece.h*.48,1.3);
+      const x=piece.x-piece.water.bend*piece.w*.5,z=piece.z;
+      camera.position.set(piece.x+(x-piece.x)*Math.cos(angle),positionY,z-(x-piece.x)*Math.sin(angle));
+      controls.target.copy(camera.position).add(new T.Vector3(-Math.sin(angle),.035,-Math.cos(angle)));
+    }
+    controls.update();queueRender();return Boolean(dryCamera);
+  },remember,sync,triangles:()=>Math.round((group.children[selected]?.geometry.index?.count??0)/3)});
 const neutralBackground=new T.Color('#8fb6c6');
 scene.background = neutralBackground;
 const ambient=new T.HemisphereLight('#f0f5ff', '#8e775c', 2.6);
@@ -631,11 +651,15 @@ function queueRender() {
     camera.updateProjectionMatrix();
     previewArena.centerSky(camera.position,camera.far);
     mapLights.update(camera.position,true,camera.getWorldDirection(editorLightGaze));
+    for(const mesh of editorWaves)mesh.material.uniforms.t.value=time/1000;
+    const restoreWaterView=editorWaterVision(scene,waterAt(editorWaters,camera.position.x,camera.position.z,camera.position.y));
     const started=performance.now();
+    try{
     if(!previewBloom.render(scene,camera,$('environment-bloom-preview').checked&&previewArena.sunDisk.visible?previewArena.bloomProfile:null))renderer.render(scene,camera);
+    }finally{restoreWaterView();}
     const elapsed=performance.now()-started;
     if(elapsed>25)editorFps=Math.min(editorFps,1000/elapsed);
-    if(animateTraffic||Math.abs(camera.far-desired)>3)queueRender();
+    if(animateTraffic||editorWaves.length||Math.abs(camera.far-desired)>3)queueRender();
     updateDebugStats();
   });
 }
@@ -699,11 +723,19 @@ function drawFootprint(piece, fill, stroke, lineWidth, opacity) {
   const w=projectedWidth*planRange.scale,d=projectedDepth*planRange.scale;
   context.globalAlpha = opacity;
   context.fillStyle = fill;
-  context.fillRect(-w / 2, -d / 2, w, d);
+  if(piece.water){
+    context.beginPath();
+    for(let side=0;side<2;side++)for(let i=0;i<=20;i++){
+      const z=(side?20-i:i)/20-.5;
+      context.lineTo(w*((side?.5:-.5)+piece.water.bend*(4*z*z-.5)),z*d);
+    }
+    context.closePath();context.fill();
+  }else context.fillRect(-w / 2, -d / 2, w, d);
   context.globalAlpha = 1;
   context.strokeStyle = stroke;
   context.lineWidth = lineWidth;
-  context.strokeRect(-w / 2, -d / 2, w, d);
+  if(piece.water)context.stroke();
+  else context.strokeRect(-w / 2, -d / 2, w, d);
   context.restore();
 }
 
@@ -928,6 +960,7 @@ screen.addEventListener('pointercancel',()=>{if(gizmo.dragging)gizmo.pointerUp(n
 
 // Recrée les maillages éditables à partir du JSON et libère leurs ressources précédentes.
 function rebuildScene() {
+  editorWaters.length=editorWaves.length=0;
   mapLights.set(map.pieces);
   gizmo.detach();
   for (const mesh of [...group.children]) {
@@ -951,6 +984,14 @@ function rebuildScene() {
   });
   refreshEnvironment();
   for (const piece of map.pieces) {
+    if(piece.water){
+      const mesh=makeWaterMesh(piece);
+      mesh.userData.mapIndex=group.children.length;
+      group.add(mesh);placeMesh(mesh,piece);
+      editorWaters.push(waterVolume(piece));
+      if(mesh.userData.animatedWater)editorWaves.push(mesh);
+      continue;
+    }
     if(piece.model) {
       const mesh=new T.Mesh(createModelUnitGeometry(piece.model,new T.Vector3(piece.w,piece.h,piece.d)),createModelMaterial(piece.model));
       mesh.castShadow=mesh.receiveShadow=true;
@@ -1190,6 +1231,7 @@ function updateInspector() {
   if(['terrain','props'].includes(tab)&&!terrain||['behavior','material'].includes(tab)&&!piece)window.setInspectorTab('object');
   document.querySelector('.inspector-tab[data-tab="behavior"]').disabled=!piece;
   for(const name of ['terrain','props'])document.querySelector('.inspector-tab[data-tab="'+name+'"]').disabled=!terrain;
+  waterEditor.refresh();
   audioEditor.refresh();
   trafficEditor.refresh();
   entityEditor.refresh();
@@ -1416,7 +1458,7 @@ function undo() {
 function updateToolHelp(){
   const tip=toolHelp[tool]??'';
   if(tool!=='model'||!selectedModel()){
-    $('tool-help').textContent=tip;
+    $('tool-help').textContent=tool==='water'?'Clique au fond du bassin pour placer une surface d’eau. Règle ensuite son volume dans Eau.':tip;
     return;
   }
   const piece=modelPiece();
@@ -1484,6 +1526,7 @@ function fitViews() {
 
 // Remplace la carte courante en conservant une entrée d’annulation.
 function loadMap(next, message) {
+  dryCamera=null;waterEditor.resetPreview();
   remember();
   map = next;
   heldSnap=null;rejectedSnaps.clear();
@@ -1581,6 +1624,11 @@ function placementAt(canvas, event) {
     const x = snapCoordinate(hit.point.x), z = snapCoordinate(hit.point.z);
     return spawnOnTop(x, z, map.spawn.yaw);
   }
+  if(tool==='water'){
+    const bottom=pointUnderPointer(canvas,event,true)?.point??rayPlane(0);
+    const shape=shapes.water;
+    return bottom?{...shape,x:snapCoordinate(bottom.x),y:bottom.y+shape.h*.5,z:snapCoordinate(bottom.z)}:null;
+  }
   if(tool==='terrain'){
     const point=hit?.point??rayPlane(0);
     if(!point)return null;
@@ -1656,7 +1704,10 @@ function commitPlacement(canvas, event) {
     addPiece(placement);
     // Place once, then return to selection so the new object can immediately
     // be moved, rotated, resized, or edited without accidentally duplicating it.
-    if(placingModel){
+    if(placement.water){
+      setTool('move');window.setInspectorTab('water');
+      notice('Volume d’eau placé.');
+    }else if(placingModel){
       setTool('move');
       notice(placement.name+' placé · sélectionné. Tu peux maintenant le déplacer ou le modifier.');
     }
@@ -2106,6 +2157,7 @@ $('rotate').onclick = rotatePiece;
 $('undo').onclick = undo;
 $('zoom-fit').onclick = fitViews;
 $('snap').onchange = () => showGhost(null);
+$('new-poolroom').onclick=()=>{loadMap(parseMap(poolRoom()),'Pool room ouverte.');choose(map.pieces.findIndex(piece=>piece.water));window.setInspectorTab('water');};
 $('new-example').onclick = () => loadMap(defaultMap(), 'Arène de départ ouverte.');
 $('blank-map').onclick = () => {
   const size=T.MathUtils.clamp(Number($('map-world-size').value)||240,24,2048);
@@ -2524,6 +2576,7 @@ for(const canvas of [screen,plan])canvas.addEventListener('pointermove',event=>{
 });
 async function startEditor(){
 if(exercise==='blackwater')map=parseMap(blackwaterLab());
+if(exercise==='poolroom')map=parseMap(poolRoom());
 if(entityDemo)map=parseMap(entityExercise());
 try {
   const draft = await readLocalMap(draftKey);
@@ -2550,6 +2603,9 @@ resizeRenderer();
 resizePlan();
 fitViews();
 applyLayout();
+if(exercise==='poolroom'){
+  choose(map.pieces.findIndex(piece=>piece.water));window.setInspectorTab('water');
+}
 if(entityDemo||requestedEntity||editorParams.get('tab')==='entities')window.setInspectorTab('entities');
 if(requestedEntity){
   const url=new URL(location.href);

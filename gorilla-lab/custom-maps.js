@@ -1,3 +1,4 @@
+import {makeWaterMesh,waterVolume,waterAt} from './water.js';
 import {createMapTextureCache} from './map-textures.js';
 import {encodeRoomMapLink,decodeRoomMapDocument,isEncodedRoomMap} from './room-map-link.js';
 import {prepareProgressiveMap,decodeMapCore,putMapImage} from './progressive-map.js';
@@ -21,7 +22,7 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
   const group=new T.Group();scene.add(group);
   const traffic=createTraffic(scene),mapLights=createMapLights(scene);
   const meshRows=[],hingeRows=[],mirrorRows=[],history=[],triggerRows=[];
-  const hingeById=new Map();
+  const hingeById=new Map(),waters=[],waveMeshes=[];
   let insideTriggers=new Set();
   const textures=createMapTextureCache({maxSize:2048,
     onOversize:()=>inform('Une texture a été ignorée : maximum 2048 px.')});
@@ -236,6 +237,17 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
       shape,radius:shape.radius,friction:piece.grip,gravity:piece.gravity,bounce:piece.bounce,zone:true,type:piece.material};
   }
   function makeRow(piece,index){
+    if(piece.water){
+      const mesh=makeWaterMesh(piece);
+      mesh.position.set(piece.x,piece.y,piece.z);
+      mesh.scale.set(piece.w,piece.h,piece.d);
+      mesh.rotation.y=T.MathUtils.degToRad(piece.yaw);
+      mesh.userData.mapIndex=index;
+      group.add(mesh);
+      waters.push(waterVolume(piece));
+      if(mesh.userData.animatedWater)waveMeshes.push(mesh);
+      return {mesh,custom:true,colliders:[]};
+    }
     if(piece.model){
       const dimensions=new T.Vector3(piece.w,piece.h,piece.d);
       if(piece.model.parts.some(part=>part.reaction?.phase==='use'))hasUseReaction=true;
@@ -310,7 +322,7 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
           row.mesh.geometry=row.lowGeometry;
         }else row.mesh.geometry=row.fullGeometry;
       }
-      if(row.ownTexture||row.model||model.lamp)continue;
+      if(row.ownTexture||row.model||model.lamp||model.water)continue;
       const base=arena.mapMaterial(model.material,getLevel());
       if(!row.custom)row.mesh.material=base;
       else if(row.mesh.material.map!==base.map){
@@ -331,7 +343,7 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
   let worldLimits=null;
   const worldBox=new T.Box3(),pieceBox=new T.Box3();
   function rebuild(serialized=map?JSON.stringify(map):null,preparedSignature){
-    progressiveRoom=null;
+    progressiveRoom=null;waters.length=waveMeshes.length=0;
     for(const row of meshRows)removeRow(row);
     meshRows.length=hingeRows.length=0;hingeById.clear();
     flights.length=0;mirrorRows.length=0;triggerRows.length=0;insideTriggers.clear();hasUseReaction=false;
@@ -657,7 +669,9 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
   document.querySelector('#map-load-url').onclick=()=>loadURL(url.value);
   document.querySelector('#map-export').onclick=save;
   document.querySelector('#map-reset').onclick=reset;
-  return {updateLights:(position,direction)=>mapLights.update(position,false,direction),get trafficCount(){return traffic.count;},get entities(){return map?.entities;},get soundZones(){return map?.soundZones;},get soundAssets(){return map?.soundAssets;},get boundary(){return map?.boundary??null;},updateFlights,checkTriggers,interactReaction,updateHinges,interactHinge,receiveHingeRequest,hingeSnapshot,receiveHinges,get worldLimits(){return worldLimits;},placedModels:()=>map?.pieces.filter(p=>p.model?.kind==='prop')??[],modelPieces:()=>map?.pieces.filter(p=>!p.terrain&&p.name!=='Sol')??[],refreshMaterials,load,loadURL,loadRoomMap,loadRoomCore,loadRoomImage,leaveRoomMap,roomMapSource,reset,blank,undo,save,edit,recenter,inform,
+  return {waterAt:(x,z,low,high)=>waterAt(waters,x,z,low,high),
+    updateWater(time){for(const mesh of waveMeshes)mesh.material.uniforms.t.value=time;},
+    updateLights:(position,direction)=>mapLights.update(position,false,direction),get trafficCount(){return traffic.count;},get entities(){return map?.entities;},get soundZones(){return map?.soundZones;},get soundAssets(){return map?.soundAssets;},get boundary(){return map?.boundary??null;},updateFlights,checkTriggers,interactReaction,updateHinges,interactHinge,receiveHingeRequest,hingeSnapshot,receiveHinges,get worldLimits(){return worldLimits;},placedModels:()=>map?.pieces.filter(p=>p.model?.kind==='prop')??[],modelPieces:()=>map?.pieces.filter(p=>!p.terrain&&p.name!=='Sol')??[],refreshMaterials,load,loadURL,loadRoomMap,loadRoomCore,loadRoomImage,leaveRoomMap,roomMapSource,reset,blank,undo,save,edit,recenter,inform,
     mirrors:()=>mirrorRows,
     get usesBuiltInMirror(){return !map||map.arenaBase&&!map.editableArena&&!map.pieces.some(piece=>piece.sceneryId==='lab-mirror');},
     clearGhost(){ghost.visible=false;},get active(){return Boolean(map);},get builtIn(){return !map||map.arenaBase===true;},get assetLayer(){return map?.assetLayer===true;},

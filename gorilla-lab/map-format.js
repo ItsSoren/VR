@@ -1,3 +1,4 @@
+import {normalizeWater} from './water.js';
 import {normalizeSoundAssets,normalizeSoundZones,normalizeSurfaceSound} from './map-audio-format.js';
 import {roomMapImportBytes} from './room-map-link.js';
 import {normalizeTraffic} from './traffic-format.js';
@@ -60,20 +61,22 @@ export function parseMap(input){
     spawn:{x:number(s.x,-maxWorldReach,maxWorldReach,0),y:number(s.y,-maxWorldHeight,maxWorldHeight,.06),z:number(s.z,-maxWorldReach,maxWorldReach,3),yaw:number(s.yaw,-360,360,0)},
     pieces:pieces.map((p,i)=>{
       if(!p||typeof p!=='object')throw Error('Pièce invalide : '+(i+1));
-      const limit=p.terrain?maxTerrainSize:maxObjectSize;
+      const water=normalizeWater(p.water);
+      const limit=p.terrain&&!water?maxTerrainSize:maxObjectSize;
       const w=number(p.w,.01,limit,3),d=number(p.d,.01,limit,3);
-      const flight=p.solid===false?normalizeFlight(p.flight):null;
-      const surfaceSound=normalizeSurfaceSound(p.surfaceSound),lamp=normalizeLamp(p);
-      const terrain=p.terrain&&typeof p.terrain==='object'?normalizeTerrain(p.terrain,w*d):null;
-      const model=p.model ? normalizeModelPack({version:1,models:[p.model]}).models[0] : null;
+      const flight=!water&&p.solid===false?normalizeFlight(p.flight):null;
+      const surfaceSound=normalizeSurfaceSound(p.surfaceSound),lamp=water?null:normalizeLamp(p);
+      const terrain=!water&&p.terrain&&typeof p.terrain==='object'?normalizeTerrain(p.terrain,w*d):null;
+      const model=!water&&p.model ? normalizeModelPack({version:1,models:[p.model]}).models[0] : null;
       if(model && !model.parts.length)throw Error('Le modèle doit contenir au moins une forme.');
       return {
         name:text(p.name,36,'Pièce '+(i+1)),
         ...(typeof p.sceneryId==='string'&&/^[a-z0-9-]{1,48}$/i.test(p.sceneryId)?{sceneryId:p.sceneryId}:{}),
         x:number(p.x,-maxWorldReach,maxWorldReach,0),y:number(p.y,-maxWorldHeight,maxWorldHeight,0),z:number(p.z,-maxWorldReach,maxWorldReach,0),
         w,h:number(p.h,.01,256,.5),d,
-        pitch:terrain?0:number(p.pitch,-180,180,0),yaw:terrain?terrainQuarterYaw(number(p.yaw,-360,360,0)):number(p.yaw,-360,360,0),roll:terrain?0:number(p.roll,-180,180,0),
+        pitch:terrain||water?0:number(p.pitch,-180,180,0),yaw:terrain?terrainQuarterYaw(number(p.yaw,-360,360,0)):number(p.yaw,-360,360,0),roll:terrain||water?0:number(p.roll,-180,180,0),
         ...(terrain?{terrain}:{}),
+        ...(water?{water}:{}),
         ...(flight?{flight}:{}),...(lamp?{lamp}:{}),
         ...(surfaceSound?{surfaceSound}:{}),
         ...(model?{model}:{}),
@@ -83,7 +86,7 @@ export function parseMap(input){
         material:Math.round(number(p.material,0,16,0)),
         color:typeof p.color==='string'&&/^#[a-f0-9]{6}$/i.test(p.color)?p.color:'#ffffff',
         grip:number(p.grip,0,1.5,.8),gravity:number(p.gravity,.05,2.5,1),bounce:number(p.bounce,0,1.65,1),
-        solid:p.solid!==false,
+        solid:!water&&p.solid!==false,
         texture:typeof p.texture==='string'&&p.texture.length<=1_000_000&&/^data:image\/(?:png|jpeg|webp);base64,[a-z0-9+/=\r\n]+$/i.test(p.texture)?p.texture:null,
       };
     }),

@@ -1268,3 +1268,38 @@ test('room maps send repeated media once and restore every shared texture withou
   }
   assert.deepEqual(restored,map);
 });
+
+test('curved water uses the same orientation, bounds and depth as its visible mesh',async()=>{
+  const {Vector3}=await import('three');
+  const {waterVolume,waterAt,makeWaterMesh,applyWaterMotion,normalizeWater}=await import('../gorilla-lab/water.js');
+  const map=parseMap({format:'gorilla-lab-map',version:1,pieces:[
+    {x:4,y:0,z:3,w:8,h:4,d:12,yaw:90,pitch:45,solid:true,water:{bend:.6,detail:12,density:2,current:.5}},
+  ]});
+  const piece=map.pieces[0],volume=waterVolume(piece),mesh=makeWaterMesh(piece);
+  assert.equal(piece.solid,false);
+  assert.equal(piece.pitch,0);
+  assert.equal(mesh.geometry.index.count/3,288);
+  assert.equal(waterAt([volume],4,7,0),volume);
+  assert.equal(waterAt([volume],4,-1,0),null);
+  assert.equal(waterAt([volume],4,7,4),null);
+  const rising=new Vector3();
+  applyWaterMotion(rising,volume,1,.1,9.81);
+  assert.ok(rising.y>0&&rising.x>0);
+  volume.config=normalizeWater({density:0,waveHeight:0,waves:0});
+  const sinking=new Vector3();
+  applyWaterMotion(sinking,volume,1,.1,9.81);
+  assert.ok(sinking.y<0);
+  const still=makeWaterMesh({...piece,water:volume.config});
+  assert.equal(still.geometry.index.count/3,2);
+  assert.equal(still.userData.animatedWater,false);
+});
+
+test('pool room exports as a playable map with water and no entities',async()=>{
+  const {poolRoom}=await import('../gorilla-lab/pool-room.js');
+  const map=parseMap(poolRoom());
+  assert.equal(map.entities,undefined);
+  assert.equal(map.pieces.filter(piece=>piece.water).length,2);
+  assert.equal(map.environment.sky,'color');
+  assert.ok(map.pieces.some(piece=>piece.solid&&piece.name==='Passerelle'));
+  assert.deepEqual(parseMap(JSON.stringify(map)),map);
+});
