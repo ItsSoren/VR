@@ -1,3 +1,4 @@
+import {clipDuration,keyTimes,sampleSculptClip,moveSculptKey,insertSculptKey,minKeyGap,maxKeyGap} from './sculpt-timeline.js';
 import {larryBuffer} from './larry-audio.js';
 import * as T from 'three';
 import {defaultSculptClips} from './sculpt-motion.js';
@@ -5,7 +6,7 @@ import {sculptPreset,applyLarryTexture} from './larry-model.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {readSculpts,normalizeSculpt,sculptStorage,sculptJoints,sculptStates,sculptPose,maxSculptVertices,sculptTextureZones,sculptRigJoints,maxExtraBones} from './sculpt-format.js';
 import {sculptNeighbors,refineSculpt,simplifySculpt,sculptInfluence,shapeSculpt} from './sculpt-brush.js';
-import {sculptGeometry,sculptVertices,sculptRig,applySculptPose,playSculptClip} from './sculpt-rig.js';
+import {sculptGeometry,sculptVertices,sculptRig,applySculptPose} from './sculpt-rig.js';
 
 export function openEntitySculptor({canvas,renderer,onClose}){
   const models=readSculpts(localStorage);
@@ -80,10 +81,14 @@ export function openEntitySculptor({canvas,renderer,onClose}){
           <label>Axe de rotation à la souris <select data-ui="pose-axis"><option value="0">X</option><option value="1">Y</option><option value="2">Z</option></select></label>
           <p>Glisse une articulation dans la vue pour la tourner. Ajoute ensuite une pose clé.</p>
           <select data-ui="frame" hidden aria-label="Pose clé"></select>
-          <div class="entity-actions" data-ui="timeline" aria-label="Poses clés"></div>
-          <label>Dur&eacute;e de la pose <input data-ui="duration" type="number" min=".08" max="2" step=".05" value=".35"> s</label>
+
+          <label>Position de la clé (s)<input data-ui="key-time" type="number" min="0" step=".01"></label>
+          <label>Dur&eacute;e de la pose <input data-ui="duration" type="number" min=".08" max="30" step=".01" value=".35"></label>
+          <label>Temps immobile (s)<input data-ui="hold" type="number" min="0" max="30" step=".01" value="0"></label>
+          <label>Transition<select data-ui="curve"><option value="">Progressive</option><option value="linear">Linéaire</option><option value="step">Coupe</option></select></label>
           <div class="entity-actions"><button data-ui="add">Ajouter une pose clé</button><button data-ui="replace">Mettre &agrave; jour</button><button data-ui="delete">Supprimer</button></div>
           <div class="entity-actions"><button data-ui="rest">Remettre la pose &agrave; z&eacute;ro</button><button data-ui="play">Lire</button></div>
+          <label>Échanger les poses avec <select data-ui="swap-clip"></select></label>
           <label>Au contact <select data-ui="contact"><option value="kill">Animation + &eacute;limination</option><option value="animate">Animation seule</option></select></label>
           <fieldset><legend>Screamer au contact</legend>
             <label><input data-ui="scare" type="checkbox"> Activer</label>
@@ -97,9 +102,20 @@ export function openEntitySculptor({canvas,renderer,onClose}){
   `);
   const views=make('div','sculpt-views','<button data-view="front">Avant</button><button data-view="side">Côté</button><button data-view="top">Dessus</button><button data-view="fit">Tout voir</button>');
   const layout=document.querySelector('main.layout'),head=layout.querySelector('.viewport-head');
+  const timePanel=make('section','sculpt-time-panel',`
+    <div class="sculpt-time-head">
+      <label><input data-ui="ghost" type="checkbox" checked> Fantôme de la pose précédente</label>
+      <label>Aller à (s) <input data-ui="time-value" type="number" min="0" step=".01" value="0"></label>
+      <output data-ui="time-end"></output>
+    </div>
+    <div data-ui="timeline" class="sculpt-track" aria-label="Poses clés"></div>
+    <input data-ui="playhead" type="range" min="0" max="1" step=".001" value="0" aria-label="Curseur de lecture">
+  `);
+  timePanel.hidden=true;
+  layout.querySelector('.viewport').insertBefore(timePanel,layout.querySelector('.viewport-foot'));
   const title=head.querySelector('strong'),footer=layout.querySelector('.preview-footer');
   const previousTitle=title.textContent,previousFooter=footer.textContent;
-  const $=key=>inspector.querySelector('[data-ui="'+key+'"]')??toolbar.querySelector('[data-ui="'+key+'"]');
+  const $=key=>inspector.querySelector('[data-ui="'+key+'"]')??toolbar.querySelector('[data-ui="'+key+'"]')??timePanel.querySelector('[data-ui="'+key+'"]');
   document.querySelector('.top-actions').append(toolbar);
   layout.prepend(rail);layout.append(inspector);head.append(views);
   const wasFullscreen=document.body.classList.contains('preview-fullscreen');
@@ -138,7 +154,8 @@ export function openEntitySculptor({canvas,renderer,onClose}){
   const guideLine=new T.LineSegments(new T.BufferGeometry(),new T.LineBasicMaterial({color:'#96a9bb',depthTest:false}));
   guides.add(guideLine);
   const dots=[];
-  let audition,previewScareUntil=0;
+  let audition,previewScareUntil=0,playTime=0,ghostRig,dragKey=null;
+  const ghostMaterial=new T.MeshBasicMaterial({color:'#8ddcff',transparent:true,opacity:.25,wireframe:true,depthWrite:false});
   const ray=new T.Raycaster(),pointer=new T.Vector2(),plane=new T.Plane(),axis=new T.Vector3();
   const undo=[],redo=[];
   let activeBrush='hook',adaptiveMesh=false;
@@ -209,21 +226,55 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     if(rig)applySculptPose(rig,pose);
     requestRender();
   }
+  const clipIndex=()=>Number($('clip').value);
+  const previewFrames=()=>clip().length?clip():defaultSculptClips()[clipIndex()];
+  function updatePlayhead(){
+    const duration=clipDuration(previewFrames());
+    $('playhead').max=duration;
+    $('playhead').value=playTime;
+    if(document.activeElement!==$('time-value'))$('time-value').value=playTime.toFixed(2);
+    $('time-value').max=duration;
+    $('time-end').textContent=duration.toFixed(2)+' s au total';
+  }
+  function seek(time){
+    const frames=previewFrames();
+    playTime=T.MathUtils.clamp(time,0,clipDuration(frames));
+    const sampled=sampleSculptClip(frames,playTime,false);
+    if(sampled)pose=data.pivots.map((_,i)=>sampled[i]??[0,0,0]);
+    stop();
+    rotations.forEach((input,i)=>{input.value=pose[joint()][i];});
+    updatePlayhead();
+  }
+  function renderTimeline(){
+    const track=$('timeline'),times=keyTimes(clip()),duration=clipDuration(previewFrames());
+    track.replaceChildren();
+    for(const [i,at] of times.entries()){
+      const key=document.createElement('button');key.type='button';key.draggable=true;
+      key.textContent=String(i+1);
+      key.title='Pose '+(i+1)+' à '+at.toFixed(2)+' s';
+      key.setAttribute('aria-label',key.title);
+      key.style.left=(at/duration*100)+'%';
+      key.setAttribute('aria-pressed',String(i===frame));
+      key.onclick=()=>{frame=i;selectFrame();};
+      key.onkeydown=event=>{
+        if(!['ArrowLeft','ArrowRight'].includes(event.key))return;
+        event.preventDefault();
+        const delta=(event.key==='ArrowLeft'?-1:1)*(event.shiftKey?.25:.05);
+        applyKeys(moveSculptKey(clip(),i,at+delta));
+        $('timeline').children[frame]?.focus();
+      };
+      key.ondragstart=event=>{dragKey=i;event.dataTransfer.setData('text/plain',String(i));};
+      key.ondragend=()=>{dragKey=null;};
+      track.append(key);
+    }
+  }
   function updateControls(){
     pivots.forEach((input,i)=>{input.value=data.pivots[joint()][i];});
     rotations.forEach((input,i)=>{input.value=pose[joint()][i];});
     frame=Math.min(frame,Math.max(0,clip().length-1));
     $('frame').replaceChildren(...clip().map((_,i)=>option(i,'Pose '+(i+1))));
     $('frame').value=String(frame);
-    const timeline=$('timeline');
-    timeline.replaceChildren();
-    let time=0;
-    for(const [i,step] of clip().entries()){
-      const key=document.createElement('button');key.type='button';
-      key.textContent=(i+1)+' · '+time.toFixed(2)+' s';time+=step.duration;
-      key.setAttribute('aria-pressed',String(i===frame));
-      key.onclick=()=>{frame=i;selectFrame();};timeline.append(key);
-    }
+    renderTimeline();updatePlayhead();
     $('bone-add').disabled=(data.extraBones?.length??0)>=maxExtraBones;
     $('bone-remove').disabled=!data.extraBones?.length;
     const extra=data.extraBones?.[joint()-sculptJoints.length];
@@ -232,12 +283,19 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     $('scare').checked=Boolean(data.screamer?.enabled);
     $('scare-duration').value=data.screamer?.duration??.68;
     $('scare-volume').value=Math.round((data.screamer?.volume??.7)*100);
+    $('key-time').disabled=clip().length<2;
+    $('key-time').max=Math.max(0,clipDuration(clip())-minKeyGap);
+    $('key-time').value=keyTimes(clip())[frame]?.toFixed(2)??'';
     $('duration').value=clip()[frame]?.duration??.35;
+    $('hold').value=clip()[frame]?.hold??0;
+    $('curve').value=clip()[frame]?.curve??'';
+    $('swap-clip').replaceChildren(new Option('Choisir une animation',''),
+      ...sculptStates.flatMap((name,i)=>i===clipIndex()?[]:[new Option(name,String(i))]));
     $('replace').disabled=$('delete').disabled=!clip().length;
     $('add').disabled=clip().length>=12;
   }
   function updateMode(){
-    stop();rig?.dispose();rig=null;
+    stop();rig?.dispose();rig=null;ghostRig?.dispose();ghostRig=null;
     const mode=$('mode').value;
     for(const key of ['sculpt','motion','animation','textures']){
       $(key+'-tab').setAttribute('aria-pressed',String(key===mode));
@@ -248,7 +306,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     $('bind-settings').hidden=mode!=='motion';$('animation').hidden=mode!=='animation';
     $('preset-label').hidden=mode!=='sculpt';
     document.body.dataset.sculptPanel=mode;
-    $('textures').hidden=mode!=='textures';rail.hidden=mode!=='sculpt';
+    $('textures').hidden=mode!=='textures';rail.hidden=mode!=='sculpt';timePanel.hidden=mode!=='animation';
     const zones=Object.keys(data.textures??{});
     $('texture-summary').textContent=zones.length?zones.map(zone=>sculptTextureZones[zone]).join(' · '):'Aucune texture importée.';
     $('texture-remove').disabled=!data.textures?.[$('texture-zone').value];
@@ -270,7 +328,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     data=normalizeSculpt(model?.sculpt??{base:shape,vertices:sculptVertices(geometry)});
     if(!data.skinTexture&&material.map){material.map=null;material.needsUpdate=true;}
     if(data.skinTexture==='larry')applyLarryTexture(mesh);
-    pose=sculptPose(data);syncJoints(0);frame=0;undo.length=redo.length=0;dirty=false;
+    pose=sculptPose(data);syncJoints(0);frame=0;playTime=0;undo.length=redo.length=0;dirty=false;
     $('name').value=model?.name??'Ma créature';$('contact').value=data.contact;
     $('color').value=data.color;material.color.set(data.color);
     $('blend').value=data.skinBlend??.5;
@@ -362,6 +420,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
   function selectFrame(){
     if(clip().length)pose=structuredClone(clip()[frame].pose);
     else pose=sculptPose(data);
+    playTime=keyTimes(clip())[frame]??0;
     stop();updateControls();
   }
   $('bone-add').onclick=()=>{
@@ -405,15 +464,53 @@ export function openEntitySculptor({canvas,renderer,onClose}){
   };
   $('clip').onchange=()=>{frame=0;selectFrame();};
   $('frame').onchange=()=>{frame=Number($('frame').value);selectFrame();};
-  const makeFrame=()=>({duration:T.MathUtils.clamp($('duration').valueAsNumber||.35,.08,2),pose:structuredClone(pose)});
-  $('add').onclick=()=>{const next=clip().length?frame+1:0;clip().splice(next,0,makeFrame());frame=next;edit();updateControls();};
-  $('replace').onclick=()=>{clip()[frame]=makeFrame();edit();updateControls();};
+  const makeFrame=()=>({
+    duration:T.MathUtils.clamp($('duration').valueAsNumber||.35,minKeyGap,maxKeyGap),
+    hold:T.MathUtils.clamp($('hold').valueAsNumber||0,0,$('duration').valueAsNumber||.35),
+    curve:$('curve').value,
+    pose:structuredClone(pose),
+  });
+  function applyKeys(result){
+    data.clips[clipIndex()]=result.frames;frame=result.index;edit();selectFrame();
+  }
+  $('add').onclick=()=>{if(clip().length<12)applyKeys(insertSculptKey(clip(),playTime,makeFrame()));};
+  $('replace').onclick=()=>{clip()[frame]=makeFrame();edit();selectFrame();};
+  for(const field of ['duration','hold','curve'])$(field).onchange=()=>{
+    const key=clip()[frame];
+    if(!key)return;
+    const {duration,hold,curve}=makeFrame();
+    Object.assign(key,{duration,hold,curve});edit();selectFrame();
+  };
   $('delete').onclick=()=>{clip().splice(frame,1);frame=Math.max(0,frame-1);edit();selectFrame();};
   $('rest').onclick=()=>{pose=sculptPose(data);stop();updateControls();};
+  $('playhead').oninput=()=>seek($('playhead').valueAsNumber);
+  $('key-time').onchange=()=>{
+    const time=$('key-time').valueAsNumber;
+    if(Number.isFinite(time))applyKeys(moveSculptKey(clip(),frame,time));
+  };
+  $('time-value').onchange=()=>{if(Number.isFinite($('time-value').valueAsNumber))seek($('time-value').valueAsNumber);};
+  $('ghost').onchange=requestRender;
+  $('timeline').ondragover=event=>{if(dragKey!==null)event.preventDefault();};
+  $('timeline').ondrop=event=>{
+    if(dragKey===null)return;
+    event.preventDefault();
+    const track=$('timeline').getBoundingClientRect();
+    const t=T.MathUtils.clamp((event.clientX-track.left)/track.width,0,1)*clipDuration(clip());
+    const index=dragKey;dragKey=null;
+    applyKeys(moveSculptKey(clip(),index,t));
+  };
+  $('swap-clip').onchange=()=>{
+    const other=$('swap-clip').value;
+    if(other==='')return;
+    const i=clipIndex(),j=Number(other);
+    [data.clips[i],data.clips[j]]=[data.clips[j],data.clips[i]];
+    frame=0;edit();selectFrame();
+  };
   $('play').onclick=()=>{
-    if(started!==null){stop();return;}
+    if(started!==null){seek(playTime);return;}
     if(!clip().length)status('Aperçu de l’animation de base.');
-    started=performance.now();$('play').textContent='Arrêter';requestRender();
+    if(playTime>=clipDuration(previewFrames()))playTime=0;
+    started=performance.now()-playTime*1000;$('play').textContent='Pause';requestRender();
   };
   const buffer=()=>mesh.geometry.attributes.position;
   const snapshot=()=>({base:data.base,vertices:sculptVertices(mesh.geometry),
@@ -654,6 +751,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     if(!canLeave())return;
     void audition?.close();
     events.abort();observer.disconnect();cancelAnimationFrame(raf);controls.dispose();rig?.dispose();
+    ghostRig?.dispose();ghostMaterial.dispose();
     const resources=new Set();
     scene.traverse(node=>{if(node.geometry)resources.add(node.geometry);if(node.material)resources.add(node.material);});
     resources.add(activeMaterial);resources.add(jointMaterial);
@@ -661,7 +759,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     delete document.body.dataset.workspace;delete document.body.dataset.sculptPanel;
     if(wasFullscreen)document.body.classList.add('preview-fullscreen');
     title.textContent=previousTitle;footer.textContent=previousFooter;
-    toolbar.remove();rail.remove();inspector.remove();views.remove();
+    toolbar.remove();rail.remove();inspector.remove();views.remove();timePanel.remove();
     // OrbitControls disposal clears the shared canvas's touch-action style.
     canvas.style.touchAction='none';onClose();
   }
@@ -685,7 +783,24 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     if(camera.aspect!==w/h){camera.aspect=w/h;camera.updateProjectionMatrix();}
     controls.update();
     if(rig){
-      if(started!==null)playSculptClip(rig,clip().length?clip():defaultSculptClips()[Number($('clip').value)],(now-started)/1000,Number($('clip').value)!==3);
+      if(started!==null){
+        const frames=previewFrames(),duration=clipDuration(frames),elapsed=(now-started)/1000;
+        const loop=clipIndex()!==3;
+        playTime=loop?elapsed%duration:Math.min(elapsed,duration);
+        const sampled=sampleSculptClip(frames,playTime,false);
+        if(sampled)applySculptPose(rig,sampled);
+        updatePlayhead();
+        if(!loop&&elapsed>=duration)seek(duration);
+      }
+      const times=keyTimes(clip()),previous=times.findLastIndex(at=>at<playTime-.001);
+      if(!timePanel.hidden&&$('ghost').checked&&started===null&&previous>=0){
+        if(!ghostRig){
+          ghostRig=sculptRig({...data,...snapshot(),textures:undefined});
+          ghostRig.mesh.material=ghostMaterial;ghostRig.mesh.renderOrder=2;scene.add(ghostRig.mesh);
+        }
+        ghostRig.mesh.visible=true;
+        applySculptPose(ghostRig,clip()[previous].pose);
+      }else if(ghostRig)ghostRig.mesh.visible=false;
       rig.mesh.scale.setScalar(now<previewScareUntil?1.085:1);
       rig.mesh.updateMatrixWorld(true);
       const lines=[];

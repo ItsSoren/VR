@@ -1081,3 +1081,21 @@ test('custom child bones survive export, animate and can trigger a scare without
   assert.deepEqual(contacts,[[1234567,'animate']]);
   assert.equal(sim.poses[0].captureSeq,1);
 });
+
+test('animation timeline holds, interpolates, inserts and reorders poses at precise times',async()=>{
+  const {keyTimes,clipDuration,sampleSculptClip,moveSculptKey,insertSculptKey}=await import('../gorilla-lab/sculpt-timeline.js');
+  const keys=[{duration:1,hold:.4,curve:'linear',pose:[[0,0,0]]},
+    {duration:1,curve:'step',pose:[[60,0,0]]},{duration:1,pose:[[-30,0,0]]}];
+  assert.equal(sampleSculptClip(keys,.39,false)[0][0],0);
+  assert.ok(Math.abs(sampleSculptClip(keys,.7,false)[0][0]-30)<.00001);
+  assert.equal(sampleSculptClip(keys,1.7,false)[0][0],60);
+  assert.equal(sampleSculptClip(keys,2,false)[0][0],-30);
+  const inserted=insertSculptKey(keys,.65,{duration:.35,pose:[[25,0,0]]});
+  assert.equal(inserted.index,1);
+  assert.deepEqual(keyTimes(inserted.frames),[0,.65,1,2]);
+  assert.equal(clipDuration(inserted.frames),3);
+  const moved=moveSculptKey(inserted.frames,1,2.5);
+  assert.equal(moved.index,3);
+  assert.deepEqual(keyTimes(moved.frames),[0,1,2,2.5]);
+  assert.equal(clipDuration(moved.frames),3);
+});

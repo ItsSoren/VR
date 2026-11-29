@@ -1,3 +1,5 @@
+import {minKeyGap,maxKeyGap} from './sculpt-timeline.js';
+
 export const sculptStates=['Repos','Patrouille','Poursuite','Contact'];
 export const sculptTextureZones={all:'Tout le corps',head:'Tête',body:'Torse',arms:'Bras',legs:'Jambes'};
 function normalizeSculptTextures(raw){
@@ -58,7 +60,9 @@ export function normalizeSculpt(raw){
     ...(scare?.enabled===true?{screamer:{enabled:true,duration:bounded(scare.duration,.15,2,.68),volume:bounded(scare.volume,0,1,.7)}}:{}),
     pivots:joints.map(([, ,point],i)=>point.map((v,a)=>bounded(raw.pivots?.[i]?.[a],-3,3,v))),
     clips:sculptStates.map((_,i)=>(Array.isArray(raw.clips?.[i])?raw.clips[i]:[]).slice(0,12).map(frame=>({
-      duration:bounded(frame?.duration,.08,2,.35),
+      duration:bounded(frame?.duration,minKeyGap,maxKeyGap,.35),
+      ...(Number.isFinite(frame?.hold)&&frame.hold>0?{hold:bounded(frame.hold,0,bounded(frame?.duration,minKeyGap,maxKeyGap,.35),0)}:{}),
+      ...(['linear','step'].includes(frame?.curve)?{curve:frame.curve}:{}),
       pose:joints.map((_,j)=>[0,1,2].map(axis=>bounded(frame?.pose?.[j]?.[axis],-180,180))),
     }))),
     ...(Number.isFinite(raw.skinBlend)?{skinBlend:bounded(raw.skinBlend,0,1,.5)}:{}),

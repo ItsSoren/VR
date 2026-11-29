@@ -1,3 +1,4 @@
+import {sampleSculptClip} from './sculpt-timeline.js';
 import * as T from 'three';
 import {mergeVertices} from 'three/addons/utils/BufferGeometryUtils.js';
 import {sculptRigJoints} from './sculpt-format.js';
@@ -98,15 +99,6 @@ export function applySculptPose(rig,pose){
   for(const [i,bone] of rig.bones.entries())bone.rotation.set(...(pose[i]??[0,0,0]).map(T.MathUtils.degToRad));
 }
 export function playSculptClip(rig,frames,time,loop=true){
-  if(!frames.length)return;
-  const duration=frames.reduce((sum,frame)=>sum+frame.duration,0);
-  time=loop?time%duration:Math.min(time,duration);
-  for(const [i,frame] of frames.entries()){
-    if(time>frame.duration&&i<frames.length-1){time-=frame.duration;continue;}
-    const next=frames[loop?(i+1)%frames.length:Math.min(i+1,frames.length-1)];
-    const t=T.MathUtils.smoothstep(time/frame.duration,0,1);
-    for(const [j,bone] of rig.bones.entries())bone.rotation.set(...(frame.pose[j]??[0,0,0]).map((v,axis)=>
-      T.MathUtils.degToRad(T.MathUtils.lerp(v,next.pose[j]?.[axis]??0,t))));
-    return;
-  }
+  const pose=sampleSculptClip(frames,time,loop);
+  if(pose)applySculptPose(rig,pose);
 }
