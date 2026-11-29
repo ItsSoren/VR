@@ -31,6 +31,8 @@ export function normalizeEntities(input){
       ...(hex(entry.face)?{face:entry.face.toLowerCase()}:{}),
       ...(sculpt?{sculpt,...(typeof entry.sculptId==='string'?{sculptId:entry.sculptId.slice(0,64)}:{})}:{}),
       ...(entry.flying===true?{flying:true}:{}),
+      ...(Number.isFinite(entry.hearing)?{hearing:finite(entry.hearing,0,20,4)}:{}),
+      ...(Number.isFinite(entry.wanderRadius)&&entry.wanderRadius>0?{wanderRadius:finite(entry.wanderRadius,.5,100,5)}:{}),
       yaw:finite(entry.yaw,-360,360,0),
       speed:finite(entry.speed,.5,4,1.65), sight:finite(entry.sight,2,20,10),
       route:(Array.isArray(entry.route)?entry.route:[]).slice(0,entry.look==='larry'?24:maxPatrolPoints).filter(coordinates).map(point),

@@ -37,7 +37,7 @@ export function createEntityReplicas(){
       pose.z+=(target.z+vz*ahead-pose.z)*alpha;
       const turn=target.yaw-pose.yaw;
       pose.yaw+=Math.atan2(Math.sin(turn),Math.cos(turn))*alpha;
-      pose.state=target.state;result.push(pose);
+      pose.state=target.state;pose.animationSlot=target.animationSlot;result.push(pose);
     }
     return result;
   }};

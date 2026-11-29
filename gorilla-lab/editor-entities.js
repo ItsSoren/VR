@@ -13,7 +13,7 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
   const sculptStyles=new WeakMap();
   function sculptStyle(sculpt){
     if(!sculpt)return null;
-    if(!sculptStyles.has(sculpt))sculptStyles.set(sculpt,JSON.stringify([sculpt.color,sculpt.vertices,sculpt.indices,sculpt.skinTexture,sculpt.textures]));
+    if(!sculptStyles.has(sculpt))sculptStyles.set(sculpt,JSON.stringify([sculpt.color,sculpt.vertices,sculpt.indices,sculpt.skinTexture,sculpt.textures,sculpt.paintZones]));
     return sculptStyles.get(sculpt);
   }
   const markerGeometry=new T.ConeGeometry(.30,.58,5);
@@ -127,6 +127,15 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
   const flyLabel=make('label','Peut voler ');flyLabel.className='check';flyLabel.append(fly);form.append(flyLabel);
   fly.onchange=()=>commit(()=>{current().flying=fly.checked;});
   input('speed','Vitesse (m/s)','number',.5,4,.05);input('sight','Vue (m)','number',2,20,.25);
+  input('hearing','Ouïe (m)','number',0,20,.5);
+  const wander=make('input');wander.type='checkbox';
+  const wanderLabel=make('label','Errer sans parcours ');wanderLabel.className='check';
+  wanderLabel.append(wander);form.append(wanderLabel);
+  wander.onchange=()=>commit(()=>{
+    if(wander.checked)current().wanderRadius=6;
+    else delete current().wanderRadius;
+  });
+  input('wanderRadius','Rayon autour du départ (m)','number',.5,100,.5);
   list.onchange=()=>{selected=Number(list.value);clearPlacement();refresh();render();};
   function refreshPreviews(data){
     if(data===displayedDefinitions)return;
@@ -160,6 +169,14 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
       marker.position.set(p.x,p.y+.34,p.z);marker.rotation.z=Math.PI;
       marker.renderOrder=20;group.add(marker);
     }
+    if(!d.route.length&&d.wanderRadius){
+      const points=Array.from({length:48},(_,i)=>{
+        const angle=i/48*Math.PI*2;
+        return new T.Vector3(d.x+Math.cos(angle)*d.wanderRadius,d.y+.09,d.z+Math.sin(angle)*d.wanderRadius);
+      });
+      const boundary=new T.LineLoop(new T.BufferGeometry().setFromPoints(points),routeMaterial);
+      boundary.renderOrder=20;group.add(boundary);
+    }
     if(d.route.length){
       const path=d.route.length>1?[...points,d.route[0]]:points;
       const line=new T.Line(new T.BufferGeometry().setFromPoints(path.map(p=>new T.Vector3(p.x,p.y+.055,p.z))),routeMaterial);
@@ -189,11 +206,14 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
       for(const key of ['look','fur','face'])fields[key].parentElement.hidden=Boolean(d.sculpt);
       resetColors.hidden=Boolean(d.sculpt);
       fly.checked=Boolean(d.flying);
+      wander.checked=Boolean(d.wanderRadius);
+      wanderLabel.hidden=Boolean(d.route.length);
+      fields.wanderRadius.parentElement.hidden=!wander.checked||wanderLabel.hidden;
       editSculpt.hidden=false;
       editSculpt.textContent=d.sculpt?'Modifier le corps et le squelette':'Créer une copie modifiable';
       updateSculpt.hidden=!d.sculptId||!library.some(model=>model.id===d.sculptId);
       const palette=creaturePalette(d);
-      for(const [key,element] of Object.entries(fields))element.value=typeof d[key]==='number'?Number(d[key].toFixed(3)):palette[key]??d[key];
+      for(const [key,element] of Object.entries(fields))element.value=typeof d[key]==='number'?Number(d[key].toFixed(3)):palette[key]??d[key]??(key==='hearing'?4:'');
       for(const [i,p] of d.route.entries()){
         const row=make('li',p.x.toFixed(2)+' / '+p.y.toFixed(2)+' / '+p.z.toFixed(2)+' ');
         row.append(button('Replacer',()=>commit(()=>Object.assign(p,getPoint()))),
@@ -203,6 +223,7 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
     }
     message.textContent=pendingSculpt?'Clique sur un sol pour placer « '+pendingSculpt.name+' ».':placement==='spawn'?'Clique au sol pour placer la créature.':
       placement==='route'?'Clique au sol pour ajouter des points. Reclique sur Tracer la patrouille pour terminer.':
+      d&&!d.route.length&&d.wanderRadius?'Errance dans un rayon de '+d.wanderRadius+' m.':
       d?d.route.length+' / '+routeLimit(d)+' points':'';
     drawRoute(d);
   }

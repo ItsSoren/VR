@@ -1,4 +1,5 @@
-import {defaultSculptClips} from './sculpt-motion.js';
+import {defaultSculptClips,sculptFrames,sculptStates,sculptLoop,sculptGroup} from './sculpt-motion.js';
+import {fitSculptPreset,sampleSculptClip} from './sculpt-timeline.js';
 import {createLarryRig,applyLarryTexture} from './larry-model.js';
 import {sculptRig,playSculptClip} from './sculpt-rig.js';
 import * as T from 'three';
@@ -134,7 +135,12 @@ export function createEntityVisuals(scene){
       const root=new T.Group(),rig=sculptRig(definition.sculpt),fallback=defaultSculptClips();
       if(definition.sculpt.skinTexture==='larry'&&!definition.sculpt.textures)applyLarryTexture(rig.mesh);
       root.add(rig.mesh);root.position.set(p.x,p.y,p.z);root.rotation.y=p.yaw;scene.add(root);
-      return {root,rig,clips:definition.sculpt.clips.map((clip,i)=>clip.length?clip:fallback[i]),state:null,clock:0,movingFor:0};
+      const sculpt=definition.sculpt;
+      const clips=sculptStates.map((_,slot)=>{
+        const frames=sculptFrames(sculpt,slot),duration=sculpt.clipOptions?.[slot]?.duration;
+        return frames.length?frames:duration?fitSculptPreset(fallback[slot],duration):fallback[slot];
+      });
+      return {root,rig,sculpt,clips,slot:0,state:null,clock:0,movingFor:0};
     }
     const palette=creaturePalette(definition);
     const key=palette.fur+palette.face;
@@ -236,17 +242,27 @@ export function createEntityVisuals(scene){
       }
       if(art.rig){
         const scare=looks.get(p.id)?.sculpt?.screamer;
-        root.scale.setScalar(animate&&scare&&p.state===entityState.caught?1+.16*Math.exp(-art.clock*4):1);
+        const {sculpt,clips}=art;
         art.movingFor=gap*alpha>.002?.27:Math.max(0,art.movingFor-dt);
-        const moving=art.movingFor>0;
-        const clip=p.state===entityState.caught?3:p.state===entityState.chase?2:moving?1:0;
-        if(art.state!==clip){
-          art.state=clip;art.clock=0;
-          for(const bone of art.rig.bones)bone.rotation.set(0,0,0);
+        const slot=p.animationSlot??(p.state===entityState.caught?3:p.state===entityState.chase?2:
+          p.state===entityState.search?12:art.movingFor>0?1:0);
+        const group=sculptGroup(slot);
+        if(art.state===null||slot!==art.slot){
+          const frames=clips[art.slot],loop=sculptLoop(sculpt,art.slot);
+          if(art.state!==null&&group!==3&&p.animationSlot!==undefined){
+            art.previous={pose:sampleSculptClip(frames,art.clock,loop),
+              offsets:sampleSculptClip(frames,art.clock,loop,'offsets')};
+          }else art.previous=null;
+          art.state=group;art.slot=slot;art.clock=0;
         }
-        art.clock+=dt;
-        const frames=art.clips[clip].length?art.clips[clip]:art.clips[0];
-        if(animate)playSculptClip(art.rig,frames,art.clock,clip!==3);
+        if(animate){
+          const blend=Math.min(1,art.clock/.18);
+          if(blend===1)art.previous=null;
+          playSculptClip(art.rig,clips[art.slot],art.clock+(p.animationSlot===undefined&&group!==3?dt:0),
+            sculptLoop(sculpt,art.slot),art.previous,art.previous?blend:1);
+          root.scale.setScalar(scare&&group===3?1+.16*Math.exp(-art.clock*4):1);
+          art.clock+=dt;
+        }
         continue;
       }
       const alert=Number(p.state===entityState.chase||p.state===entityState.caught);

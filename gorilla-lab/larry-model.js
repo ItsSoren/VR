@@ -51,8 +51,9 @@ export function applyLarryTexture(mesh){
     albedo??=new T.TextureLoader().load(larryTexture);
     albedo.colorSpace=T.SRGBColorSpace;
     albedo.anisotropy=8;
-    mesh.material.map=albedo;
-    mesh.material.needsUpdate=true;
+    const material=Array.isArray(mesh.material)?mesh.material[0]:mesh.material;
+    material.map=albedo;
+    material.needsUpdate=true;
   }
 }
 const larryPivots=()=>sculptJoints.map(([, ,p])=>[p[0]*.83,p[1]*.87,p[2]-.018]);

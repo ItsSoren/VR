@@ -60,9 +60,15 @@ body[data-sculpt-panel]:not([data-sculpt-panel=sculpt]) .layout{grid-template-co
 .sculpt-time-head label{display:flex;align-items:center;gap:6px}.sculpt-time-head input[type=number]{width:72px;min-height:24px}
 .sculpt-time-head output{margin-left:auto}
 .sculpt-track{height:30px;position:relative;margin:6px 12px 0;border-block-end:1px solid #617283}
-.sculpt-track button{position:absolute;top:1px;transform:translateX(-50%);padding:2px 6px;min-height:22px;background:#344759;border-color:#7594af;cursor:grab}
+.sculpt-track::after{content:"";position:absolute;left:var(--play-progress,0%);top:0;bottom:0;width:1px;background:#ffe3b8;pointer-events:none}
+.sculpt-track button{position:absolute;top:1px;transform:translateX(-50%);padding:2px 6px;min-height:22px;background:#344759;border-color:#7594af;cursor:pointer}
 .sculpt-track button[aria-pressed=true]{background:#674b28;border-color:#f3c078;color:#fff}
-.sculpt-time-panel input[type=range]{display:block;min-height:16px;accent-color:#efbc78;padding:0}
+.sculpt-time-panel input[type=range]{appearance:none;display:block;width:calc(100% - 8px);height:23px;min-height:23px;margin:2px 4px 0;padding:0;border:0;background:none;cursor:ew-resize}
+.sculpt-time-panel input[type=range]::-webkit-slider-runnable-track{height:5px;border-radius:4px;background:linear-gradient(to right,#efbc78 var(--play-progress,0%),#4c6376 var(--play-progress,0%))}
+.sculpt-time-panel input[type=range]::-webkit-slider-thumb{appearance:none;width:14px;height:21px;margin-top:-8px;border:2px solid #ffe3b8;border-radius:3px;background:#b46e36}
+.sculpt-time-panel input[type=range]::-moz-range-track{height:5px;border-radius:4px;background:#4c6376}
+.sculpt-time-panel input[type=range]::-moz-range-progress{height:5px;background:#efbc78}
+.sculpt-time-panel input[type=range]::-moz-range-thumb{width:12px;height:18px;border:2px solid #ffe3b8;border-radius:3px;background:#b46e36}
 .sculpt-views{display:flex;gap:5px}
 .sculpt-views button{min-height:24px;padding:3px 7px}
 @media(max-width:550px){.sculpt-views button{padding-inline:4px;font-size:10px}}

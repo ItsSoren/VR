@@ -187,11 +187,13 @@ test('a six-player room carries captures and maps in the same entity packet',asy
   client.join('TEST58','vr');globalSocket.onopen();
   time=1000;
   const entities=Array.from({length:16},(_,i)=>({id:i+1,x:i,y:0,z:0,yaw:0,state:0}));
-  Object.assign(entities[4],{state:3,caught:7654321,captureSeq:2});
+  Object.assign(entities[4],{state:3,caught:7654321,captureSeq:2,animationSlot:11});
+  entities[5].animationSlot=13;
   assert.ok(client.tick({x:0,y:1,z:0,yaw:0,map:8,entities,roomSource:'part:fixture'}));
   assert.equal(last.roomSource,'part:fixture');
   assert.equal(last.entities.length,16);
   assert.deepEqual(last.entities[4],entities[4]);
+  assert.deepEqual(last.entities[5],entities[5]);
   time=1100;
   assert.ok(client.tick({x:0,y:1,z:0,yaw:0,map:8,entities,roomSource:'part:fixture'}));
   assert.equal(last.entities,undefined);
@@ -1098,4 +1100,79 @@ test('animation timeline holds, interpolates, inserts and reorders poses at prec
   assert.equal(moved.index,3);
   assert.deepEqual(keyTimes(moved.frames),[0,1,2,2.5]);
   assert.equal(clipDuration(moved.frames),3);
+});
+
+test('closing the timeline interpolates translations and preserves authored key times on resize',async()=>{
+  const {clipDuration,keyTimes,resizeSculptClip,sampleSculptClip,removeSculptKey}=await import('../gorilla-lab/sculpt-timeline.js');
+  const start={duration:1,pose:[[0,0,0]]};
+  const end={duration:1,hold:.5,curve:'step',pose:[[0,45,0]],offsets:[[0,0,-.5]]};
+  const keys=resizeSculptClip([start,end],3);
+  assert.equal(clipDuration(keys),3);
+  assert.deepEqual(keyTimes(keys),[0,1]);
+  assert.ok(sampleSculptClip(keys,2.8,true,'offsets')[0][2]>-.1);
+  assert.equal(sampleSculptClip(keys,3,true)[0][1],0);
+  assert.equal(sampleSculptClip(keys,3,false,'offsets')[0][2],-.5);
+  assert.equal(clipDuration(removeSculptKey(keys,1)),3);
+});
+
+test('an entity wanders within its radius and the host rotates saved idle variants',async()=>{
+  const {createEntitySimulation}=await import('../gorilla-lab/creature-runtime.js');
+  const {normalizeEntities}=await import('../gorilla-lab/entity-format.js');
+  const {sculptPreset}=await import('../gorilla-lab/larry-model.js');
+  const {defaultSculptClips}=await import('../gorilla-lab/sculpt-motion.js');
+  const presets=defaultSculptClips();
+  const model={...sculptPreset('vigie').sculpt,variantClips:{4:presets[4],5:presets[5]},
+    motionGroups:{0:{shuffle:true,repeats:1}}};
+  const definitions=normalizeEntities([
+    {x:0,y:0,z:0,flying:true,wanderRadius:3},
+    {x:8,y:0,z:0,flying:true,sculpt:model},
+  ]);
+  const sim=createEntitySimulation(),slots=new Set();
+  sim.set(definitions);
+  let furthest=0;
+  for(let i=0;i<520;i++){
+    sim.update(.067,[],[]);
+    const [wandering,resting]=sim.poses;
+    furthest=Math.max(furthest,Math.hypot(wandering.x,wandering.z));
+    slots.add(resting.animationSlot);
+  }
+  assert.ok(furthest>.5&&furthest<=3);
+  assert.ok(slots.has(4)&&slots.has(5));
+});
+
+test('a moving player behind a creature triggers the authored hearing alert',async()=>{
+  const {createEntitySimulation,entityState}=await import('../gorilla-lab/creature-runtime.js');
+  const {normalizeEntities}=await import('../gorilla-lab/entity-format.js');
+  const {sculptPreset}=await import('../gorilla-lab/larry-model.js');
+  const {defaultSculptClips}=await import('../gorilla-lab/sculpt-motion.js');
+  for(const enabled of [false,true]){
+    const sculpt={...sculptPreset('vigie').sculpt,variantClips:{14:defaultSculptClips()[14]}};
+    const sim=createEntitySimulation();
+    sim.set(normalizeEntities([{x:0,y:0,z:0,yaw:0,flying:true,hearing:enabled?4:0,sculpt}]));
+    const player={id:1,x:0,y:1.1,z:2.4};
+    sim.update(.067,[player],[]);
+    player.z+=.2;
+    for(let i=0;i<4;i++)sim.update(.067,[player],[]);
+    assert.equal(sim.poses[0].state,enabled?entityState.search:entityState.patrol);
+    if(enabled)assert.equal(sim.poses[0].animationSlot,14);
+  }
+});
+
+test('sculpt paint zones retain facing, erasure and layer order after map export',async()=>{
+  const {buildSculptPaintLayers,paintedSculptMaterial}=await import('../gorilla-lab/sculpt-surface-paint.js');
+  const {sculptPreset}=await import('../gorilla-lab/larry-model.js');
+  const tile='data:image/webp;base64,AA==';
+  const sculpt=sculptPreset('vigie').sculpt;
+  sculpt.paintZones=[
+    {name:'Torse',texture:tile,stamps:[[0,1,0,0,0,-1,.2]]},
+    {name:'Marque',texture:tile,stamps:[[0,1,0,0,0,-1,.15],[0,1,0,0,0,-1,-.02]]},
+  ];
+  const map=parseMap(JSON.stringify({format:'gorilla-lab-map',version:1,pieces:[],entities:[{x:0,y:0,z:0,sculpt}]}));
+  const zones=map.entities[0].sculpt.paintZones;
+  assert.deepEqual(zones,sculpt.paintZones);
+  const layers=buildSculptPaintLayers(zones,new Map([[0,1],[1,2]]));
+  const front={x:0,y:0,z:-1},back={x:0,y:0,z:1};
+  assert.equal(paintedSculptMaterial(layers,{x:0,y:1,z:0},front),1);
+  assert.equal(paintedSculptMaterial(layers,{x:.09,y:1,z:0},front),2);
+  assert.equal(paintedSculptMaterial(layers,{x:.09,y:1,z:0},back),undefined);
 });

@@ -461,7 +461,10 @@ function packEntities(entities){
     const p=packPoint(e,true);
     if(!p||!Number.isInteger(e.id)||e.id<1||e.id>999||!Number.isFinite(e.yaw)||!Number.isInteger(e.state)||e.state<0||e.state>9)return '';
     const yaw=((e.yaw*180/Math.PI%360)+360)%360;
-    return digits(e.id,3)+p+digits(Math.round(yaw*10)%3600,4)+e.state+
+    // Reuse the unused heading range for animation slots, with degree precision.
+    const heading=e.animationSlot===undefined?Math.round(yaw*10)%3600:
+      3600+e.animationSlot*360+Math.round(yaw)%360;
+    return digits(e.id,3)+p+digits(heading,4)+e.state+
       (captures?digits(e.caught>=1e6&&e.caught<1e7?e.caught:0,7)+digits(e.captureSeq??0,3):'');
   }).join('');
 }
@@ -472,10 +475,13 @@ function unpackEntities(value){
   const result=[],ids=new Set();
   for(let i=start;i<value.length;i+=width){
     const id=Number(value.slice(i,i+3)),point=unpackPoint(value,i+3,true),yaw=Number(value.slice(i+18,i+22));
-    if(!id||!point||yaw>=3600||ids.has(id))return null;
+    if(!id||!point||yaw>=9000||ids.has(id))return null;
     const caught=extended?Number(value.slice(i+23,i+30)):0;
     const captureSeq=extended?Number(value.slice(i+30,i+33)):0;
-    ids.add(id);result.push({id,...point,yaw:yaw*Math.PI/1800,state:Number(value[i+22]),
+    const animationSlot=yaw>=3600?Math.floor((yaw-3600)/360):undefined;
+    const heading=animationSlot===undefined?yaw/10:(yaw-3600)%360;
+    ids.add(id);result.push({id,...point,yaw:heading*Math.PI/180,state:Number(value[i+22]),
+      ...(animationSlot!==undefined?{animationSlot}:{}),
       ...(caught>=1e6&&captureSeq?{caught,captureSeq}:{})});
   }
   return result;

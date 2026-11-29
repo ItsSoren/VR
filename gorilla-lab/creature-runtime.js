@@ -1,7 +1,10 @@
 import * as T from 'three';
+import {pickSculptVariant,sculptFrames,defaultSculptClips} from './sculpt-motion.js';
+import {clipDuration} from './sculpt-timeline.js';
 
 export const entityState=Object.freeze({patrol:0,chase:1,search:2,caught:3});
 const tick=.067;
+const fallbackClips=defaultSculptClips();
 const yAxis=new T.Vector3(0,1,0);
 const turn=(a,b)=>Math.atan2(Math.sin(b-a),Math.cos(b-a));
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
@@ -60,22 +63,22 @@ function createEntityQueries(){
 }
 
 export function createEntitySimulation(onCapture=()=>{}){
-  const entities=[],protectedPlayers=new Map(),query=createEntityQueries();
+  const entities=[],protectedPlayers=new Map(),footsteps=new Map(),query=createEntityQueries();
   const eyes=new T.Vector3(),target=new T.Vector3(),direction=new T.Vector3(),next=new T.Vector3();
   let accumulator=0,time=0;
   function set(definitions){
-    entities.length=0;protectedPlayers.clear();accumulator=time=0;
+    entities.length=0;protectedPlayers.clear();footsteps.clear();accumulator=time=0;
     for(const p of definitions)entities.push({id:p.id,definition:p,x:p.x,y:p.y,z:p.z,yaw:p.yaw*Math.PI/180,
-      waypoint:0,state:entityState.patrol,holdUntil:0,searchUntil:0,lookAt:0,seen:null,memory:null,caught:0,captureSeq:0,strike:null,fallSpeed:0,avoid:0});
+      waypoint:0,state:entityState.patrol,holdUntil:0,searchUntil:0,lookAt:0,seen:null,memory:null,caught:0,captureSeq:0,strike:null,fallSpeed:0,avoid:0,animationGroup:-1});
   }
   function targetVisible(e,p,boxes,radius,peripheral){
     const horizontal=distance(e,p);
     if(horizontal>radius||Math.abs(p.y-e.y-.8)>1.2||
-      (peripheral&&horizontal>(e.definition.look==='larry'?3.4:.85)&&Math.abs(turn(e.yaw,face(p.x-e.x,p.z-e.z)))>1.18))return false;
+      (peripheral&&horizontal>(e.definition.look==='larry'?3.4:1.05)&&Math.abs(turn(e.yaw,face(p.x-e.x,p.z-e.z)))>1.18))return false;
     eyes.set(e.x,e.y+1.02,e.z);target.set(p.x,p.y,p.z);
     return !query.blocked(eyes,target,boxes);
   }
-  function move(e,goal,boxes,velocity){
+  function move(e,goal,boxes,velocity,wanderRadius=0){
     const vertical=e.definition.flying?Math.max(-1,Math.min(1,((goal.y??e.y)-e.y)/.65)):0;
     const gap=distance(e,goal);
     if(gap<.015){
@@ -93,6 +96,7 @@ export function createEntitySimulation(onCapture=()=>{}){
       direction.set(0,0,-1).applyAxisAngle(yAxis,heading+offset);
       next.copy(eyes).addScaledVector(direction,length);
       next.y+=vertical*velocity*tick;
+      if(wanderRadius&&distance(next,e.definition)>Math.max(wanderRadius,distance(e,e.definition)))continue;
       if(query.blocked(eyes,next,boxes,.21))continue;
       const floor=e.definition.flying?next.y-.64:query.floor(next.x,e.y,next.z,boxes);
       if(!Number.isFinite(floor))continue;
@@ -102,6 +106,75 @@ export function createEntitySimulation(onCapture=()=>{}){
       return;
     }
     e.yaw+=turn(e.yaw,heading)*.37;
+  }
+  function wander(e,boxes){
+    const d=e.definition,radius=d.wanderRadius;
+    if(e.wanderGoal&&distance(e,e.wanderGoal)<.26){
+      e.wanderGoal=null;e.wanderAfter=time+.45+Math.random()*1.35;
+    }
+    if(time<(e.wanderAfter??0))return;
+    if(!e.wanderGoal||time>=e.wanderExpiry){
+      e.wanderGoal=null;
+      const ground=e.y;
+      eyes.set(e.x,ground+.64,e.z);
+      for(let i=0;i<8;i++){
+        const angle=Math.random()*Math.PI*2,length=Math.sqrt(Math.random())*radius*.96;
+        const x=d.x+Math.cos(angle)*length,z=d.z+Math.sin(angle)*length;
+        const y=d.flying?d.y:query.floor(x,ground,z,boxes);
+        if(!Number.isFinite(y)||Math.hypot(x-e.x,z-e.z)<.45)continue;
+        target.set(x,y+.64,z);
+        if(query.blocked(eyes,target,boxes,.22))continue;
+        e.wanderGoal={x,y,z};break;
+      }
+      if(!e.wanderGoal&&distance(e,d)>radius)e.wanderGoal=d;
+      if(!e.wanderGoal){e.wanderAfter=time+.8;return;}
+      e.wanderExpiry=time+2+distance(e,e.wanderGoal)/d.speed*1.8;
+    }
+    move(e,e.wanderGoal,boxes,d.speed,radius);
+  }
+  function animate(e,moved){
+    const sculpt=e.definition.sculpt;
+    if(!sculpt)return;
+    const alerted=(e.alertUntil??0)>time;
+    if(!sculpt.variantClips&&!sculpt.motionGroups&&!alerted){
+      e.animationSlot=undefined;e.animationGroup=-1;return;
+    }
+    if(moved)e.movedUntil=time+.24;
+    const group=e.state===entityState.caught?3:e.state===entityState.chase?2:
+      alerted?5:e.state===entityState.search?4:(e.movedUntil??0)>time?1:0;
+    const changed=e.animationGroup!==group;
+    if(!changed&&time<e.animationUntil)return;
+    const policy=sculpt.motionGroups?.[group];
+    const slot=group===3?e.contactSlot:pickSculptVariant(sculpt,group,changed?undefined:e.animationSlot);
+    const frames=sculptFrames(sculpt,slot);
+    const duration=frames.length?clipDuration(frames):sculpt.clipOptions?.[slot]?.duration??clipDuration(fallbackClips[slot]);
+    e.animationGroup=group;e.animationSlot=slot;
+    e.animationUntil=group===3||!policy?.shuffle?Infinity:time+duration*policy.repeats;
+  }
+  function listenForPlayer(e,players,boxes){
+    const range=e.definition.hearing??4;
+    let heard=null,nearest=range;
+    for(const p of players){
+      if((protectedPlayers.get(p.id)??0)>time||(footsteps.get(p.id)?.until??0)<=time)continue;
+      const gap=distance(e,p);
+      if(gap>nearest||!targetVisible(e,p,boxes,range,false))continue;
+      heard=p;nearest=gap;
+    }
+    return heard;
+  }
+  function trackFootsteps(players){
+    const active=new Set();
+    for(const p of players){
+      active.add(p.id);
+      const last=footsteps.get(p.id);
+      if(!last){footsteps.set(p.id,{x:p.x,z:p.z,until:0});continue;}
+      const moved=distance(last,p);
+      if(moved>=.11){
+        last.x=p.x;last.z=p.z;
+        last.until=moved<1.8?time+.34:0;
+      }
+    }
+    for(const id of footsteps.keys())if(!active.has(id))footsteps.delete(id);
   }
   function step(e,players,boxes){
     const {definition:d}=e;
@@ -125,6 +198,10 @@ export function createEntitySimulation(onCapture=()=>{}){
       }
     }
     if(time<e.holdUntil)return;
+    if((e.alertUntil??0)>time){
+      e.yaw+=turn(e.yaw,face(e.memory.x-e.x,e.memory.z-e.z))*.48;
+      return;
+    }
     if(e.state===entityState.caught){e.state=entityState.patrol;e.memory=null;e.seen=null;}
     if(time>=e.lookAt){
       e.lookAt=time+.16+(e.id%3)*.016;
@@ -142,19 +219,36 @@ export function createEntitySimulation(onCapture=()=>{}){
         if(min>(watched?2.25:6.5))closest=null;
       }
       e.seen=closest?.id??null;
+      if(!closest&&e.state===entityState.patrol){
+        const heard=listenForPlayer(e,players,boxes);
+        if(heard){
+          e.wanderGoal=null;
+          e.state=entityState.search;
+          e.memory={x:heard.x,y:heard.y,z:heard.z};
+          const frames=d.sculpt?sculptFrames(d.sculpt,14):[];
+          const duration=frames.length?clipDuration(frames):d.sculpt?.clipOptions?.[14]?.duration??.48;
+          e.alertUntil=time+duration;
+          e.searchUntil=e.alertUntil+2.6;
+          return;
+        }
+      }
     }
     const seen=e.seen===null?null:players.find(p=>p.id===e.seen);
     if(seen){
+      e.wanderGoal=null;
       e.state=entityState.chase;
       e.memory={x:seen.x,y:seen.y,z:seen.z};
       if(distance(e,seen)<.52&&(protectedPlayers.get(seen.id)??0)<=time&&targetVisible(e,seen,boxes,.55,false)){
         const kills=d.sculpt?.contact!=='animate';
         e.state=entityState.caught;
-        const clipDuration=d.sculpt?.clips[3].reduce((sum,frame)=>sum+frame.duration,0)||1.25;
-        const duration=Math.max(clipDuration,d.sculpt?.screamer?.duration??0);
+        if(distance(e,seen)>.001)e.yaw=face(seen.x-e.x,seen.z-e.z);
+        e.contactSlot=d.sculpt?pickSculptVariant(d.sculpt,3,e.contactSlot):3;
+        const frames=d.sculpt?sculptFrames(d.sculpt,e.contactSlot):[];
+        const duration=Math.max(frames.length?clipDuration(frames):d.sculpt?.clipOptions?.[e.contactSlot]?.duration??(d.sculpt?clipDuration(fallbackClips[3]):1.25),
+          d.sculpt?.screamer?.duration??0);
         e.holdUntil=time+duration;
         protectedPlayers.set(seen.id,time+duration+1.75);
-        if(kills&&!d.sculpt?.screamer&&d.look!=='larry'&&d.sculpt?.clips[3].length)e.strike={id:seen.id,time:time+Math.min(1,duration*.55)};
+        if(kills&&!d.sculpt?.screamer&&d.look!=='larry'&&frames.length)e.strike={id:seen.id,time:time+Math.min(1,duration*.55)};
         else if(kills||d.sculpt?.screamer){
           e.caught=seen.id;e.captureSeq=e.captureSeq%999+1;
           onCapture(seen,e);
@@ -174,6 +268,7 @@ export function createEntitySimulation(onCapture=()=>{}){
       e.state=entityState.patrol;e.memory=null;
       if(d.route.length)e.waypoint=d.route.reduce((nearest,p,i)=>distance(e,p)<distance(e,d.route[nearest])?i:nearest,0);
     }
+    if(!d.route.length&&d.wanderRadius){wander(e,boxes);return;}
     const point=d.route[e.waypoint]??d;
     if(d.look==='larry'&&e.pauseUntil>time)return;
     if(distance(e,point)<.26&&(!d.flying||Math.abs(e.y-point.y)<.26)){
@@ -189,9 +284,12 @@ export function createEntitySimulation(onCapture=()=>{}){
     while(accumulator>=tick){
       accumulator-=tick;time+=tick;
       for(const [id,until] of protectedPlayers)if(until<=time)protectedPlayers.delete(id);
+      if(entities.length)trackFootsteps(players);
       for(const e of entities){
         if(e.caught&&time>=e.holdUntil+3)e.caught=0;
+        const {x,z}=e;
         step(e,players,boxes);
+        animate(e,Math.hypot(e.x-x,e.z-z)>.002);
       }
     }
   }};

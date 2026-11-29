@@ -1,11 +1,25 @@
 import {minKeyGap,maxKeyGap} from './sculpt-timeline.js';
 
-export const sculptStates=['Repos','Patrouille','Poursuite','Contact'];
+import {sculptStates,sculptGroups} from './sculpt-motion.js';
+export {sculptStates} from './sculpt-motion.js';
 export const sculptTextureZones={all:'Tout le corps',head:'Tête',body:'Torse',arms:'Bras',legs:'Jambes'};
+export const maxPaintZones=4;
+export const maxPaintStamps=600;
+export const maxSculptTextureLength=160000;
+const isSculptTexture=value=>typeof value==='string'&&value.length<=maxSculptTextureLength&&
+  /^data:image\/(?:png|jpeg|webp);base64,[a-z0-9+/]+={0,2}$/i.test(value);
 function normalizeSculptTextures(raw){
-  return Object.fromEntries(Object.keys(sculptTextureZones).flatMap(key=>{
-    const value=raw?.[key];
-    return typeof value==='string'&&value.length<=160000&&/^data:image\/(?:png|jpeg|webp);base64,[a-z0-9+/]+={0,2}$/i.test(value)?[[key,value]]:[];
+  return Object.fromEntries(Object.keys(sculptTextureZones).flatMap(key=>isSculptTexture(raw?.[key])?[[key,raw[key]]]:[]));
+}
+function normalizePaintZones(raw){
+  if(!Array.isArray(raw))return [];
+  return raw.slice(0,maxPaintZones).map((zone,i)=>({
+    name:typeof zone?.name==='string'&&zone.name.trim()?zone.name.trim().slice(0,24):'Zone '+(i+1),
+    ...(isSculptTexture(zone?.texture)?{texture:zone.texture}:{}),
+    stamps:(Array.isArray(zone?.stamps)?zone.stamps:[]).slice(-maxPaintStamps).filter(stamp=>
+      Array.isArray(stamp)&&stamp.length===7&&stamp.every(Number.isFinite)&&Math.hypot(...stamp.slice(3,6))>.5
+    ).map(stamp=>stamp.map((value,j)=>Math.round((j<3?bounded(value,-3,3):
+      j<6?bounded(value,-1,1):Math.sign(value||1)*bounded(Math.abs(value),.015,.45))*1000)/1000)),
   }));
 }
 export const sculptStorage='gorilla-lab-entity-models-v1';
@@ -41,17 +55,45 @@ export function normalizeSculpt(raw){
     if(!Array.isArray(indices)||indices.length<12||indices.length%3!==0||indices.length>maxSculptVertices*7||
       !indices.every(index=>Number.isInteger(index)&&index>=0&&index<count))return null;
   }else if(count!==baseCount)return null;
-  const textures=normalizeSculptTextures(raw.textures);
+  const textures=normalizeSculptTextures(raw.textures),paintZones=normalizePaintZones(raw.paintZones);
   const extraBones=(Array.isArray(raw.extraBones)?raw.extraBones:[]).slice(0,maxExtraBones).map((bone,i)=>({
     name:typeof bone?.name==='string'&&bone.name.trim()?bone.name.trim().slice(0,24):'Os '+(i+1),
     parent:Number.isInteger(bone?.parent)?bounded(bone.parent,0,sculptJoints.length+i-1):0,
   }));
   const joints=sculptRigJoints({extraBones});
   const scare=raw.screamer;
+  const vectors=(source,limit)=>joints.map((_,j)=>[0,1,2].map(axis=>bounded(source?.[j]?.[axis],-limit,limit)));
+  function frames(source){
+    return (Array.isArray(source)?source:[]).slice(0,12).map(frame=>{
+      const duration=bounded(frame?.duration,minKeyGap,maxKeyGap,.35);
+      const offsets=Array.isArray(frame?.offsets)?vectors(frame.offsets,3):null;
+      return {duration,
+        ...(Number.isFinite(frame?.hold)&&frame.hold>0?{hold:bounded(frame.hold,0,duration)}:{}),
+        ...(['linear','step'].includes(frame?.curve)?{curve:frame.curve}:{}),
+        pose:vectors(frame?.pose,180),
+        ...(offsets?.some(vector=>vector.some(Boolean))?{offsets}:{}),
+      };
+    });
+  }
+  const variantClips={},clipOptions={},motionGroups={};
+  for(let i=0;i<sculptStates.length;i++){
+    if(i>=4&&Array.isArray(raw.variantClips?.[i])&&raw.variantClips[i].length)variantClips[i]=frames(raw.variantClips[i]);
+    const value=raw.clipOptions?.[i],option={};
+    if(typeof value?.loop==='boolean')option.loop=value.loop;
+    if(Number.isFinite(value?.duration))option.duration=bounded(value.duration,minKeyGap,maxKeyGap);
+    if(Object.keys(option).length)clipOptions[i]=option;
+  }
+  for(let i=0;i<sculptGroups.length;i++){
+    const value=raw.motionGroups?.[i];
+    if(value?.shuffle===true||Number.isFinite(value?.repeats))motionGroups[i]={
+      shuffle:value.shuffle===true,repeats:Math.round(bounded(value.repeats,1,16,3)),
+    };
+  }
 
   return {
     base:raw.base,
     ...(Object.keys(textures).length?{textures}:{}),
+    ...(paintZones.length?{paintZones}:{}),
     ...(indices?{indices}:{}),
     vertices:raw.vertices.map(value=>Math.round(bounded(value,-3000,3000))),
     ...(raw.skinTexture==='larry'?{skinTexture:'larry'}:{}),
@@ -59,12 +101,10 @@ export function normalizeSculpt(raw){
     ...(extraBones.length?{extraBones}:{}),
     ...(scare?.enabled===true?{screamer:{enabled:true,duration:bounded(scare.duration,.15,2,.68),volume:bounded(scare.volume,0,1,.7)}}:{}),
     pivots:joints.map(([, ,point],i)=>point.map((v,a)=>bounded(raw.pivots?.[i]?.[a],-3,3,v))),
-    clips:sculptStates.map((_,i)=>(Array.isArray(raw.clips?.[i])?raw.clips[i]:[]).slice(0,12).map(frame=>({
-      duration:bounded(frame?.duration,minKeyGap,maxKeyGap,.35),
-      ...(Number.isFinite(frame?.hold)&&frame.hold>0?{hold:bounded(frame.hold,0,bounded(frame?.duration,minKeyGap,maxKeyGap,.35),0)}:{}),
-      ...(['linear','step'].includes(frame?.curve)?{curve:frame.curve}:{}),
-      pose:joints.map((_,j)=>[0,1,2].map(axis=>bounded(frame?.pose?.[j]?.[axis],-180,180))),
-    }))),
+    clips:Array.from({length:4},(_,i)=>frames(raw.clips?.[i])),
+    ...(Object.keys(variantClips).length?{variantClips}:{}),
+    ...(Object.keys(clipOptions).length?{clipOptions}:{}),
+    ...(Object.keys(motionGroups).length?{motionGroups}:{}),
     ...(Number.isFinite(raw.skinBlend)?{skinBlend:bounded(raw.skinBlend,0,1,.5)}:{}),
     contact:raw.contact==='animate'?'animate':'kill',
   };
