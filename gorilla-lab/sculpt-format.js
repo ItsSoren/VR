@@ -4,6 +4,14 @@ import {sculptStates,sculptGroups} from './sculpt-motion.js';
 export {sculptStates} from './sculpt-motion.js';
 export const sculptTextureZones={all:'Tout le corps',head:'Tête',body:'Torse',arms:'Bras',legs:'Jambes'};
 export const maxPaintZones=4;
+export function sculptTexturePlacement(raw){
+  return {
+    angle:bounded(raw?.angle,-360,360),
+    u:bounded(raw?.u,-3,3),
+    v:bounded(raw?.v,-3,3),
+  };
+}
+export const sculptTextureScale=value=>Number.isFinite(value)?Math.min(16,Math.max(.1,value)):1;
 export const maxPaintStamps=600;
 export const maxSculptTextureLength=160000;
 const isSculptTexture=value=>typeof value==='string'&&value.length<=maxSculptTextureLength&&
@@ -16,6 +24,7 @@ function normalizePaintZones(raw){
   return raw.slice(0,maxPaintZones).map((zone,i)=>({
     name:typeof zone?.name==='string'&&zone.name.trim()?zone.name.trim().slice(0,24):'Zone '+(i+1),
     ...(isSculptTexture(zone?.texture)?{texture:zone.texture}:{}),
+    ...(sculptTextureScale(zone?.scale)!==1?{scale:sculptTextureScale(zone.scale)}:{}),
     stamps:(Array.isArray(zone?.stamps)?zone.stamps:[]).slice(-maxPaintStamps).filter(stamp=>
       Array.isArray(stamp)&&stamp.length===7&&stamp.every(Number.isFinite)&&Math.hypot(...stamp.slice(3,6))>.5
     ).map(stamp=>stamp.map((value,j)=>Math.round((j<3?bounded(value,-3,3):
@@ -56,6 +65,16 @@ export function normalizeSculpt(raw){
       !indices.every(index=>Number.isInteger(index)&&index>=0&&index<count))return null;
   }else if(count!==baseCount)return null;
   const textures=normalizeSculptTextures(raw.textures),paintZones=normalizePaintZones(raw.paintZones);
+  const scales=Object.fromEntries(Object.keys(textures).flatMap(zone=>{
+    const scale=sculptTextureScale(raw.textureScales?.[zone]);
+    return scale===1?[]:[[zone,scale]];
+  }));
+  const placement=Object.fromEntries([
+    ...Object.keys(textures),...paintZones.flatMap((zone,i)=>zone.texture?['zone-'+i]:[]),
+  ].flatMap(zone=>{
+    const value=sculptTexturePlacement(raw.texturePlacement?.[zone]);
+    return Object.values(value).some(Boolean)?[[zone,value]]:[];
+  }));
   const extraBones=(Array.isArray(raw.extraBones)?raw.extraBones:[]).slice(0,maxExtraBones).map((bone,i)=>({
     name:typeof bone?.name==='string'&&bone.name.trim()?bone.name.trim().slice(0,24):'Os '+(i+1),
     parent:Number.isInteger(bone?.parent)?bounded(bone.parent,0,sculptJoints.length+i-1):0,
@@ -93,6 +112,8 @@ export function normalizeSculpt(raw){
   return {
     base:raw.base,
     ...(Object.keys(textures).length?{textures}:{}),
+    ...(Object.keys(placement).length?{texturePlacement:placement}:{}),
+    ...(Object.keys(scales).length?{textureScales:scales}:{}),
     ...(paintZones.length?{paintZones}:{}),
     ...(indices?{indices}:{}),
     vertices:raw.vertices.map(value=>Math.round(bounded(value,-3000,3000))),

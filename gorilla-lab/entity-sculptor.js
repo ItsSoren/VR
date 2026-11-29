@@ -5,7 +5,7 @@ import {openTextureStudio} from './texture-studio.js';
 import {defaultSculptClips,sculptFrames,sculptGroup,sculptLoop} from './sculpt-motion.js';
 import {sculptPreset,applyLarryTexture} from './larry-model.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {readSculpts,normalizeSculpt,sculptStorage,sculptJoints,sculptStates,sculptPose,maxSculptVertices,sculptTextureZones,sculptRigJoints,maxExtraBones,maxPaintZones,maxPaintStamps,maxSculptTextureLength} from './sculpt-format.js';
+import {readSculpts,normalizeSculpt,sculptStorage,sculptJoints,sculptStates,sculptPose,maxSculptVertices,sculptTextureZones,sculptRigJoints,maxExtraBones,maxPaintZones,maxPaintStamps,maxSculptTextureLength,sculptTextureScale,sculptTexturePlacement} from './sculpt-format.js';
 import {sculptNeighbors,refineSculpt,simplifySculpt,sculptInfluence,shapeSculpt} from './sculpt-brush.js';
 import {sculptGeometry,sculptVertices,sculptRig,applySculptPose} from './sculpt-rig.js';
 
@@ -65,6 +65,15 @@ export function openEntitySculptor({canvas,renderer,onClose}){
           <label data-ui="paint-name-label" hidden>Nom de la zone <input data-ui="paint-name" maxlength="24"></label>
           <label>Importer une image <input data-ui="texture-file" type="file" accept="image/png,image/jpeg,image/webp"></label>
           <div class="entity-actions"><button data-ui="texture-studio">Ouvrir l’atelier de textures</button><button data-ui="texture-remove">Retirer la texture</button></div>
+          <div data-ui="texture-sizing" hidden>
+            <label>Taille de la texture (%) <input data-ui="texture-scale" type="number" min="10" max="1600" step="1"></label>
+            <label>Ajuster la taille <input data-ui="texture-scale-slider" type="range" min="10" max="400" step="1"></label>
+            <label>Rotation (°) <input data-ui="texture-angle" type="number" min="-360" max="360" step="1"></label>
+            <label>Décalage horizontal (%) <input data-ui="texture-u" type="number" min="-300" max="300" step="1"></label>
+            <label>Décalage vertical (%) <input data-ui="texture-v" type="number" min="-300" max="300" step="1"></label>
+            <button data-ui="texture-scale-reset">Réinitialiser le placement</button>
+            <p>En dessous de 100 %, le motif se répète. Au-dessus, il est agrandi.</p>
+          </div>
           <section data-ui="paint-controls" hidden>
             <label>Outil sur le modèle <select data-ui="paint-tool"><option value="view">Observer</option><option value="paint">Peindre la zone</option><option value="erase">Effacer de la zone</option></select></label>
             <label>Rayon du pinceau (cm) <input data-ui="paint-radius" type="number" min="1.5" max="45" step=".5" value="8"></label>
@@ -208,11 +217,21 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     for(const key of ['paint-controls','paint-name-label','paint-delete'])$(key).hidden=!zone;
     $('paint-add').disabled=(data.paintZones?.length??0)>=maxPaintZones;
     $('paint-name').value=zone?.name??'';
-    $('texture-remove').disabled=!selectedTexture();
+    $('texture-remove').disabled=$('texture-sizing').hidden=!selectedTexture();
+    const scale=selectedPaint()?.scale??data.textureScales?.[select.value]??1;
+    syncTextureScale(scale);
+    const {angle,u,v}=sculptTexturePlacement(data.texturePlacement?.[select.value]);
+    $('texture-angle').value=angle;
+    $('texture-u').value=Math.round(u*100);
+    $('texture-v').value=Math.round(v*100);
     $('texture-summary').textContent=zone?'Peins la zone sur le modèle. Les zones les plus basses dans la liste ont priorité.':'La texture couvre toute la zone prédéfinie.';
   }
+  function syncTextureScale(scale){
+    $('texture-scale').value=Math.round(scale*100);
+    $('texture-scale-slider').value=Math.round(scale*100);
+  }
   function textureSnapshot(){
-    return structuredClone({textures:data.textures,paintZones:data.paintZones});
+    return structuredClone({textures:data.textures,textureScales:data.textureScales,texturePlacement:data.texturePlacement,paintZones:data.paintZones});
   }
   function rememberTexture(){
     textureUndo.push(textureSnapshot());
@@ -473,7 +492,14 @@ export function openEntitySculptor({canvas,renderer,onClose}){
   };
   $('paint-delete').onclick=()=>{
     if(!selectedPaint())return;
-    rememberTexture();data.paintZones.splice(paintIndex(),1);
+    rememberTexture();
+    const removed=paintIndex();
+    data.paintZones.splice(removed,1);
+    if(data.texturePlacement)data.texturePlacement=Object.fromEntries(Object.entries(data.texturePlacement).flatMap(([key,value])=>{
+      if(!key.startsWith('zone-'))return [[key,value]];
+      const index=Number(key.slice(5));
+      return index===removed?[]:[['zone-'+(index>removed?index-1:index),value]];
+    }));
     $('texture-zone').value='all';edit();updateMode();
   };
   $('paint-name').onchange=()=>{
@@ -497,6 +523,38 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     }
     edit();updateMode();
   }
+  function resizeTexture(value,placement=data.texturePlacement?.[$('texture-zone').value]){
+    if(!Number.isFinite(value)||!selectedTexture())return;
+    const scale=sculptTextureScale(value/100),zone=selectedPaint(),key=$('texture-zone').value;
+    const previous=sculptTexturePlacement(data.texturePlacement?.[key]);
+    const next=sculptTexturePlacement(placement);
+    if(scale!==(zone?.scale??data.textureScales?.[key]??1)||Object.keys(next).some(axis=>next[axis]!==previous[axis])){
+      rememberTexture();
+      if(zone)zone.scale=scale;
+      else (data.textureScales??={})[key]=scale;
+      (data.texturePlacement??={})[key]=next;
+      edit();
+    }
+    syncTextureControls();rig?.setTextureScale(zone?paintIndex():key,scale,next);
+  }
+  $('texture-scale').onchange=()=>$('texture-scale').value===''?syncTextureControls():resizeTexture($('texture-scale').valueAsNumber);
+  $('texture-scale-slider').oninput=()=>{
+    const value=$('texture-scale-slider').valueAsNumber;
+    $('texture-scale').value=value;
+    rig?.setTextureScale(selectedPaint()?paintIndex():$('texture-zone').value,value/100,data.texturePlacement?.[$('texture-zone').value]);requestRender();
+  };
+  $('texture-scale-slider').onchange=()=>resizeTexture($('texture-scale-slider').valueAsNumber);
+  for(const [axis,divisor] of [['angle',1],['u',100],['v',100]]){
+    $('texture-'+axis).onchange=()=>{
+      const value=$('texture-'+axis).valueAsNumber;
+      if(!Number.isFinite(value)){syncTextureControls();return;}
+      const key=$('texture-zone').value;
+      const placement={...data.texturePlacement?.[key],[axis]:value/divisor};
+      const scale=selectedPaint()?.scale??data.textureScales?.[key]??1;
+      resizeTexture(scale*100,placement);
+    };
+  }
+  $('texture-scale-reset').onclick=()=>resizeTexture(100,{});
   $('texture-remove').onclick=()=>{if(selectedTexture())setTexture(undefined);};
   $('texture-studio').onclick=()=>{
     const target=data,selected=$('texture-zone').value;

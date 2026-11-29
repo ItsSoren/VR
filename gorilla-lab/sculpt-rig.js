@@ -2,7 +2,7 @@ import {sampleSculptClip} from './sculpt-timeline.js';
 import * as T from 'three';
 import {mergeVertices} from 'three/addons/utils/BufferGeometryUtils.js';
 import {buildSculptPaintLayers,paintedSculptMaterial} from './sculpt-surface-paint.js';
-import {sculptRigJoints} from './sculpt-format.js';
+import {sculptRigJoints,sculptTextureScale,sculptTexturePlacement} from './sculpt-format.js';
 
 export function sculptGeometry(base,vertices,indices){
   if(indices){
@@ -64,11 +64,21 @@ export function sculptRig(data,geometry=sculptGeometry(data.base,data.vertices,d
   mesh.bind(new T.Skeleton(bones));
   const materials=[material],textures=[];
   let refreshPaint=()=>{};
+  const slots=new Map(),paintSlots=new Map();
+  function setTextureScale(zone,scale,placement){
+    const slot=typeof zone==='number'?paintSlots.get(zone):slots.get(zone);
+    const map=materials[slot]?.map;
+    if(!map)return;
+    map.repeat.setScalar(1/sculptTextureScale(scale));
+    const {angle,u,v}=sculptTexturePlacement(placement);
+    map.center.setScalar(.5);
+    map.rotation=T.MathUtils.degToRad(angle);
+    map.offset.set(u,v);
+  }
   if((data.textures||data.paintZones?.length)&&typeof document!=='undefined'&&document.createElementNS){
-    const slots=new Map(),paintSlots=new Map();
     function materialSlot(source,color='#ffffff'){
       const map=source?new T.TextureLoader().load(source,data.onTextureLoad):null;
-      if(map){map.colorSpace=T.SRGBColorSpace;map.anisotropy=4;textures.push(map);}
+      if(map){map.colorSpace=T.SRGBColorSpace;map.anisotropy=4;map.wrapS=map.wrapT=T.RepeatWrapping;textures.push(map);}
       materials.push(new T.MeshStandardMaterial({color,map,roughness:material.roughness,side:material.side}));
       return materials.length-1;
     }
@@ -77,6 +87,8 @@ export function sculptRig(data,geometry=sculptGeometry(data.base,data.vertices,d
       if(zone.texture&&data.showPaintTextures!==false||data.showPaintMask===i)paintSlots.set(i,materialSlot(
         data.showPaintMask===i?null:zone.texture,data.showPaintMask===i||!zone.texture?'#e89469':'#ffffff'));
     }
+    for(const zone of slots.keys())setTextureScale(zone,data.textureScales?.[zone],data.texturePlacement?.[zone]);
+    for(const index of paintSlots.keys())setTextureScale(index,data.paintZones[index].scale,data.texturePlacement?.['zone-'+index]);
     const original=geometry.index.array,uv=[];
     geometry.computeBoundingBox();
     const {min,max}=geometry.boundingBox;
@@ -105,7 +117,7 @@ export function sculptRig(data,geometry=sculptGeometry(data.base,data.vertices,d
     };
     refreshPaint();mesh.material=materials;
   }
-  return {mesh,bones,restPositions:bones.map(bone=>bone.position.clone()),refreshPaint,dispose(){
+  return {mesh,bones,restPositions:bones.map(bone=>bone.position.clone()),refreshPaint,setTextureScale,dispose(){
     mesh.removeFromParent();mesh.skeleton.dispose();geometry.dispose();
     for(const m of materials)m.dispose();
     for(const texture of textures)texture.dispose();
