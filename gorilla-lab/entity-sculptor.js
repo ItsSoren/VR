@@ -115,7 +115,9 @@ export function openEntitySculptor({canvas,renderer,onClose}){
   const sky=new T.HemisphereLight('#e5f0ff','#5c3d46',2.1),light=new T.DirectionalLight('#fff0e0',2.7);
   const fill=new T.DirectionalLight('#eef5ff',0);
   light.position.set(-2,4,-3);
-  scene.add(sky,light,fill,new T.GridHelper(6,24,'#758698','#344250'));
+  const grid=new T.GridHelper(6,24,'#c6d9e9','#748b9e');
+  grid.material.toneMapped=false;
+  scene.add(sky,light,fill,grid);
   function applyWorkLight(){
     const enabled=$('work-light').checked;
     scene.background.set(enabled?'#344350':'#182029');
