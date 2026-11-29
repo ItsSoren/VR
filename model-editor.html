@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#191d23">
-<title>GORILLA / FOUNDRY · Atelier de modèles R71</title>
+<title>GORILLA / FOUNDRY · Atelier de modèles R72</title>
 <style>
 :root{color-scheme:dark;--ink:#e4e8eb;--soft:#a4adb5;--muted:#798790;--line:#39424a;
 --panel:#232a30;--panel-2:#1d252c;--bg:#151b20;--accent:#edac67;--blue:#77c7cc;
@@ -39,14 +39,22 @@ color:#fff6e8;min-height:36px;font-weight:800;padding:6px 13px;white-space:nowra
 .top-actions button{flex-shrink:0}
 .sculpt-toolbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .sculpt-toolbar input,.sculpt-toolbar select{width:min(160px,42vw)}
-.sculpt-inspector{display:block;padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:5px;overflow:auto}
+.side.sculpt-inspector{display:block;padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:5px;overflow:auto}
 .sculpt-inspector label,.sculpt-inspector fieldset{margin:8px 0}
 .sculpt-inspector label:has(input[type=checkbox]){display:flex;align-items:center;gap:7px}
 .sculpt-inspector output{display:block;margin-top:8px;color:var(--accent)}
 .sculpt-inspector h2{font-size:13px;margin:4px 0 10px}
 .sculpt-rail .rail-btn{min-height:45px}
 .sculpt-rail .rail-btn span:first-child{font-size:16px;color:var(--ink)}
-.sculpt-tabs{display:grid;gap:5px;grid-template-columns:1fr;margin-bottom:10px}.sculpt-tabs button[aria-pressed=true]{background:#344c54;border-color:#68989a}
+.sculpt-tabs{display:grid;gap:5px;grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:10px}
+.sculpt-tabs button{white-space:normal;min-width:0}
+.sculpt-inspector .entity-actions{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.sculpt-inspector .entity-actions button{max-width:100%;white-space:normal}
+body[data-sculpt-panel]:not([data-sculpt-panel=sculpt]) .layout{grid-template-columns:minmax(0,1fr) minmax(235px,310px)}
+@media(max-width:760px){
+  body[data-sculpt-panel]:not([data-sculpt-panel=sculpt]) .layout{grid-template-columns:minmax(0,1fr)}
+  body[data-sculpt-panel]:not([data-sculpt-panel=sculpt]) .sculpt-inspector{grid-column:1;height:auto;max-height:70dvh}
+}.sculpt-tabs button[aria-pressed=true]{background:#344c54;border-color:#68989a}
 .sculpt-views{display:flex;gap:5px}
 .sculpt-views button{min-height:24px;padding:3px 7px}
 @media(max-width:550px){.sculpt-views button{padding-inline:4px;font-size:10px}}
@@ -590,6 +598,6 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
   <button data-action="mirror">⥊ Miroir X</button><button data-action="ground">⤓ Poser sur la grille</button>
   <button data-action="focus">⊡ Cadrer</button><button data-action="delete">✕ Supprimer</button>
 </div>
-<script defer src="./gorilla-model-editor-r39.js?v=R71"></script>
+<script defer src="./gorilla-model-editor-r39.js?v=R72"></script>
 </body>
 </html>
