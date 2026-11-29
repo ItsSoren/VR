@@ -6,9 +6,9 @@ import {openTextureStudio} from './texture-studio.js';
 import {defaultSculptClips,sculptFrames,sculptGroup,sculptLoop} from './sculpt-motion.js';
 import {sculptPreset,applyLarryTexture} from './larry-model.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {readSculpts,normalizeSculpt,sculptStorage,sculptJoints,sculptStates,sculptPose,maxSculptVertices,sculptTextureZones,sculptRigJoints,maxExtraBones,maxPaintZones,maxPaintStamps,maxSculptTextureLength,sculptTextureScale,sculptTexturePlacement} from './sculpt-format.js';
+import {readSculpts,normalizeSculpt,sculptStorage,sculptJoints,sculptStates,sculptPose,maxSculptVertices,sculptTextureZones,sculptRigJoints,maxExtraBones,maxPaintZones,maxPaintStamps,maxSculptTextureLength,sculptTextureScale,sculptTexturePlacement,sculptHitbox,sculptFinishes} from './sculpt-format.js';
 import {sculptNeighbors,refineSculpt,simplifySculpt,sculptInfluence,shapeSculpt} from './sculpt-brush.js';
-import {sculptGeometry,sculptVertices,sculptRig,applySculptPose} from './sculpt-rig.js';
+import {sculptGeometry,sculptVertices,sculptRig,materializeSculpt,applySculptPose} from './sculpt-rig.js';
 
 export function openEntitySculptor({canvas,renderer,onClose}){
   const models=readSculpts(localStorage);
@@ -48,6 +48,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
         <label data-ui="preset-label">Modèle de départ <select data-ui="preset"><option value="">Choisir un modèle à copier</option><option value="sentinelle">Sentinelle</option><option value="vigie">Vigie</option><option value="larry">Big Larry</option></select></label>
         <label><input data-ui="work-light" type="checkbox" checked> Éclairage de travail</label>
         <div data-ui="sculpt">
+          <label><input data-ui="sculpt-textures" type="checkbox" checked> Afficher les textures en sculpture</label>
           <label>Rayon <input data-ui="radius" type="range" min="8" max="160" step="1" value="52"></label>
           <label data-ui="spacing-label" hidden>Taille des ar&ecirc;tes <input data-ui="spacing" type="range" min="3" max="34" step="1" value="11"><span data-ui="spacing-value">11 px</span></label>
           <label data-ui="strength-label">Intensit&eacute; <input data-ui="strength" type="range" min=".15" max="1" step=".05" value=".65"></label>
@@ -67,16 +68,23 @@ export function openEntitySculptor({canvas,renderer,onClose}){
           <label>Importer une image <input data-ui="texture-file" type="file" accept="image/png,image/jpeg,image/webp"></label>
           <div class="entity-actions"><button data-ui="texture-studio">Ouvrir l’atelier de textures</button><button data-ui="texture-remove">Retirer la texture</button></div>
           <div data-ui="texture-sizing" hidden>
-            <label>Taille de la texture (%) <input data-ui="texture-scale" type="number" min="10" max="1600" step="1"></label>
-            <label>Ajuster la taille <input data-ui="texture-scale-slider" type="range" min="10" max="400" step="1"></label>
+            <label>Taille de la texture (%) <input data-ui="texture-scale" type="number" min="1" max="1600" step="1"></label>
+            <label>Ajuster la taille <input data-ui="texture-scale-slider" type="range" min="1" max="400" step="1"></label>
+            <label>Étirement horizontal (%) <input data-ui="texture-stretchU" type="number" min="1" max="1600" step="1"></label>
+            <label>Étirement vertical (%) <input data-ui="texture-stretchV" type="number" min="1" max="1600" step="1"></label>
+            <div class="entity-actions"><button data-ui="texture-anchor" aria-pressed="false">Choisir le point fixe sur le modèle</button>
+            <button data-ui="texture-stretch-drag" aria-pressed="false">Étirer à la souris</button></div>
             <label>Rotation (°) <input data-ui="texture-angle" type="number" min="-360" max="360" step="1"></label>
             <label>Décalage horizontal (%) <input data-ui="texture-u" type="number" min="-300" max="300" step="1"></label>
             <label>Décalage vertical (%) <input data-ui="texture-v" type="number" min="-300" max="300" step="1"></label>
             <button data-ui="texture-scale-reset">Réinitialiser le placement</button>
             <p>En dessous de 100 %, le motif se répète. Au-dessus, il est agrandi.</p>
           </div>
+          <button data-ui="texture-copy-global" hidden>Reprendre la texture globale dans cette zone</button>
+          <label>Pinceau <select data-ui="paint-target"><option value="zone">Masque de zone</option><option value="color">Couleur directe</option><option value="shadow">Ombre peinte</option></select></label>
           <section data-ui="paint-controls" hidden>
-            <label>Outil sur le modèle <select data-ui="paint-tool"><option value="view">Observer</option><option value="paint">Peindre la zone</option><option value="erase">Effacer de la zone</option><option value="blend">Fondre avec la texture du dessous</option></select></label>
+            <label data-ui="paint-color-label" hidden>Couleur <input data-ui="paint-color" type="color" value="#875041"></label>
+            <label>Outil sur le modèle <select data-ui="paint-tool"><option value="view">Observer</option><option value="paint">Peindre la zone</option><option value="erase">Effacer de la zone</option><option data-ui="paint-blend-option" value="blend">Fondre avec la texture du dessous</option></select></label>
             <label>Forme <select data-ui="paint-shape"><option value="0">Rond</option><option value="1">Ovale</option><option value="2">Carré</option><option value="3">Losange</option></select></label>
             <label>Orientation (°) <input data-ui="paint-angle" type="number" min="-180" max="180" step="1" value="0"></label>
             <label>Dureté du bord <output data-ui="paint-hardness-value">35 %</output><input data-ui="paint-hardness" type="range" min="0" max="100" value="35"></label>
@@ -85,6 +93,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
             <label><input data-ui="paint-mask" type="checkbox"> Afficher le masque de sélection</label>
           </section>
           <label><input data-ui="show-textures" type="checkbox" checked> Afficher les textures sur le modèle</label>
+          <label>Shader du modèle <select data-ui="surface-finish"><option value="standard">Standard</option><option value="matte">Mat</option><option value="satin">Satiné</option><option value="metal">Métallique</option><option value="glow">Lumineux</option></select></label>
           <p data-ui="texture-summary"></p>
         </div>
         <div data-ui="motion" hidden>
@@ -95,6 +104,14 @@ export function openEntitySculptor({canvas,renderer,onClose}){
             <label data-ui="bone-name-label">Nom de l’os ajouté<input data-ui="bone-name" maxlength="24"></label>
           <label>Souplesse des articulations <input data-ui="blend" type="range" min="0" max="1" step=".05" value=".5"></label>
           <p>Clique une articulation pour la choisir. Glisse-la pour d&eacute;placer son pivot en pose de repos.</p>
+          <fieldset><legend>Hitbox de contact</legend>
+            <label><input data-ui="hitbox-enabled" type="checkbox"> Utiliser un volume personnalisé</label>
+            <div data-ui="hitbox-fields" hidden>
+              <label>Rayon (m)<input data-ui="hitbox-radius" type="number" min=".1" max="4" step=".01"></label>
+              <label>Hauteur (m)<input data-ui="hitbox-height" type="number" min=".15" max="6" step=".01"></label>
+              <label>Base (m)<input data-ui="hitbox-base" type="number" min="-3" max="3" step=".01"></label>
+            </div>
+          </fieldset>
           <fieldset><legend>Pivot XYZ (m)</legend><div data-ui="pivot" style="display:flex;gap:4px"></div></fieldset>
           </div>
           <fieldset><legend>Rotation XYZ (&deg;)</legend><div data-ui="rotation" style="display:flex;gap:4px"></div></fieldset>
@@ -194,6 +211,13 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     new T.MeshBasicMaterial({color:'#f9bb6c',wireframe:true,depthTest:false}));
   targetMarker.renderOrder=3;targetMarker.visible=false;scene.add(targetMarker);
   const material=new T.MeshStandardMaterial({color:'#62566b',roughness:.84,side:T.DoubleSide});
+  const hitboxVolume=new T.Mesh(new T.CylinderGeometry(1,1,1,20,1,true),
+    new T.MeshBasicMaterial({color:'#ff9353',wireframe:true,transparent:true,opacity:.48,depthWrite:false}));
+  hitboxVolume.visible=false;scene.add(hitboxVolume);
+  const anchorMarker=new T.Mesh(new T.SphereGeometry(.022,12,8),
+    new T.MeshBasicMaterial({color:'#fac46b',depthTest:false}));
+  anchorMarker.visible=false;anchorMarker.renderOrder=4;scene.add(anchorMarker);
+  let anchorPicking=false,stretchTool=false,stretchDrag,sculptPreview,sculptPreviewDirty=false;
   const roundBrush=new T.RingGeometry(.978,1,44);
   const diamondBrush=new T.RingGeometry(.978,1,4);
   const squareBrush=new T.RingGeometry(.978,1,4).rotateZ(Math.PI/4).scale(Math.SQRT2,Math.SQRT2,1);
@@ -215,6 +239,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
   let id,mesh,rig,data,pose,offsets,dirty=false,stroke,pivotDrag,poseDrag,frame=0,started=null,raf=0,adjacency=[];
   const option=(value,label)=>new Option(label,value);
   const paintIndex=()=>/^zone-\d+$/.test($('texture-zone').value)?Number($('texture-zone').value.slice(5)):-1;
+  const paintTarget=()=>$('paint-target').value;
   const selectedPaint=()=>data.paintZones?.[paintIndex()];
   const selectedTexture=()=>paintIndex()>=0?selectedPaint()?.texture:data.textures?.[$('texture-zone').value];
   function syncTextureControls(){
@@ -223,14 +248,23 @@ export function openEntitySculptor({canvas,renderer,onClose}){
       ...(data.paintZones??[]).map(({name},i)=>option('zone-'+i,name)));
     select.value=Array.from(select.options).some(entry=>entry.value===previous)?previous:'all';
     const zone=selectedPaint();
-    for(const key of ['paint-controls','paint-name-label','paint-delete'])$(key).hidden=!zone;
+    for(const key of ['paint-name-label','paint-delete','paint-mask'])$(key).hidden=!zone;
+    $('paint-mask').parentElement.hidden=!zone||paintTarget()!=='zone';
+    $('paint-controls').hidden=paintTarget()==='zone'&&!zone;
+    $('paint-color-label').hidden=paintTarget()!=='color';
+    $('paint-blend-option').disabled=paintTarget()!=='zone';
+    if($('paint-blend-option').disabled&&$('paint-tool').value==='blend')$('paint-tool').value='paint';
+    $('texture-copy-global').hidden=!zone||!data.textures?.all;
+    $('surface-finish').value=data.finish??'standard';
     $('paint-add').disabled=(data.paintZones?.length??0)>=maxPaintZones;
     $('paint-name').value=zone?.name??'';
     $('texture-remove').disabled=$('texture-sizing').hidden=!selectedTexture();
     const scale=selectedPaint()?.scale??data.textureScales?.[select.value]??1;
     syncTextureScale(scale);
-    const {angle,u,v}=sculptTexturePlacement(data.texturePlacement?.[select.value]);
+    const {angle,u,v,stretchU=1,stretchV=1}=sculptTexturePlacement(data.texturePlacement?.[select.value]);
     $('texture-angle').value=angle;
+    $('texture-stretchU').value=Math.round(stretchU*100);
+    $('texture-stretchV').value=Math.round(stretchV*100);
     $('texture-u').value=Math.round(u*100);
     $('texture-v').value=Math.round(v*100);
     $('texture-summary').textContent=zone?'Peins la zone sur le modèle. Les zones les plus basses dans la liste ont priorité.':'La texture couvre toute la zone prédéfinie.';
@@ -240,7 +274,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     $('texture-scale-slider').value=Math.round(scale*100);
   }
   function textureSnapshot(){
-    return structuredClone({textures:data.textures,textureScales:data.textureScales,texturePlacement:data.texturePlacement,paintZones:data.paintZones});
+    return structuredClone({textures:data.textures,textureScales:data.textureScales,texturePlacement:data.texturePlacement,paintZones:data.paintZones,surfaceStamps:data.surfaceStamps,finish:data.finish});
   }
   function rememberTexture(){
     textureUndo.push(textureSnapshot());
@@ -303,7 +337,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     if(data?.skinTexture==='larry'&&geometry.attributes.uv?.count!==geometry.attributes.position.count)applyLarryTexture(mesh);
     $('mesh-count').textContent=countText.format(geometry.index.count/3)+' triangles · '+countText.format(geometry.attributes.position.count)+' sommets';
   }
-  const edit=()=>{dirty=true;status('Modifications en cours');requestRender();};
+  const edit=()=>{sculptPreviewDirty||=$('mode').value==='sculpt';dirty=true;status('Modifications en cours');requestRender();};
   const joint=()=>Number($('joint').value);
   const clip=()=>sculptFrames(data,clipIndex());
   function setClip(slot,keys){
@@ -431,6 +465,10 @@ export function openEntitySculptor({canvas,renderer,onClose}){
   }
   function updateMode(){
     stop();rig?.dispose();rig=null;ghostRig?.dispose();ghostRig=null;
+    clearSculptPreview();anchorPicking=stretchTool=false;anchorMarker.visible=false;
+    $('texture-anchor').setAttribute('aria-pressed','false');
+    $('texture-stretch-drag').setAttribute('aria-pressed','false');
+    material.setValues({emissive:'#000000',emissiveIntensity:1,...(sculptFinishes[data.finish]??sculptFinishes.standard)});
     const mode=$('mode').value;
     for(const key of ['sculpt','motion','animation','textures']){
       $(key+'-tab').setAttribute('aria-pressed',String(key===mode));
@@ -448,16 +486,71 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     title.textContent='Entité / '+{sculpt:'Sculpture',motion:'Squelette',animation:'Animations',textures:'Textures'}[mode];
     if(!mesh.visible){
       const show=mode!=='textures'||$('show-textures').checked;
-      const showPaintMask=mode==='textures'&&$('paint-mask').checked?paintIndex():undefined;
+      const showPaintMask=mode==='textures'&&paintTarget()==='zone'&&$('paint-mask').checked?paintIndex():undefined;
       rig=sculptRig({...data,...snapshot(),textures:show?data.textures:undefined,
         paintZones:show||showPaintMask>=0?data.paintZones:undefined,showPaintMask,
+        surfaceStamps:show?(data.surfaceStamps??(mode==='textures'?(data.surfaceStamps=[]):undefined)):undefined,
         showPaintTextures:show,onTextureLoad:()=>{if(inspector.isConnected)requestRender();}});
       if(show&&data.skinTexture==='larry'&&!data.textures)applyLarryTexture(rig.mesh);
       rig.mesh.castShadow=rig.mesh.receiveShadow=true;
       scene.add(rig.mesh);applySculptPose(rig,pose,mode==='animation'?offsets:undefined);
     }
+    updateHitbox();
+    if(mode==='sculpt')sculptPreviewDirty=true;
     updateControls();
   }
+  function clearSculptPreview(){
+    sculptPreview?.surface.dispose();sculptPreview=null;
+    material.visible=true;
+  }
+  function updateSculptPreview(){
+    sculptPreviewDirty=false;
+    const show=$('mode').value==='sculpt'&&$('sculpt-textures').checked&&
+      (data.skinTexture||data.textures||data.surfaceStamps?.length||data.paintZones?.some(zone=>zone.texture));
+    if(!show){clearSculptPreview();return;}
+    const source=mesh.geometry;
+    if(!sculptPreview||sculptPreview.source!==source||sculptPreview.index!==source.index){
+      clearSculptPreview();
+      const object=new T.Mesh(source.clone());object.material.dispose();
+      const surface=materializeSculpt({...data,onTextureLoad:()=>{if(inspector.isConnected)requestRender();}},object);
+      if(data.skinTexture==='larry'&&!data.textures)applyLarryTexture(object);
+      const materials=Array.isArray(object.material)?object.material:[object.material];
+      for(const previewMaterial of materials)previewMaterial.wireframe=material.wireframe;
+      object.castShadow=object.receiveShadow=true;scene.add(object);
+      sculptPreview={source,index:source.index,object,surface};
+    }else{
+      const {geometry}=sculptPreview.object;
+      for(const key of ['position','normal']){
+        const attribute=geometry.attributes[key];
+        attribute.array.set(source.attributes[key].array);attribute.needsUpdate=true;
+      }
+      geometry.computeBoundingSphere();sculptPreview.surface.refreshPaint();
+      const materials=Array.isArray(sculptPreview.object.material)?sculptPreview.object.material:[sculptPreview.object.material];
+      materials[0].color.set(data.color);
+      for(const previewMaterial of materials)previewMaterial.wireframe=material.wireframe;
+    }
+    material.visible=false;
+  }
+  function updateHitbox(){
+    const box=sculptHitbox(data.hitbox);
+    $('hitbox-enabled').checked=Boolean(data.hitbox);
+    $('hitbox-fields').hidden=!data.hitbox;
+    for(const key of ['radius','height','base'])$('hitbox-'+key).value=box[key];
+    hitboxVolume.visible=Boolean(data.hitbox)&&$('mode').value==='motion';
+    hitboxVolume.position.y=box.base+box.height*.5;
+    hitboxVolume.scale.set(box.radius,box.height,box.radius);
+    requestRender();
+  }
+  $('hitbox-enabled').onchange=()=>{
+    if($('hitbox-enabled').checked)data.hitbox=sculptHitbox();
+    else delete data.hitbox;
+    edit();updateHitbox();
+  };
+  for(const key of ['radius','height','base'])$('hitbox-'+key).onchange=()=>{
+    const value=$('hitbox-'+key).valueAsNumber;
+    if(Number.isFinite(value)){data.hitbox=sculptHitbox({...data.hitbox,[key]:value});edit();}
+    updateHitbox();
+  };
   function load(shape,model){
     mesh?.removeFromParent();mesh?.geometry.dispose();
     id=model?.id;
@@ -469,7 +562,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     if(data.skinTexture==='larry')applyLarryTexture(mesh);
     pose=sculptPose(data);offsets=sculptPose(data);syncJoints(0);frame=0;playTime=0;undo.length=redo.length=0;dirty=false;
     animationUndo.length=animationRedo.length=textureUndo.length=textureRedo.length=0;$('clip').value='0';
-    $('texture-zone').value='all';$('paint-tool').value='view';$('paint-mask').checked=false;
+    $('texture-zone').value='all';$('paint-tool').value='view';$('paint-target').value='zone';$('paint-mask').checked=false;
     $('name').value=model?.name??'Ma créature';$('contact').value=data.contact;
     $('color').value=data.color;material.color.set(data.color);
     $('blend').value=data.skinBlend??.5;
@@ -494,13 +587,33 @@ export function openEntitySculptor({canvas,renderer,onClose}){
   };
   $('texture-zone').onchange=()=>updateMode();
   $('show-textures').onchange=$('paint-mask').onchange=()=>updateMode();
+  $('paint-target').onchange=()=>{
+    if(paintTarget()!=='zone'&&$('paint-tool').value==='view')$('paint-tool').value='paint';
+    updateMode();
+  };
+  $('sculpt-textures').onchange=()=>{sculptPreviewDirty=true;requestRender();};
+  $('surface-finish').onchange=()=>{rememberTexture();data.finish=$('surface-finish').value;edit();updateMode();};
+  $('texture-copy-global').onclick=()=>{if(selectedPaint()&&data.textures?.all)setTexture(data.textures.all);};
+  $('texture-anchor').onclick=()=>{
+    anchorPicking=!anchorPicking;stretchTool=false;anchorMarker.visible=false;
+    $('texture-stretch-drag').setAttribute('aria-pressed','false');
+    $('texture-anchor').setAttribute('aria-pressed',String(anchorPicking));
+    if(anchorPicking)status('Clique le point du modèle qui doit rester fixe pendant l’étirement.');
+    requestRender();
+  };
+  $('texture-stretch-drag').onclick=()=>{
+    stretchTool=!stretchTool;anchorPicking=false;
+    $('texture-anchor').setAttribute('aria-pressed','false');
+    $('texture-stretch-drag').setAttribute('aria-pressed',String(stretchTool));
+    if(stretchTool)status('Glisse sur le modèle pour étirer la texture de la zone. Maj pour lier les deux axes.');
+  };
   $('paint-add').onclick=()=>{
     const index=data.paintZones?.length??0;
     if(index>=maxPaintZones)return;
     rememberTexture();
     (data.paintZones??=[]).push({name:'Zone '+(index+1),stamps:[]});
     syncTextureControls();$('texture-zone').value='zone-'+index;
-    $('paint-tool').value='paint';$('paint-mask').checked=true;edit();updateMode();
+    $('paint-tool').value='paint';$('paint-target').value='zone';$('paint-mask').checked=true;edit();updateMode();
   };
   $('paint-delete').onclick=()=>{
     if(!selectedPaint())return;
@@ -540,7 +653,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     const scale=sculptTextureScale(value/100),zone=selectedPaint(),key=$('texture-zone').value;
     const previous=sculptTexturePlacement(data.texturePlacement?.[key]);
     const next=sculptTexturePlacement(placement);
-    if(scale!==(zone?.scale??data.textureScales?.[key]??1)||Object.keys(next).some(axis=>next[axis]!==previous[axis])){
+    if(scale!==(zone?.scale??data.textureScales?.[key]??1)||JSON.stringify(next)!==JSON.stringify(previous)){
       rememberTexture();
       if(zone)zone.scale=scale;
       else (data.textureScales??={})[key]=scale;
@@ -556,7 +669,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     rig?.setTextureScale(selectedPaint()?paintIndex():$('texture-zone').value,value/100,data.texturePlacement?.[$('texture-zone').value]);requestRender();
   };
   $('texture-scale-slider').onchange=()=>resizeTexture($('texture-scale-slider').valueAsNumber);
-  for(const [axis,divisor] of [['angle',1],['u',100],['v',100]]){
+  for(const [axis,divisor] of [['angle',1],['u',100],['v',100],['stretchU',100],['stretchV',100]]){
     $('texture-'+axis).onchange=()=>{
       const value=$('texture-'+axis).valueAsNumber;
       if(!Number.isFinite(value)){syncTextureControls();return;}
@@ -608,7 +721,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     if(value&&canLeave())load('sphere',sculptPreset(value));
   };
   $('blend').onchange=()=>{data.skinBlend=Number($('blend').value);edit();updateMode();};
-  $('wire').onchange=()=>{material.wireframe=$('wire').checked;requestRender();};
+  $('wire').onchange=()=>{material.wireframe=$('wire').checked;sculptPreviewDirty=true;requestRender();};
   $('color').oninput=()=>{data.color=$('color').value;material.color.set(data.color);edit();};
   $('name').oninput=edit;
   $('contact').onchange=()=>{data.contact=$('contact').value;edit();};
@@ -841,17 +954,39 @@ export function openEntitySculptor({canvas,renderer,onClose}){
   const brushShape=()=>Number($('paint-shape').value);
   const brushAngle=()=>T.MathUtils.clamp($('paint-angle').valueAsNumber||0,-180,180);
   const paintRadius=()=>T.MathUtils.clamp(($('paint-radius').valueAsNumber||8)/100,.015,.45);
-  const painting=()=>$('mode').value==='textures'&&selectedPaint()&&$('paint-tool').value!=='view';
+  const painting=()=>$('mode').value==='textures'&&(paintTarget()!=='zone'||selectedPaint())&&$('paint-tool').value!=='view';
+  function chooseAnchor(found){
+    const uv=rig?.mesh.geometry.attributes.uv;
+    if(!found||!uv||!found.barycoord)return;
+    const {a,b,c}=found.face,bary=found.barycoord;
+    const pivot=[uv.getX(a)*bary.x+uv.getX(b)*bary.y+uv.getX(c)*bary.z,
+      uv.getY(a)*bary.x+uv.getY(b)*bary.y+uv.getY(c)*bary.z];
+    const key=$('texture-zone').value;
+    const scale=selectedPaint()?.scale??data.textureScales?.[key]??1;
+    const placement=sculptTexturePlacement(data.texturePlacement?.[key]);
+    const [oldU,oldV]=placement.pivot??[.5,.5];
+    const du=pivot[0]-oldU,dv=pivot[1]-oldV;
+    const angle=T.MathUtils.degToRad(placement.angle),cosa=Math.cos(angle),sina=Math.sin(angle);
+    resizeTexture(scale*100,{...placement,pivot,
+      u:placement.u+(cosa*du+sina*dv)/(scale*(placement.stretchU??1))-du,
+      v:placement.v+(-sina*du+cosa*dv)/(scale*(placement.stretchV??1))-dv});
+    anchorPicking=false;$('texture-anchor').setAttribute('aria-pressed','false');
+    anchorMarker.position.copy(found.point);anchorMarker.visible=true;
+    status('Point fixe choisi. Règle l’étirement horizontal ou vertical.');
+    requestRender();
+  }
   function paintAt(found){
     if(!found||!paintStroke)return;
     const point=found.point,radius=paintRadius();
     if(paintStroke.last?.distanceToSquared(point)<(radius*.30)**2)return;
     paintStroke.last=point.clone();
     const normal=found.face.normal;
-    const stamps=paintStroke.zone.stamps;
-    const {shape,angle,hardness,opacity,mode}=paintStroke;
-    stamps.push([...point,...normal,radius*(mode==='erase'?-1:1),shape,hardness,opacity,angle,Number(mode==='blend')]
-      .map(n=>Math.round(n*1000)/1000));
+    const stamps=paintStroke.stamps;
+    const {shape,angle,hardness,opacity,mode,color}=paintStroke;
+    const stamp=[...point,...normal,radius*(mode==='erase'?-1:1),shape,hardness,opacity,angle,Number(mode==='blend')]
+      .map(n=>Math.round(n*1000)/1000);
+    if(color!==undefined)stamp.push(color);
+    stamps.push(stamp);
     if(stamps.length>maxPaintStamps)stamps.shift();
     paintDirty=true;edit();
   }
@@ -933,13 +1068,25 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     changed();
   }
   listen(canvas,'pointerdown',event=>{
-    if(event.button!==0||stroke||pivotDrag||poseDrag||paintStroke)return;
+    if(event.button!==0||stroke||pivotDrag||poseDrag||paintStroke||stretchDrag)return;
     setRay(event.clientX,event.clientY);
+    if(anchorPicking){chooseAnchor(hit());return;}
+    if(stretchTool){
+      const key=$('texture-zone').value;
+      if(!hit()||!selectedTexture())return;
+      const scale=selectedPaint()?.scale??data.textureScales?.[key]??1;
+      const from=sculptTexturePlacement(data.texturePlacement?.[key]);
+      stretchDrag={id:event.pointerId,key,scale,from,next:from,x:event.clientX,y:event.clientY};
+      canvas.setPointerCapture(event.pointerId);controls.enabled=false;return;
+    }
     if(painting()){
       const found=hit();
       if(!found)return;
       rememberTexture();
-      paintStroke={id:event.pointerId,zone:selectedPaint(),mode:$('paint-tool').value,
+      const target=paintTarget();
+      const stamps=target==='zone'?selectedPaint().stamps:(data.surfaceStamps??=[]);
+      const color=target==='zone'?undefined:target==='shadow'?0:Number.parseInt($('paint-color').value.slice(1),16);
+      paintStroke={id:event.pointerId,stamps,color,mode:$('paint-tool').value,
         shape:brushShape(),angle:brushAngle(),hardness:Number($('paint-hardness').value)/100,
         opacity:Number($('paint-opacity').value)/100,x:event.clientX,y:event.clientY};
       canvas.setPointerCapture(event.pointerId);controls.enabled=false;
@@ -996,6 +1143,18 @@ export function openEntitySculptor({canvas,renderer,onClose}){
   });
   const delta=new T.Vector3(),tip=new T.Vector3();
   listen(canvas,'pointermove',event=>{
+    if(stretchDrag?.id===event.pointerId){
+      const {from,key,scale,x,y}=stretchDrag;
+      const dx=(event.clientX-x)/150,dy=(y-event.clientY)/150;
+      const next=sculptTexturePlacement({...from,stretchU:(from.stretchU??1)*Math.exp(dx),
+        stretchV:(from.stretchV??1)*Math.exp(event.shiftKey?dx:dy)});
+      stretchDrag.next=next;
+      $('texture-stretchU').value=Math.round((next.stretchU??1)*100);
+      $('texture-stretchV').value=Math.round((next.stretchV??1)*100);
+      rig?.setTextureScale(selectedPaint()?paintIndex():key,scale,next);requestRender();return;
+    }
+    if(anchorPicking){setRay(event.clientX,event.clientY);cursor(hit(),.023);return;}
+    if(stretchTool){cursor(null);return;}
     if(painting()){
       if(paintStroke?.id===event.pointerId){
         const {x,y}=paintStroke;
@@ -1068,6 +1227,10 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     stroke.x=event.clientX;stroke.y=event.clientY;
   });
   listen(canvas,'lostpointercapture',event=>{
+    if(stretchDrag?.id===event.pointerId){
+      const {scale,next}=stretchDrag;
+      stretchDrag=null;controls.enabled=true;resizeTexture(scale*100,next);return;
+    }
     if(paintStroke?.id===event.pointerId){paintStroke=null;controls.enabled=true;return;}
     if(poseDrag?.id===event.pointerId){poseDrag=null;controls.enabled=true;}
     if(pivotDrag?.id===event.pointerId){
@@ -1088,7 +1251,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     void audition?.close();
     light.shadow.map?.dispose();renderer.shadowMap.enabled=previousShadows;
     events.abort();observer.disconnect();cancelAnimationFrame(raf);controls.dispose();rig?.dispose();
-    ghostRig?.dispose();ghostMaterial.dispose();
+    ghostRig?.dispose();ghostMaterial.dispose();clearSculptPreview();
     const resources=new Set();
     scene.traverse(node=>{if(node.geometry)resources.add(node.geometry);if(node.material)resources.add(node.material);});
     resources.add(activeMaterial);resources.add(jointMaterial);
@@ -1104,7 +1267,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
   listen(window,'beforeunload',event=>{if(dirty)event.preventDefault();});
   listen(window,'keydown',event=>{
     const editing=event.target.closest?.('input,select,textarea');
-    if(stroke||pivotDrag||poseDrag||paintStroke||document.querySelector('.texture-backdrop'))return;
+    if(stroke||pivotDrag||poseDrag||paintStroke||stretchDrag||document.querySelector('.texture-backdrop'))return;
     const key=event.key.toLowerCase(),modifier=event.ctrlKey||event.metaKey;
     const animation=$('mode').value==='animation';
     if(modifier&&(key==='z'||key==='y')&&animation&&(!editing||editing.type!=='text')){
@@ -1130,6 +1293,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     if(canvas.width!==Math.floor(w*renderer.getPixelRatio())||canvas.height!==Math.floor(h*renderer.getPixelRatio()))renderer.setSize(w,h,false);
     if(camera.aspect!==w/h){camera.aspect=w/h;camera.updateProjectionMatrix();}
     controls.update();
+    if(sculptPreviewDirty)updateSculptPreview();
     if(paintDirty){paintDirty=false;rig?.refreshPaint();}
     if(rig){
       if(started!==null){
@@ -1146,7 +1310,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
       const previous=earlier<0&&looping()&&times.length>1?times.length-1:earlier;
       if(!timePanel.hidden&&$('ghost').checked&&started===null&&previous>=0){
         if(!ghostRig){
-          ghostRig=sculptRig({...data,...snapshot(),textures:undefined,paintZones:undefined});
+          ghostRig=sculptRig({...data,...snapshot(),textures:undefined,paintZones:undefined,surfaceStamps:undefined});
           ghostRig.mesh.material=ghostMaterial;ghostRig.mesh.renderOrder=2;scene.add(ghostRig.mesh);
         }
         ghostRig.mesh.visible=true;

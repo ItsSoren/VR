@@ -9,9 +9,13 @@ export function sculptTexturePlacement(raw){
     angle:bounded(raw?.angle,-360,360),
     u:bounded(raw?.u,-3,3),
     v:bounded(raw?.v,-3,3),
+    ...(Number.isFinite(raw?.stretchU)&&raw.stretchU!==1?{stretchU:bounded(raw.stretchU,.01,16)}:{}),
+    ...(Number.isFinite(raw?.stretchV)&&raw.stretchV!==1?{stretchV:bounded(raw.stretchV,.01,16)}:{}),
+    ...(Array.isArray(raw?.pivot)&&raw.pivot.length===2&&raw.pivot.every(Number.isFinite)?
+      {pivot:raw.pivot.map(value=>bounded(value,0,1))}:{}),
   };
 }
-export const sculptTextureScale=value=>Number.isFinite(value)?Math.min(16,Math.max(.1,value)):1;
+export const sculptTextureScale=value=>Number.isFinite(value)?Math.min(16,Math.max(.01,value)):1;
 export const maxPaintStamps=600;
 export const maxSculptTextureLength=160000;
 const isSculptTexture=value=>typeof value==='string'&&value.length<=maxSculptTextureLength&&
@@ -25,12 +29,30 @@ function normalizePaintZones(raw){
     name:typeof zone?.name==='string'&&zone.name.trim()?zone.name.trim().slice(0,24):'Zone '+(i+1),
     ...(isSculptTexture(zone?.texture)?{texture:zone.texture}:{}),
     ...(sculptTextureScale(zone?.scale)!==1?{scale:sculptTextureScale(zone.scale)}:{}),
-    stamps:(Array.isArray(zone?.stamps)?zone.stamps:[]).slice(-maxPaintStamps).filter(stamp=>
-      Array.isArray(stamp)&&[7,12].includes(stamp.length)&&stamp.every(Number.isFinite)&&Math.hypot(...stamp.slice(3,6))>.5
-    ).map(stamp=>stamp.map((value,j)=>Math.round((j<3?bounded(value,-3,3):
-      j<6?bounded(value,-1,1):j===6?Math.sign(value||1)*bounded(Math.abs(value),.015,.45):
-      j===7?Math.round(bounded(value,0,3)):j===10?bounded(value,-180,180):bounded(value,0,1))*1000)/1000)),
+    stamps:normalizeStamps(zone?.stamps),
+
   }));
+}
+function normalizeStamps(raw,color=false){
+  return (Array.isArray(raw)?raw:[]).slice(-maxPaintStamps).filter(stamp=>
+    Array.isArray(stamp)&&(color?stamp.length===13:[7,12].includes(stamp.length))&&
+    stamp.every(Number.isFinite)&&Math.hypot(...stamp.slice(3,6))>.5
+  ).map(stamp=>stamp.map((value,j)=>Math.round((j<3?bounded(value,-3,3):
+    j<6?bounded(value,-1,1):j===6?Math.sign(value||1)*bounded(Math.abs(value),.015,.45):
+    j===7?Math.round(bounded(value,0,3)):j===10?bounded(value,-180,180):
+    j===12?Math.round(bounded(value,0,0xffffff)):bounded(value,0,1))*1000)/1000));
+}
+
+export const sculptFinishes={
+  standard:{roughness:.86,metalness:0},
+  matte:{roughness:1,metalness:0},
+  satin:{roughness:.48,metalness:0},
+  metal:{roughness:.3,metalness:.66},
+  glow:{roughness:.65,metalness:0,emissive:'#777777',emissiveIntensity:.55},
+};
+export function sculptHitbox(raw){
+  return {radius:bounded(raw?.radius,.1,4,.52),height:bounded(raw?.height,.15,6,2),
+    base:bounded(raw?.base,-3,3)};
 }
 export const sculptStorage='gorilla-lab-entity-models-v1';
 export const maxSculptVertices=12000;
@@ -81,7 +103,7 @@ export function normalizeSculpt(raw){
     parent:Number.isInteger(bone?.parent)?bounded(bone.parent,0,sculptJoints.length+i-1):0,
   }));
   const joints=sculptRigJoints({extraBones});
-  const scare=raw.screamer;
+  const scare=raw.screamer,surfaceStamps=normalizeStamps(raw.surfaceStamps,true);
   const vectors=(source,limit)=>joints.map((_,j)=>[0,1,2].map(axis=>bounded(source?.[j]?.[axis],-limit,limit)));
   function frames(source){
     return (Array.isArray(source)?source:[]).slice(0,12).map(frame=>{
@@ -116,6 +138,9 @@ export function normalizeSculpt(raw){
     ...(Object.keys(placement).length?{texturePlacement:placement}:{}),
     ...(Object.keys(scales).length?{textureScales:scales}:{}),
     ...(paintZones.length?{paintZones}:{}),
+    ...(surfaceStamps.length?{surfaceStamps}:{}),
+    ...(Object.hasOwn(sculptFinishes,raw.finish)&&raw.finish!=='standard'?{finish:raw.finish}:{}),
+    ...(raw.hitbox?{hitbox:sculptHitbox(raw.hitbox)}:{}),
     ...(indices?{indices}:{}),
     vertices:raw.vertices.map(value=>Math.round(bounded(value,-3000,3000))),
     ...(raw.skinTexture==='larry'?{skinTexture:'larry'}:{}),

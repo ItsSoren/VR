@@ -13,7 +13,7 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
   const sculptStyles=new WeakMap();
   function sculptStyle(sculpt){
     if(!sculpt)return null;
-    if(!sculptStyles.has(sculpt))sculptStyles.set(sculpt,JSON.stringify([sculpt.color,sculpt.vertices,sculpt.indices,sculpt.skinTexture,sculpt.textures,sculpt.textureScales,sculpt.texturePlacement,sculpt.paintZones]));
+    if(!sculptStyles.has(sculpt))sculptStyles.set(sculpt,JSON.stringify([sculpt.color,sculpt.vertices,sculpt.indices,sculpt.skinTexture,sculpt.textures,sculpt.textureScales,sculpt.texturePlacement,sculpt.paintZones,sculpt.surfaceStamps,sculpt.finish]));
     return sculptStyles.get(sculpt);
   }
   const markerGeometry=new T.ConeGeometry(.30,.58,5);

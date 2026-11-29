@@ -1203,3 +1203,43 @@ test('sculpt paint mixes independent zone weights with soft edges and shaped str
   assert.equal(sample(.15,0)[1],0);
   assert.equal(sample(0,.15)[1],1);
 });
+
+test('direct sculpt paint preserves colors, shadows and texture anchors through export',async()=>{
+  const {sculptPreset}=await import('../gorilla-lab/larry-model.js');
+  const {buildSculptPaintLayers,sampleSculptColor}=await import('../gorilla-lab/sculpt-surface-paint.js');
+  const stamps=[[0,0,0,0,0,1,.2,0,1,1,0,0,0xff0000],[0,0,0,0,0,1,.1,0,1,.4,0,0,0]];
+  const model={...sculptPreset('vigie').sculpt,finish:'matte',surfaceStamps:stamps,
+    textures:{all:'data:image/webp;base64,AA=='},textureScales:{all:.01},
+    texturePlacement:{all:{stretchU:2,stretchV:.5,pivot:[.12,.8]}}};
+  const parsed=parseMap(JSON.stringify({format:'gorilla-lab-map',version:1,pieces:[],entities:[{x:0,y:0,z:0,sculpt:model}]}));
+  const saved=parsed.entities[0].sculpt;
+  assert.deepEqual(saved.texturePlacement.all,{angle:0,u:0,v:0,stretchU:2,stretchV:.5,pivot:[.12,.8]});
+  assert.equal(saved.finish,'matte');
+  assert.equal(saved.textureScales.all,.01);
+  assert.deepEqual(saved.surfaceStamps,stamps);
+  const [layer]=buildSculptPaintLayers([{stamps:saved.surfaceStamps}],new Map([[0,0]]));
+  const sample=new Float32Array(4);
+  sampleSculptColor(layer,{x:0,y:0,z:0},{x:0,y:0,z:1},sample,0);
+  assert.ok(Math.abs(sample[0]-.6)<1e-6);
+  assert.equal(sample[3],1);
+});
+
+test('optional creature hitbox respects its dimensions and intervening walls',async()=>{
+  const {Vector3,Quaternion}=await import('three');
+  const {createEntitySimulation}=await import('../gorilla-lab/creature-runtime.js');
+  const {normalizeEntities}=await import('../gorilla-lab/entity-format.js');
+  const {sculptPreset}=await import('../gorilla-lab/larry-model.js');
+  const player={id:1,x:0,y:1.35,z:1.5};
+  const wall={position:new Vector3(0,1,.8),half:new Vector3(1,1,.15),quaternion:new Quaternion()};
+  for(const [hitbox,boxes,expected] of [
+    [undefined,[],0],[{radius:1.75,height:1,base:0},[],0],
+    [{radius:1.75,height:1.6,base:0},[wall],0],[{radius:1.75,height:1.6,base:0},[],1],
+  ]){
+    const model={...sculptPreset('vigie').sculpt,clips:[],hitbox};
+    const defs=normalizeEntities([{x:0,y:0,z:0,yaw:0,look:'vigie',flying:true,sculpt:model}]);
+    let captures=0;
+    const sim=createEntitySimulation(()=>captures++);
+    sim.set(defs);sim.update(.067,[player],boxes);
+    assert.equal(captures,expected);
+  }
+});

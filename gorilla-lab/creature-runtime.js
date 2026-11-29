@@ -78,6 +78,18 @@ export function createEntitySimulation(onCapture=()=>{}){
     eyes.set(e.x,e.y+1.02,e.z);target.set(p.x,p.y,p.z);
     return !query.blocked(eyes,target,boxes);
   }
+  function withinHitbox(e,p){
+    const box=e.definition.sculpt?.hitbox;
+    return box&&distance(e,p)<=box.radius&&p.y>=e.y+box.base&&p.y<=e.y+box.base+box.height;
+  }
+  function clearContact(e,p,boxes){
+    if(!e.definition.sculpt?.hitbox)
+      return distance(e,p)<.52&&targetVisible(e,p,boxes,.55,false);
+    if(!withinHitbox(e,p))return false;
+    const box=e.definition.sculpt.hitbox;
+    eyes.set(e.x,e.y+box.base+box.height*.5,e.z);target.set(p.x,p.y,p.z);
+    return !query.blocked(eyes,target,boxes);
+  }
   function move(e,goal,boxes,velocity,wanderRadius=0){
     const vertical=e.definition.flying?Math.max(-1,Math.min(1,((goal.y??e.y)-e.y)/.65)):0;
     const gap=distance(e,goal);
@@ -209,11 +221,12 @@ export function createEntitySimulation(onCapture=()=>{}){
       for(const p of players){
         if((protectedPlayers.get(p.id)??0)>time)continue;
         const range=distance(e,p);
-        if(range<min&&targetVisible(e,p,boxes,d.sight,e.state!==entityState.chase)){
+        if(range<min&&(targetVisible(e,p,boxes,d.sight,e.state!==entityState.chase)||
+          (withinHitbox(e,p)&&clearContact(e,p,boxes)))){
           min=range;closest=p;
         }
       }
-      if(d.look==='larry'&&closest&&e.state!==entityState.chase){
+      if(d.look==='larry'&&closest&&e.state!==entityState.chase&&!withinHitbox(e,closest)){
         const angle=face(e.x-closest.x,e.z-closest.z);
         const watched=Math.abs(turn(closest.yaw??angle,angle))<.90;
         if(min>(watched?2.25:6.5))closest=null;
@@ -238,7 +251,7 @@ export function createEntitySimulation(onCapture=()=>{}){
       e.wanderGoal=null;
       e.state=entityState.chase;
       e.memory={x:seen.x,y:seen.y,z:seen.z};
-      if(distance(e,seen)<.52&&(protectedPlayers.get(seen.id)??0)<=time&&targetVisible(e,seen,boxes,.55,false)){
+      if((protectedPlayers.get(seen.id)??0)<=time&&clearContact(e,seen,boxes)){
         const kills=d.sculpt?.contact!=='animate';
         e.state=entityState.caught;
         if(distance(e,seen)>.001)e.yaw=face(seen.x-e.x,seen.z-e.z);
