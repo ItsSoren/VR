@@ -209,7 +209,7 @@ export function createEntityVisuals(scene){
     for(const p of poses){
       present.add(p.id);
       let art=models.get(p.id);
-      if(!art){art=make(p);models.set(p.id,art);}
+      if(!art){art=make(p);art.root.userData.entityId=p.id;models.set(p.id,art);}
       const {root,head,eyes,limbs}=art;
       const gap=Math.hypot(root.position.x-p.x,root.position.z-p.z);
       if(gap>2.5)root.position.set(p.x,p.y,p.z);

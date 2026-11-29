@@ -8,6 +8,7 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
   group.visible=false;scene.add(group);
   const previewGroup=new T.Group();scene.add(previewGroup);
   const preview=createEntityVisuals(previewGroup);
+  let outline;
   let previewKey,displayedDefinitions,library=readSculpts(localStorage);
   const sculptStyles=new WeakMap();
   function sculptStyle(sculpt){
@@ -138,7 +139,17 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
     preview.draw(data.map(d=>({...d,yaw:T.MathUtils.degToRad(d.yaw),state:0})),0,[],[],false);
   }
   function drawRoute(d){
+    if(outline){
+      outline.removeFromParent();outline.geometry.dispose();outline.material.dispose();outline=null;
+    }
+    const target=d&&visible&&previewGroup.children.find(root=>root.userData.entityId===d.id);
+    if(target){
+      target.updateMatrixWorld(true);
+      outline=new T.BoxHelper(target,'#ffbe94');
+      group.add(outline);
+    }
     for(const child of [...group.children]){
+      if(child===outline)continue;
       group.remove(child);
       if(child.isLine)child.geometry.dispose();
     }
@@ -201,6 +212,26 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
   }
   return {
     refresh,
+    get selectedId(){return visible?current()?.id:null;},
+    select(id){
+      const index=definitions().findIndex(entity=>entity.id===id);
+      if(index<0)return false;
+      selected=index;clearPlacement();refresh();render();return true;
+    },
+    hit(ray){
+      previewGroup.updateMatrixWorld(true);
+      for(const hit of ray.intersectObjects(previewGroup.children,true)){
+        let root=hit.object;
+        while(root&&root.parent!==previewGroup){
+          if(!root.visible)break;
+          root=root.parent;
+        }
+        if(root?.visible&&root.parent===previewGroup&&root.userData.entityId!==undefined){
+          return {id:root.userData.entityId,distance:hit.distance};
+        }
+      }
+      return null;
+    },
     startSculptPlacement(id){
       library=readSculpts(localStorage);
       const model=library.find(item=>item.id===id);

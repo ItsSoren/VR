@@ -711,7 +711,7 @@ function drawMarker(point, isGhost, isEntity=false) {
   context.save();
   context.translate(x, z);
   context.rotate(T.MathUtils.degToRad(-point.yaw));
-  context.strokeStyle = isEntity ? '#ff8b86' : isGhost ? '#fff0bb' : '#ffd16e';
+  context.strokeStyle = isEntity ? (entityEditor.selectedId===point.id?'#ffddaa':'#ff8b86') : isGhost ? '#fff0bb' : '#ffd16e';
   context.lineWidth = 2;
   context.beginPath();
   context.arc(0,0,6,0,Math.PI*2);
@@ -1664,6 +1664,24 @@ function commitPlacement(canvas, event) {
 }
 
 // Répartit le pointeur entre caméra, poignées, sélection, pinceau et création.
+function pickEntity(canvas,event){
+  setEventRay(canvas,event);
+  if(canvas===plan){
+    const point=toWorld(event);
+    let best=null,bestDistance=10/planRange.scale;
+    for(const entity of map.entities??[]){
+      const distance=Math.hypot(point.x-entity.x,point.z-entity.z);
+      if(distance<bestDistance||(distance===bestDistance&&best&&entity.y>best.y)){
+        best=entity;bestDistance=distance;
+      }
+    }
+    return best?.id;
+  }
+  const hit=entityEditor.hit(raycaster);
+  if(!hit)return;
+  const front=pointUnderPointer(canvas,event);
+  if(!front||front.distance>=hit.distance-.025||!map.pieces[front.object.userData.mapIndex]?.solid)return hit.id;
+}
 function beginGesture(canvas, event) {
   if(entityEditor.placing&&event.button===0&&event.isPrimary&&!gesture&&!gizmo.dragging){
     event.stopImmediatePropagation();
@@ -1681,6 +1699,19 @@ function beginGesture(canvas, event) {
       gizmo.pointerHover({x:(event.clientX-rect.left)/rect.width*2-1,y:1-(event.clientY-rect.top)/rect.height*2,button:0});
       if(gizmo.axis){controls.enabled=false;return;}
     }
+  }
+  if(tool==='move'||transformModes.has(tool)){
+    const entity=pickEntity(canvas,event);
+    if(entity!==undefined){
+      event.stopImmediatePropagation();
+      canvas.focus({preventScroll:true});
+      choose(-1);
+      window.setInspectorTab('entities');
+      entityEditor.select(entity);
+      return;
+    }
+  }
+  if(tool==='spawn'||transformModes.has(tool)){
     if(tool!=='spawn'){
       event.stopImmediatePropagation();
       const hit=pointUnderPointer(canvas,event);
