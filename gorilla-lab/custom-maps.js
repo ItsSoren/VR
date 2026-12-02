@@ -26,7 +26,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
   const hingeById=new Map(),waters=[],waveMeshes=[];
   let insideTriggers=new Set(),waterTime=0;
   const loadProfile=createMapLoadProfile({report:detail=>window.dispatchEvent(new CustomEvent('gorilla-map-load',{detail}))});
-  const headsetBrowser=/OculusBrowser|Quest/i.test(navigator.userAgent);
+  const headsetBrowser=/OculusBrowser|Quest/i.test(globalThis.navigator?.userAgent??'');
   const textures=createMapTextureCache({maxSize:2048,eager:true,
     parallel:()=>headsetBrowser||isImmersive()?2:8,
     onOversize:()=>inform('Une texture a été ignorée : maximum 2048 px.')});
