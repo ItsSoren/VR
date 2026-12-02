@@ -1303,3 +1303,63 @@ test('pool room exports as a playable map with water and no entities',async()=>{
   assert.ok(map.pieces.some(piece=>piece.solid&&piece.name==='Passerelle'));
   assert.deepEqual(parseMap(JSON.stringify(map)),map);
 });
+
+
+test('repeated inward sculpt strokes stop at the required thickness without moving the back of a thin shell',async()=>{
+  const {BoxGeometry,Vector3}=await import('three');
+  const {mergeVertices}=await import('three/addons/utils/BufferGeometryUtils.js');
+  const {sculptThicknessGuard}=await import('../gorilla-lab/sculpt-thickness.js');
+  const {sculptNeighbors,shapeSculpt}=await import('../gorilla-lab/sculpt-brush.js');
+  const template=new BoxGeometry(1,1,.045,8,8,1);
+  template.deleteAttribute('uv');template.deleteAttribute('normal');
+  const geometry=mergeVertices(template),position=geometry.attributes.position;
+  geometry.computeVertexNormals();
+  const neighbors=sculptNeighbors(geometry);
+  const weights=[],back=[];
+  for(let i=0;i<position.count;i++){
+    if(position.getZ(i)>.02)back.push([i,position.getZ(i)]);
+    else if(Math.abs(position.getX(i))<.32&&Math.abs(position.getY(i))<.32)weights.push([i,1]);
+  }
+  const protect=sculptThicknessGuard(geometry.index.array,position.array);
+  const center=new Vector3(0,0,-.0225),translation=new Vector3();
+  for(let i=0;i<20;i++){
+    const original=position.array.slice();
+    shapeSculpt(position.array,original,geometry.attributes.normal.array,neighbors,weights,center,'carve',translation,-.018);
+    protect(original,position.array,weights,.01);
+    geometry.computeVertexNormals();
+  }
+  for(const [id,z] of back)assert.equal(position.getZ(id),z);
+  for(const [id] of weights)assert.ok(position.getZ(id)<=.012501);
+  assert.ok(weights.some(([id])=>position.getZ(id)>.01));
+  const original=position.array.slice();
+  for(const [id] of back)position.array[id*3+2]+=.05;
+  const facing=new Vector3(0,0,-2.5);
+  protect(original,position.array,back,.01,{origin:facing,mirrored:facing,splitAt:back.length});
+  for(const [id,z] of back)assert.equal(position.getZ(id),z);
+  template.dispose();geometry.dispose();
+});
+
+test('directional local simplification frees budget and leaves the opposite side and a separate detail zone intact',async()=>{
+  const {BoxGeometry,Vector3}=await import('three');
+  const {mergeVertices}=await import('three/addons/utils/BufferGeometryUtils.js');
+  const {simplifySculpt,refineSculpt}=await import('../gorilla-lab/sculpt-brush.js');
+  const template=new BoxGeometry(1.6,1,.06,40,26,1);
+  template.deleteAttribute('uv');template.deleteAttribute('normal');
+  const geometry=mergeVertices(template);
+  geometry.computeVertexNormals();
+  const back=()=>{
+    const pos=geometry.attributes.position,points=[];
+    for(let i=0;i<pos.count;i++)if(pos.getZ(i)>.02)points.push([pos.getX(i),pos.getY(i),pos.getZ(i)]);
+    return points;
+  };
+  const expected=back(),front=new Vector3(0,0,-1);
+  const before=geometry.index.count/3;
+  for(let i=0;i<6;i++)simplifySculpt(geometry,[new Vector3(-.4,0,-.03)],.3,.16,{directions:[front],aggression:.7});
+  const reduced=geometry.index.count/3;
+  assert.ok(before-reduced>60);
+  assert.deepEqual(back(),expected);
+  assert.ok(refineSculpt(geometry,[new Vector3(.4,0,-.03)],.16,.025,[front]));
+  assert.ok(geometry.index.count/3>reduced);
+  assert.deepEqual(back(),expected);
+  template.dispose();geometry.dispose();
+});

@@ -20,12 +20,12 @@ function replaceTopology(geometry,positions,indices){
   geometry.deleteAttribute('normal');
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
-  geometry.computeBoundingSphere();
+  geometry.boundingBox=null;geometry.computeBoundingSphere();
 }
 
-export function refineSculpt(geometry,centers,radius,spacing){
+export function refineSculpt(geometry,centers,radius,spacing,directions){
   const pos=geometry.attributes.position,index=geometry.index.array;
-  const midpoint=new Map(),triangle=new T.Triangle(),nearest=new T.Vector3();
+  const midpoint=new Map(),triangle=new T.Triangle(),nearest=new T.Vector3(),normal=new T.Vector3();
   const positions=Array.from(pos.array),indices=[];
   const edgeKey=(a,b)=>Math.min(a,b)*maxSculptVertices+Math.max(a,b);
   function split(a,b,pa,pb){
@@ -38,7 +38,9 @@ export function refineSculpt(geometry,centers,radius,spacing){
   for(let i=0;i<index.length;i+=3){
     const a=index[i],b=index[i+1],c=index[i+2];
     triangle.a.fromBufferAttribute(pos,a);triangle.b.fromBufferAttribute(pos,b);triangle.c.fromBufferAttribute(pos,c);
-    if(!centers.some(center=>triangle.closestPointToPoint(center,nearest).distanceToSquared(center)<radius*radius))continue;
+    if(directions)triangle.getNormal(normal);
+    if(!centers.some((center,k)=>(!directions||normal.dot(directions[k])>.24)&&
+      triangle.closestPointToPoint(center,nearest).distanceToSquared(center)<radius*radius))continue;
     split(a,b,triangle.a,triangle.b);split(b,c,triangle.b,triangle.c);split(c,a,triangle.c,triangle.a);
   }
   if(!midpoint.size)return false;
@@ -107,12 +109,15 @@ export function shapeSculpt(pos,original,normals,adjacency,weights,center,tool,t
   }
 }
 
-export function simplifySculpt(geometry,centers,radius,spacing){
+export function simplifySculpt(geometry,centers,radius,spacing,{directions,aggression=0}={}){
   const position=geometry.attributes.position,index=geometry.index.array,count=position.count;
   const neighbors=sculptNeighbors(geometry);
   const points=Array.from({length:count},(_,i)=>new T.Vector3().fromBufferAttribute(position,i));
   const radius2=radius*radius;
-  const region=points.map(point=>centers.some(center=>center.distanceToSquared(point)<radius2));
+  const normals=geometry.attributes.normal,normalAt=new T.Vector3();
+  const inside=(id,k)=>centers[k].distanceToSquared(points[id])<radius2&&
+    (!directions||normalAt.fromBufferAttribute(normals,id).dot(directions[k])>.24);
+  const region=points.map((_,id)=>centers.some((_,k)=>inside(id,k)));
   if(!region.some(Boolean))return false;
   const incident=Array.from({length:count},()=>[]);
   const faces=[];
@@ -124,13 +129,12 @@ export function simplifySculpt(geometry,centers,radius,spacing){
     faces.push(face);
   }
   const sharp=incident.map((ring,id)=>region[id]&&ring.some((face,i)=>
-    ring.slice(i+1).some(other=>face.normal.dot(other.normal)<.82)));
+    ring.slice(i+1).some(other=>face.normal.dot(other.normal)<(.82-aggression*.16))));
   const maxLength2=spacing*spacing,candidates=[];
   for(let a=0;a<count;a++){
     if(!region[a]||sharp[a])continue;
     for(const b of neighbors[a]){
-      if(b<=a||!region[b]||sharp[b]||!centers.some(center=>
-        center.distanceToSquared(points[a])<radius2&&center.distanceToSquared(points[b])<radius2))continue;
+      if(b<=a||!region[b]||sharp[b]||!centers.some((_,k)=>inside(a,k)&&inside(b,k)))continue;
       const length2=points[a].distanceToSquared(points[b]);
       if(length2<maxLength2)candidates.push({a,b,length2});
     }
@@ -150,7 +154,7 @@ export function simplifySculpt(geometry,centers,radius,spacing){
     midpoint.copy(points[a]).lerp(points[b],.5);
     if([...facesA,...facesB].some(face=>{
       const vertices=face.ids.map(id=>id===a||id===b?midpoint:points[id]);
-      return T.Triangle.getNormal(...vertices,normal).dot(face.normal)<.85;
+      return T.Triangle.getNormal(...vertices,normal).dot(face.normal)<(.85-aggression*.12);
     }))continue;
     points[a].copy(midpoint);
     removed.set(b,a);

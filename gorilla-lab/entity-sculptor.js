@@ -1,3 +1,4 @@
+import {sculptThicknessGuard} from './sculpt-thickness.js';
 import {mergeGeometries,mergeVertices} from 'three/addons/utils/BufferGeometryUtils.js';
 import {sculptBrushAxes} from './sculpt-surface-paint.js';
 import {clipDuration,keyTimes,sampleSculptClip,moveSculptKey,insertSculptKey,resizeSculptClip,fitSculptPreset,removeSculptKey,minKeyGap,maxKeyGap} from './sculpt-timeline.js';
@@ -64,6 +65,15 @@ export function openEntitySculptor({canvas,renderer,onClose}){
             <button data-ui="mesh-merge">Assembler au maillage</button>
           </details>
           <p data-ui="mesh-count"></p>
+          <div data-ui="thickness-options" hidden>
+            <label><input data-ui="protect-shell" type="checkbox" checked> Protéger la paroi opposée</label>
+            <label>Épaisseur minimale (mm) <input data-ui="min-thickness" type="number" min="1" max="200" value="10" step="1"></label>
+          </div>
+          <div data-ui="simplify-options" hidden>
+            <label>Application <select data-ui="simplify-mode"><option value="brush">Pinceau · cliquer ou glisser</option><option value="zone">Zone · plusieurs passes au clic</option></select></label>
+            <label>Réduction <input data-ui="simplify-strength" type="range" min="0" max="100" step="5" value="55"><output data-ui="simplify-percent">55 %</output></label>
+            <output data-ui="simplify-estimate" role="status">Survole une zone pour estimer le gain.</output>
+          </div>
           <button data-ui="simplify-all">Simplifier tout le mod&egrave;le</button>
           <label><input data-ui="wire" type="checkbox"> Afficher les polygones</label>
           <label>Couleur <input data-ui="color" type="color"></label>
@@ -319,14 +329,18 @@ export function openEntitySculptor({canvas,renderer,onClose}){
   const requestRender=()=>{if(!raf)raf=requestAnimationFrame(render);};
   controls.addEventListener('change',requestRender);
   const observer=new ResizeObserver(requestRender);observer.observe(canvas);
+  let estimateTimer=0,estimateHit=null,guardIndex,guardThickness;
   const topologyBrush=key=>key==='refine'||key==='simplify';
   const selectBrush=key=>{
     activeBrush=key;
     for(const button of rail.querySelectorAll('[data-brush]'))button.setAttribute('aria-pressed',String(button.dataset.brush===key));
     const info=brushes.find(([name])=>name===key);
     const topology=topologyBrush(key);
-    $('spacing-label').hidden=!topology;$('strength-label').hidden=topology;
-    $('hint').textContent=info[3]+(topology?'. Réduis la taille pour des détails plus fins.':'. Maj pour lisser, Ctrl pour inverser Relief ou Creuser.');
+    $('spacing-label').hidden=key!=='refine';$('strength-label').hidden=topology;
+    $('thickness-options').hidden=key!=='carve'&&key!=='draw';
+    $('simplify-options').hidden=key!=='simplify';
+    cancelEstimate(true);
+    $('hint').textContent=info[3]+(key==='refine'?'. Réduis la taille pour des détails plus fins.':key==='simplify'?'. Augmente la réduction ou agrandis la brosse pour récupérer plus de triangles.':'. Maj pour lisser, Ctrl pour inverser Relief ou Creuser.');
 
   };
   selectBrush(activeBrush);
@@ -346,7 +360,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
   function updateCount(){
     const {geometry}=mesh;
     if(data?.skinTexture==='larry'&&geometry.attributes.uv?.count!==geometry.attributes.position.count)applyLarryTexture(mesh);
-    $('mesh-count').textContent=countText.format(geometry.index.count/3)+' triangles · '+countText.format(geometry.attributes.position.count)+' sommets';
+    $('mesh-count').textContent=countText.format(geometry.index.count/3)+' triangles · '+countText.format(geometry.attributes.position.count)+' / '+countText.format(maxSculptVertices)+' sommets';
   }
   const edit=()=>{sculptPreviewDirty||=$('mode').value==='sculpt';dirty=true;status('Modifications en cours');requestRender();};
   const joint=()=>Number($('joint').value);
@@ -480,7 +494,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     $('add').disabled=clip().length>=12;
   }
   function updateMode(){
-    stop();rig?.dispose();rig=null;ghostRig?.dispose();ghostRig=null;
+    cancelEstimate(true);stop();rig?.dispose();rig=null;ghostRig?.dispose();ghostRig=null;
     clearSculptPreview();anchorPicking=stretchTool=false;anchorMarker.visible=false;
     $('texture-anchor').setAttribute('aria-pressed','false');
     $('texture-stretch-drag').setAttribute('aria-pressed','false');
@@ -941,13 +955,14 @@ export function openEntitySculptor({canvas,renderer,onClose}){
   const snapshot=()=>({base:data.base,vertices:sculptVertices(mesh.geometry),
     indices:adaptiveMesh?Array.from(mesh.geometry.index.array):undefined});
   function changed(){
-    buffer().needsUpdate=true;mesh.geometry.computeVertexNormals();mesh.geometry.computeBoundingSphere();edit();
+    buffer().needsUpdate=true;mesh.geometry.boundingBox=null;
+    mesh.geometry.computeVertexNormals();mesh.geometry.computeBoundingSphere();edit();
   }
   function history(from,to){
     if(!from.length||stroke||!mesh.visible)return;
     to.push(snapshot());
     const prior=from.pop();
-    mesh.geometry.dispose();
+    cancelEstimate(true);mesh.geometry.dispose();
     mesh.geometry=sculptGeometry(prior.base,prior.vertices,prior.indices);
     if(data.skinTexture==='larry')applyLarryTexture(mesh);
     adaptiveMesh=Boolean(prior.indices);adjacency=sculptNeighbors(mesh.geometry);updateCount();
@@ -999,6 +1014,13 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     ray.setFromCamera(pointer,camera);
   }
   const hit=()=>ray.intersectObject(mesh,false)[0];
+  const inward=(tool,event)=>!event.shiftKey&&((tool==='carve'&&!(event.ctrlKey||event.metaKey))||
+    (tool==='draw'&&(event.ctrlKey||event.metaKey)));
+  function sculptHit(tool,event){
+    const found=hit();
+    const faceOnly=inward(tool,event)&&$('protect-shell').checked||topologyBrush(tool);
+    return found&&(!faceOnly||found.face.normal.dot(ray.ray.direction)<-1e-5)?found:null;
+  }
   function cursor(found,radius){
     brushMesh.visible=Boolean(found);
     if(found){
@@ -1057,32 +1079,45 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     paintDirty=true;edit();
   }
   const reflected=center=>center.clone().setX(-center.x);
-  function addDetail(center,radius,mirror,passes){
+  function addDetail(center,radius,mirror,passes,normal){
     if(!$('adaptive').checked)return false;
     const centers=mirror?[center,reflected(center)]:[center];
+    const directions=normal?(mirror?[normal,reflected(normal)]:[normal]):undefined;
     let changedTopology=false;
     for(let i=0;i<passes;i++){
-      if(!refineSculpt(mesh.geometry,centers,radius*1.16,radius*.56))break;
+      if(!refineSculpt(mesh.geometry,centers,radius*1.16,radius*.56,directions))break;
       changedTopology=true;
     }
     if(changedTopology){adaptiveMesh=true;adjacency=sculptNeighbors(mesh.geometry);updateCount();}
     return changedTopology;
   }
-  function influence(center,radius,mirror,face){
+  function influence(center,radius,mirror,face,protect=false){
     const seeds=face?[face.a,face.b,face.c]:undefined;
-    const direct=sculptInfluence(buffer().array,adjacency,center,radius,seeds);
-    const other=mirror&&Math.abs(center.x)>radius*.035?
+    let direct=sculptInfluence(buffer().array,adjacency,center,radius,seeds);
+    let other=mirror&&Math.abs(center.x)>radius*.035?
       sculptInfluence(buffer().array,adjacency,reflected(center),radius):[];
+    if(protect){
+      const normals=mesh.geometry.attributes.normal,normal=new T.Vector3();
+      const facing=face.normal,opposite=reflected(facing);
+      direct=direct.filter(([id])=>normal.fromBufferAttribute(normals,id).dot(facing)>.24);
+      other=other.filter(([id])=>normal.fromBufferAttribute(normals,id).dot(opposite)>.24);
+    }
     if(!other.length)return {direct,other};
     const strongest=new Map(direct);
     const mirrored=new Map(other);
     return {direct:direct.filter(([id,w])=>w>=(mirrored.get(id)??0)),
       other:other.filter(([id,w])=>w>(strongest.get(id)??0))};
   }
-  function apply(center,weights,tool,delta,power,original=buffer().array.slice()){
+  function apply(center,weights,tool,delta,power,original=buffer().array.slice(),protect=false){
     const pos=buffer().array,normals=mesh.geometry.attributes.normal.array;
     shapeSculpt(pos,original,normals,adjacency,weights.direct,center,tool,delta,power);
     shapeSculpt(pos,original,normals,adjacency,weights.other,reflected(center),tool,delta,power,true);
+    if(!protect)return 0;
+    const index=mesh.geometry.index;
+    if(index!==guardIndex){guardIndex=index;guardThickness=sculptThicknessGuard(index.array,original);}
+    const thickness=T.MathUtils.clamp($('min-thickness').valueAsNumber||10,1,200)/1000;
+    return guardThickness(original,pos,[...weights.direct,...weights.other],thickness,
+      {origin:camera.position,mirrored:reflected(camera.position),splitAt:weights.direct.length});
   }
   function remember(prior=snapshot()){
     undo.push(prior);if(undo.length>16)undo.shift();redo.length=0;
@@ -1100,38 +1135,88 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     if(!reduced){status('Aucune arête courte ne peut être fusionnée.');return;}
     remember(prior);adaptiveMesh=true;adjacency=sculptNeighbors(geometry);updateCount();edit();
   };
-  function topologyStamp(point,radius){
+  function cancelEstimate(clear){
+    clearTimeout(estimateTimer);
+    estimateTimer=0;
+    if(clear){
+      estimateHit=null;
+      $('simplify-estimate').textContent='Survole une zone pour estimer le gain.';
+    }
+  }
+  function simplifyZone(geometry,found,radius,mirror){
+    const centers=mirror?[found.point,reflected(found.point)]:[found.point];
+    const directions=mirror?[found.face.normal,reflected(found.face.normal)]:[found.face.normal];
+    const reduction=Number($('simplify-strength').value)/100;
+    const spacing=radius*(.18+reduction*.84);
+    const passes=$('simplify-mode').value==='zone'?6:1;
+    const before=geometry.index.count/3;
+    for(let i=0;i<passes;i++){
+      if(!simplifySculpt(geometry,centers,radius,spacing,{directions,aggression:reduction}))break;
+    }
+    return before-geometry.index.count/3;
+  }
+  function queueEstimate(found){
+    if(activeBrush!=='simplify'||!mesh.visible)return;
+    cancelEstimate(false);
+    if(!found){cancelEstimate(true);return;}
+    estimateHit=found;
+    estimateTimer=setTimeout(()=>{
+      estimateTimer=0;
+      if(stroke||!estimateHit||!mesh.visible||activeBrush!=='simplify')return;
+      const preview=mesh.geometry.clone();
+      const gain=simplifyZone(preview,estimateHit,radiusAt(estimateHit.point),$('mirror').checked);
+      preview.dispose();
+      $('simplify-estimate').textContent=gain?'Aperçu · '+countText.format(gain)+' triangles récupérables':'Aperçu · aucun triangle récupérable ici.';
+    },85);
+  }
+  for(const name of ['simplify-mode','simplify-strength','mirror','radius'])$(name).addEventListener('input',()=>{
+    $('simplify-percent').value=$('simplify-strength').value+' %';
+    if(estimateHit)queueEstimate(estimateHit);
+  });
+  function topologyStamp(found,radius){
+    const {point}=found;
     const centers=stroke.mirror?[point,reflected(point)]:[point];
     const spacing=Number($('spacing').value)*radius/Number($('radius').value);
     const geometry=mesh.geometry,refining=stroke.tool==='refine';
-    const changedTopology=refining?refineSculpt(geometry,centers,radius,spacing):
-      simplifySculpt(geometry,centers,radius,spacing*1.4);
-    if(!changedTopology){
+    const directions=stroke.mirror?[found.face.normal,reflected(found.face.normal)]:[found.face.normal];
+    const result=refining?refineSculpt(geometry,centers,radius,spacing,directions):
+      simplifyZone(geometry,found,radius,stroke.mirror);
+    if(!result){
       if(stroke.prior){
         if(refining&&buffer().count>=maxSculptVertices)status('Limite de sommets atteinte. Simplifie une zone pour continuer.');
         else status(refining?'Aucune arête à subdiviser ici. Réduis la taille des arêtes.':
-          'Aucune arête à fusionner ici. Augmente la taille des arêtes ou le rayon.');
+          'Aucun triangle récupérable ici. Augmente la réduction ou le rayon.');
       }
       return;
     }
     if(stroke.prior){remember(stroke.prior);stroke.prior=null;}
+    estimateHit=null;
     adaptiveMesh=true;adjacency=sculptNeighbors(geometry);updateCount();edit();
+    if(!refining){
+      stroke.recovered=(stroke.recovered??0)+result;
+      const message=countText.format(stroke.recovered)+' triangles récupérés.';
+      $('simplify-estimate').textContent=message;
+      status(message);
+    }
   }
   function stamp(found,event,power){
     const {point}=found,rad=radiusAt(point);
-    if(topologyBrush(stroke.tool)){topologyStamp(point,rad);return;}
+    if(topologyBrush(stroke.tool)){topologyStamp(found,rad);return;}
     const tool=event.shiftKey?'smooth':stroke.tool;
+    const protect=inward(tool,event)&&$('protect-shell').checked;
     if(!stroke.detailAt||stroke.detailAt.distanceToSquared(point)>rad*rad*.30){
-      if(addDetail(point,rad,stroke.mirror,2))found=hit()??found;
+      if(addDetail(point,rad,stroke.mirror,2,protect?found.face.normal:undefined))found=sculptHit(tool,event)??found;
       stroke.detailAt=point.clone();
     }
-    const weights=influence(found.point,rad,stroke.mirror,found.face);
+    const weights=influence(found.point,rad,stroke.mirror,found.face,protect);
     if(!weights.direct.length&&!weights.other.length)return;
     const intensity=Number($('strength').value);
     const sign=(tool==='carve'?-1:1)*(event.ctrlKey||event.metaKey?-1:1);
     const strength=tool==='smooth'?.55:tool==='pinch'?.16:sign*rad*.19;
-    apply(found.point,weights,tool,axis,power*intensity*strength);
+    const stopped=apply(found.point,weights,tool,axis,power*intensity*strength,undefined,protect);
     changed();
+    if(stopped)status('Épaisseur minimale atteinte sur la paroi opposée.');
+
   }
   listen(canvas,'pointerdown',event=>{
     if(event.button!==0||stroke||pivotDrag||poseDrag||paintStroke||stretchDrag)return;
@@ -1182,16 +1267,19 @@ export function openEntitySculptor({canvas,renderer,onClose}){
       pivotDrag={id:event.pointerId,index,offset:point.sub(origin)};
       updateControls();
     }else{
-      let found=hit();if(!found)return;
+      cancelEstimate(false);
+      let found=sculptHit(activeBrush,event);if(!found)return;
       const center=found.point,radius=radiusAt(center),mirror=$('mirror').checked;
       if(topologyBrush(activeBrush)&&!event.shiftKey){
         stroke={id:event.pointerId,tool:activeBrush,mirror,x:event.clientX,y:event.clientY,prior:snapshot()};
-        topologyStamp(center,radius);
+        topologyStamp(found,radius);
+        if(activeBrush==='simplify'&&$('simplify-mode').value==='zone'){stroke=null;cursor(null);return;}
       }else{
         const tool=event.shiftKey?'smooth':activeBrush;
         remember();
-        if(addDetail(center,radius,mirror,4)){found=hit()??found;edit();}
-        const weights=influence(found.point,radius,mirror,found.face);
+        const protect=inward(tool,event)&&$('protect-shell').checked;
+        if(addDetail(center,radius,mirror,4,protect?found.face.normal:undefined)){found=sculptHit(tool,event)??found;edit();}
+        const weights=influence(found.point,radius,mirror,found.face,protect);
         if(!weights.direct.length){
           status(buffer().count>=maxSculptVertices?'Limite de polygones atteinte. Agrandis la brosse.':'Agrandis la brosse pour atteindre les sommets de cette zone.');
           return;
@@ -1258,7 +1346,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     }
     if(!mesh.visible)return;
     setRay(event.clientX,event.clientY);
-    if(!stroke){cursor(hit());return;}
+    if(!stroke){const found=sculptHit(activeBrush,event);cursor(found);queueEstimate(found);return;}
     if(stroke.id!==event.pointerId)return;
     const intensity=Number($('strength').value);
     if(stroke.tool==='grab'||stroke.tool==='hook'){
@@ -1287,7 +1375,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     const steps=Math.min(topologyBrush(stroke.tool)?3:12,Math.floor(distance/spacing));
     for(let i=1;i<=steps;i++){
       setRay(T.MathUtils.lerp(stroke.x,event.clientX,i/steps),T.MathUtils.lerp(stroke.y,event.clientY,i/steps));
-      const found=hit();
+      const found=sculptHit(stroke.tool,event);
       if(found)stamp(found,event,.75);
     }
     stroke.x=event.clientX;stroke.y=event.clientY;
@@ -1311,10 +1399,10 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     stroke=null;controls.enabled=true;
     setRay(event.clientX,event.clientY);cursor(hit());
   });
-  listen(canvas,'pointerleave',()=>{cursor(null);});
+  listen(canvas,'pointerleave',()=>{cancelEstimate(false);cursor(null);});
   function close(){
     if(!canLeave())return;
-    void audition?.close();
+    cancelEstimate(false);void audition?.close();
     light.shadow.map?.dispose();renderer.shadowMap.enabled=previousShadows;
     events.abort();observer.disconnect();cancelAnimationFrame(raf);controls.dispose();rig?.dispose();
     ghostRig?.dispose();ghostMaterial.dispose();clearSculptPreview();
