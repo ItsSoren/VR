@@ -835,7 +835,7 @@ const creatureSimulation=createEntitySimulation((player,entity)=>{if(player.id==
   id:entity.id,x:entity.x,y:entity.y,z:entity.z,yaw:entity.yaw,reactionRule:entity.reactionRule,
 };});
 const localCreaturePlayer={id:0,x:0,y:0,z:0};
-maps=connectMaps({scene,arena,boot,onReset:angle=>{
+maps=connectMaps({scene,arena,boot,isImmersive:()=>renderer.xr.isPresenting,onReset:angle=>{
   cancelSphereBenchmark('carte changée');
   sphereBenchPair=[];
   clearObjects();spectator.clearMapReplicas();
@@ -1492,18 +1492,12 @@ enter.onclick=async()=>{
   try{
     enter.disabled=true;
     session=await navigator.xr.requestSession('immersive-vr',{requiredFeatures:['local-floor']});
+    if(settings.auto){liveLevel=Math.min(liveLevel,4);qualityTimer=lowCount=highCount=0;}
     renderer.xr.setFramebufferScaleFactor(.45+settings.resolution*.055);
     await renderer.xr.setSession(session);
-    applyVisual();
     refreshRate=session.frameRate||72;
     refreshOptions=Array.from(session.supportedFrameRates??[]).sort((a,b)=>a-b);
-    const requested=refreshOptions.includes(90)?90:refreshOptions.filter(hz=>hz<=90).at(-1)??refreshOptions[0];
-    if(requested&&session.updateTargetFrameRate){
-      try{await session.updateTargetFrameRate(requested);}catch{}
-    }
-    refreshRate=session.frameRate||refreshRate;
     fpsGoal=Math.min(90,refreshRate);
-    if(settings.auto){liveLevel=Math.min(liveLevel,4);qualityTimer=lowCount=highCount=0;}
     rawFrameMs=[];diagnostics.reset();frameSampleIndex=0;diagAt=0;contactFrames=trackedFrames=launchCount=0;lastLaunch=null;reportHadVR=true;capturedVRThisSession=false;lastVR=null;
     standingHeight=NaN;drop=0;resetPlayer();applyVisual();
     document.body.classList.add('immersive');

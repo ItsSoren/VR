@@ -1,7 +1,7 @@
 import * as T from 'three';
 
 // Keep one texture per source and spread the first GPU uploads across frames.
-export function createMapTextureCache({onReady,maxSize=Infinity,onOversize,eager=false}={}){
+export function createMapTextureCache({onReady,maxSize=Infinity,onOversize,eager=false,parallel=()=>8}={}){
   const loader=new T.ImageLoader(),entries=new Map(),pending=[],decoded=[];
   let active=0,frame=0;
   function schedule(){
@@ -21,7 +21,7 @@ export function createMapTextureCache({onReady,maxSize=Infinity,onOversize,eager
     if(decoded.length)schedule();
   }
   function pump(){
-    while(active<(eager?8:2)&&pending.length){
+    while(active<(eager?parallel():2)&&pending.length){
       const entry=pending.shift();
       if(entries.get(entry.key)!==entry)continue;
       active++;

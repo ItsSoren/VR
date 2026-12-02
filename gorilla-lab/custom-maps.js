@@ -17,7 +17,7 @@ import {createModelUnitGeometry,createModelMaterial,modelCollisionZones,modelCol
 import {mapCode,maxSyncedHinges} from './cloud-link.js';
 import {parseMap,makePiece,snapPlacement,maxPieces,maxMapBytes,storageKey,downloadMap} from './map-format.js';
 
-export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerrainDetail=()=>false,defaultObjects}){
+export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVisual,getLevel,lowTerrainDetail=()=>false,defaultObjects}){
   const builtBoxes=arena.boxes.slice();
   const replaceableMeshes=new Set(builtBoxes.filter(box=>box.half&&box.mesh?.isObject3D).map(box=>box.mesh));
   const group=new T.Group();scene.add(group);
@@ -26,7 +26,9 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
   const hingeById=new Map(),waters=[],waveMeshes=[];
   let insideTriggers=new Set(),waterTime=0;
   const loadProfile=createMapLoadProfile({report:detail=>window.dispatchEvent(new CustomEvent('gorilla-map-load',{detail}))});
+  const headsetBrowser=/OculusBrowser|Quest/i.test(navigator.userAgent);
   const textures=createMapTextureCache({maxSize:2048,eager:true,
+    parallel:()=>headsetBrowser||isImmersive()?2:8,
     onOversize:()=>inform('Une texture a été ignorée : maximum 2048 px.')});
   let loadRequest=0,roomBase=null,loadedSource=null,progressiveRoom=null;
   let map=null, signature='', selection=-1,moving=-1,status='', lastGhostKey='';
