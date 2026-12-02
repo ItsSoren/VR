@@ -1,4 +1,4 @@
-import {defaultSculptClips,sculptFrames,sculptStates,sculptLoop,sculptGroup} from './sculpt-motion.js';
+import {defaultSculptClips,sculptFrames,sculptStates,sculptLoop,sculptGroup,sculptGroups} from './sculpt-motion.js';
 import {fitSculptPreset,sampleSculptClip} from './sculpt-timeline.js';
 import {createLarryRig,applyLarryTexture} from './larry-model.js';
 import {sculptRig,playSculptClip} from './sculpt-rig.js';
@@ -140,6 +140,11 @@ export function createEntityVisuals(scene){
         const frames=sculptFrames(sculpt,slot),duration=sculpt.clipOptions?.[slot]?.duration;
         return frames.length?frames:duration?fitSculptPreset(fallback[slot],duration):fallback[slot];
       });
+      for(const [id,{group}] of Object.entries(sculpt.namedVariants??{})){
+        const frames=sculptFrames(sculpt,Number(id)),duration=sculpt.clipOptions?.[id]?.duration;
+        const preset=fallback[sculptGroups[group][0]];
+        clips[id]=frames.length?frames:duration?fitSculptPreset(preset,duration):preset;
+      }
       return {root,rig,sculpt,clips,slot:0,state:null,clock:0,movingFor:0};
     }
     const palette=creaturePalette(definition);
@@ -246,7 +251,7 @@ export function createEntityVisuals(scene){
         art.movingFor=gap*alpha>.002?.27:Math.max(0,art.movingFor-dt);
         const slot=p.animationSlot??(p.state===entityState.caught?3:p.state===entityState.chase?2:
           p.state===entityState.search?12:art.movingFor>0?1:0);
-        const group=sculptGroup(slot);
+        const group=sculptGroup(slot,sculpt);
         if(art.state===null||slot!==art.slot){
           const frames=clips[art.slot],loop=sculptLoop(sculpt,art.slot);
           if(art.state!==null&&group!==3&&p.animationSlot!==undefined){
@@ -258,7 +263,8 @@ export function createEntityVisuals(scene){
         if(animate){
           const blend=Math.min(1,art.clock/.18);
           if(blend===1)art.previous=null;
-          playSculptClip(art.rig,clips[art.slot],art.clock+(p.animationSlot===undefined&&group!==3?dt:0),
+          if(p.animationTime!==undefined)playSculptClip(art.rig,clips[art.slot],p.animationTime,sculptLoop(sculpt,art.slot));
+          else playSculptClip(art.rig,clips[art.slot],art.clock+(p.animationSlot===undefined&&group!==3?dt:0),
             sculptLoop(sculpt,art.slot),art.previous,art.previous?blend:1);
           root.scale.setScalar(scare&&group===3?1+.16*Math.exp(-art.clock*4):1);
           art.clock+=dt;

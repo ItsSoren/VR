@@ -3,6 +3,7 @@ import {Vector3,Color} from 'three';
 const cellSize=.18;
 const cell=value=>Math.floor(value/cellSize);
 const key=(x,y,z)=>x+','+y+','+z;
+const stampBins=new WeakMap();
 
 export function sculptBrushAxes(normal,angle,u,v){
   u.set(0,Math.abs(normal.y)<.95?1:0,Math.abs(normal.y)<.95?0:1).cross(normal).normalize();
@@ -14,8 +15,16 @@ export function buildSculptPaintLayers(zones,slots){
   return zones.flatMap((zone,i)=>{
     const material=slots.get(i);
     if(material===undefined||!zone.stamps.length)return [];
-    const bins=new Map();
-    for(const stamp of zone.stamps){
+    // Paint strokes append immutable stamps. Reuse earlier spatial bins during a stroke and a sculpt.
+    const stamps=zone.stamps;
+    let cached=stampBins.get(stamps);
+    if(!cached||cached.count>stamps.length||stamps[cached.count-1]!==cached.last){
+      cached={bins:new Map(),count:0,last:undefined};
+      stampBins.set(stamps,cached);
+    }
+    const {bins}=cached;
+    for(let i=cached.count;i<stamps.length;i++){
+      const stamp=stamps[i];
       const [x,y,z,nx,ny,nz,size,shape=0,hardness=1,opacity=1,angle=0,blend=0,rgb]=stamp;
       const radius=Math.abs(size),normal=new Vector3(nx,ny,nz).normalize();
       const u=new Vector3(),v=new Vector3();
@@ -33,6 +42,7 @@ export function buildSculptPaintLayers(zones,slots){
         }
       }
     }
+    cached.count=stamps.length;cached.last=stamps.at(-1);
     return [{index:i,material,bins}];
   });
 }

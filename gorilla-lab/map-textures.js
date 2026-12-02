@@ -1,7 +1,7 @@
 import * as T from 'three';
 
 // Keep one texture per source and spread the first GPU uploads across frames.
-export function createMapTextureCache({onReady,maxSize=Infinity,onOversize}={}){
+export function createMapTextureCache({onReady,maxSize=Infinity,onOversize,eager=false}={}){
   const loader=new T.ImageLoader(),entries=new Map(),pending=[],decoded=[];
   let active=0,frame=0;
   function schedule(){
@@ -12,47 +12,67 @@ export function createMapTextureCache({onReady,maxSize=Infinity,onOversize}={}){
     let pixels=0,ready=false;
     while(decoded.length&&pixels<512*512){
       const [entry,image]=decoded.shift();
-      if(entries.get(entry.source)!==entry)continue;
-      entry.texture.image=image;entry.texture.needsUpdate=true;
+      if(entries.get(entry.key)!==entry)continue;
+      entry.texture.image=image;entry.texture.needsUpdate=true;entry.ready=true;
       pixels+=image.width*image.height;ready=true;
     }
     if(ready)onReady?.();
-    while(active<2&&pending.length){
+    pump();
+    if(decoded.length)schedule();
+  }
+  function pump(){
+    while(active<(eager?8:2)&&pending.length){
       const entry=pending.shift();
-      if(entries.get(entry.source)!==entry)continue;
+      if(entries.get(entry.key)!==entry)continue;
       active++;
       const finish=image=>{
         active--;
-        if(entries.get(entry.source)===entry){
-          if(image&&image.width<=maxSize&&image.height<=maxSize)decoded.push([entry,image]);
+        if(entries.get(entry.key)===entry){
+          if(image&&image.width<=maxSize&&image.height<=maxSize){
+            if(eager){
+              entry.texture.image=image;entry.texture.needsUpdate=true;entry.ready=true;
+              onReady?.();
+            }else decoded.push([entry,image]);
+          }
           else{
             entry.failed=true;
             for(const material of entry.materials){
-              if(material.map===entry.texture){material.map=null;material.needsUpdate=true;}
+              if(material[entry.channel]===entry.texture){material[entry.channel]=null;material.needsUpdate=true;}
             }
             if(image)onOversize?.();
             onReady?.();
           }
         }
-        schedule();
+        if(eager)queueMicrotask(pump);else schedule();
       };
       loader.load(entry.source,finish,undefined,()=>finish());
     }
-    if(decoded.length)schedule();
   }
   return {
-    acquire(source,material){
-      let entry=entries.get(source);
+    acquire(source,material,channel='map'){
+      const key=channel+':'+source;
+      let entry=entries.get(key);
       if(!entry){
         const texture=new T.Texture();
-        texture.colorSpace=T.SRGBColorSpace;
+        texture.colorSpace=channel==='normalMap'?T.NoColorSpace:T.SRGBColorSpace;
         texture.wrapS=texture.wrapT=T.RepeatWrapping;
-        entry={source,texture,materials:new Set(),failed:false};
-        entries.set(source,entry);pending.push(entry);schedule();
+        entry={source,key,channel,texture,materials:new Set(),failed:false};
+        entries.set(key,entry);pending.push(entry);
+        if(eager)queueMicrotask(pump);else schedule();
       }
       entry.materials.add(material);
-      material.map=entry.failed?null:entry.texture;
+      material[channel]=entry.failed?null:entry.texture;
       return entry;
+    },
+    status(){
+      let images=0,pending=0,failed=0;
+      for(const entry of entries.values()){
+        if(!entry.materials.size)continue;
+        images++;
+        if(entry.failed)failed++;
+        else if(!entry.ready)pending++;
+      }
+      return {images,pending,failed};
     },
     prune(){
       for(const [source,entry] of entries){

@@ -1,6 +1,7 @@
 import {normalizeWater,makeWaterMesh,waterVolume,waterAt,createWaterVision} from './water.js';
 import {createWaterEditor} from './water-editor.js';
 import {poolRoom} from './pool-room.js';
+import {surfaceNormalImage} from './surface-normal-map.js';
 import {createMapTextureCache} from './map-textures.js';
 import {blackwaterLab} from './blackwater-lab.js';
 import {createScreenBloom} from './hdr-bloom.js';
@@ -357,6 +358,7 @@ function buildWorkspaceShell(){
   lighting.innerHTML=`<h3>Lumi&egrave;res</h3>
     <div class="piece-actions"><button id="light-add">Ajouter une lumi&egrave;re</button></div>
     <label class="compact"><input type="checkbox" id="work-light" checked> &Eacute;clairage de travail</label>
+    <label>Puissance de travail <input id="work-light-power" type="range" min="0" max="2.5" step=".05" value="1"></label>
     <label>Luminaire<select id="light-list"></select></label>
     <div class="piece-actions">
       <button id="light-convert">Faire &eacute;mettre la pi&egrave;ce</button>
@@ -652,7 +654,7 @@ function queueRender() {
     previewArena.centerSky(camera.position,camera.far);
     mapLights.update(camera.position,true,camera.getWorldDirection(editorLightGaze));
     for(const mesh of editorWaves)mesh.material.uniforms.t.value=time/1000;
-    const restoreWaterView=editorWaterVision(scene,waterAt(editorWaters,camera.position.x,camera.position.z,camera.position.y));
+    const restoreWaterView=editorWaterVision(scene,waterAt(editorWaters,camera.position.x,camera.position.z,camera.position.y,camera.position.y,time/1000));
     const started=performance.now();
     try{
     if(!previewBloom.render(scene,camera,$('environment-bloom-preview').checked&&previewArena.sunDisk.visible?previewArena.bloomProfile:null))renderer.render(scene,camera);
@@ -972,7 +974,8 @@ function rebuildScene() {
     }
     if(mesh.userData.vegetation)disposeVegetation(mesh.userData.vegetation);
     mesh.userData.textureEntry?.materials.delete(mesh.material);
-    if(mesh.userData.textureEntry)mesh.material.dispose();
+    mesh.userData.normalEntry?.materials.delete(mesh.material);
+    if(mesh.userData.textureEntry||mesh.userData.normalEntry)mesh.material.dispose();
     else disposeModelMaterial(mesh.material);
   }
   arenaBackdrop.visible=Boolean(map.arenaBase);
@@ -985,7 +988,7 @@ function rebuildScene() {
   refreshEnvironment();
   for (const piece of map.pieces) {
     if(piece.water){
-      const mesh=makeWaterMesh(piece);
+      const mesh=makeWaterMesh(piece,mapTextures);
       mesh.userData.mapIndex=group.children.length;
       group.add(mesh);placeMesh(mesh,piece);
       editorWaters.push(waterVolume(piece));
@@ -1009,7 +1012,8 @@ function rebuildScene() {
       continue;
     }
     const glass = [10, 11, 12].includes(piece.material);
-    const material = piece.lamp?mapLampMaterial(piece):new T.MeshLambertMaterial({
+    const Material=piece.normalMap?T.MeshStandardMaterial:T.MeshLambertMaterial;
+    const material = piece.lamp?mapLampMaterial(piece):new Material({
       color: new T.Color(materialColors[piece.material]).multiply(new T.Color(piece.color)),
       side: piece.terrain?T.DoubleSide:T.FrontSide,
       transparent: !piece.solid || glass,
@@ -1024,6 +1028,8 @@ function rebuildScene() {
     }
     const textureEntry=piece.texture?mapTextures.acquire(piece.texture,material):null;
     if(textureEntry)material.color.set(piece.color);
+    const normalEntry=piece.normalMap?mapTextures.acquire(piece.normalMap,material,'normalMap'):null;
+    if(normalEntry)material.normalScale.setScalar(piece.normalStrength);
     if(piece.terrain){
       if(piece.terrain.projection==='regolith')material.flatShading=false;
       applyTerrainProjection(material,piece);
@@ -1032,10 +1038,10 @@ function rebuildScene() {
     const geometry=piece.terrain?terrainGeometry(piece):
       piece.primitive==='ramp'?rampGeometry(piece.w,piece.h,piece.d).scale(1/piece.w,1/piece.h,1/piece.d):
       piece.primitive&&piece.primitive!=='box'?decorPrimitiveGeometry(piece.primitive):
-      (piece.texture||map.arenaBase)?tiledBox(piece.w,piece.h,piece.d).scale(1/piece.w,1/piece.h,1/piece.d):sharedBox;
+      (piece.texture||piece.normalMap||map.arenaBase)?tiledBox(piece.w,piece.h,piece.d).scale(1/piece.w,1/piece.h,1/piece.d):sharedBox;
     if(geometry!==sharedBox)transformUVs(geometry,piece);
     const mesh = new T.Mesh(geometry, material);
-    mesh.userData.textureEntry=textureEntry;
+    mesh.userData.textureEntry=textureEntry;mesh.userData.normalEntry=normalEntry;
     if(piece.terrain){
       mesh.userData.generationMs=performance.now()-generationStarted;
       const vegetation=terrainVegetation(piece);
@@ -1185,6 +1191,9 @@ function updateInspector() {
   $('delete').firstChild.textContent=piece?.model?'Retirer ':'Supprimer ';
   $('texture-clear').disabled = !piece?.texture;
   $('texture-paint').disabled = !piece||Boolean(piece.model);
+  $('surface-relief').hidden=!piece||Boolean(piece.model||piece.water||piece.lamp);
+  $('normal-map-remove').disabled=$('normal-map-strength').disabled=!piece?.normalMap;
+  $('normal-map-strength').value=piece?.normalStrength??1;
   $('flight-controls').hidden=!piece||piece.solid||Boolean(piece.terrain)||piece.model?.kind==='prop';
   for(const [key,initial] of Object.entries(flightDefaults))$('flight-'+key).value=piece?.flight?.[key]??initial;
   const meshStats=pieceMeshStats[selected],statsOutput=$('selection-mesh-stats');
@@ -1256,7 +1265,8 @@ function updateInspector() {
 
 function applyEnvironmentPreview(){
   const show=Boolean(map.arenaBase||map.environment);
-  const work=$('work-light').checked;
+  const work=$('work-light').checked,power=$('work-light-power').valueAsNumber;
+  ambient.intensity=2.6*(work?power:1);sun.intensity=1.8*(work?power:1);
   sun.visible=ambient.visible=!show||work;
   for(const light of previewArena.lighting)light.visible=show&&!work;
   const {sunDisk}=previewArena;
@@ -1311,7 +1321,7 @@ $('environment-aim-sun').onclick=()=>{
   controls.update();queueRender();
 };
 $('environment-fog-preview').onchange=applyEnvironmentPreview;
-$('work-light').onchange=applyEnvironmentPreview;
+$('work-light').onchange=$('work-light-power').oninput=applyEnvironmentPreview;
 $('light-list').onchange=event=>{
   if(event.target.value==='')return;
   setTool('move');choose(Number(event.target.value));
@@ -2198,6 +2208,27 @@ $('texture-file').onchange = async event => {
   } finally {
     event.target.value = '';
   }
+};
+for(const [id,height] of [['normal-map-file',false],['height-map-file',true]])$(id).onchange=async event=>{
+  const file=event.target.files?.[0],piece=current();
+  if(!file||!piece||piece.model||piece.water||piece.lamp)return;
+  try{
+    const normal=await surfaceNormalImage(file,height);
+    if(!map.pieces.includes(piece))return;
+    remember();piece.normalMap=normal;piece.normalStrength??=1;sync();
+    notice(height?'Carte de normales générée.':'Carte de normales importée.');
+  }catch(error){notice(error.message);}
+  finally{event.target.value='';}
+};
+$('normal-map-strength').onchange=()=>{
+  const piece=current();
+  if(!piece?.normalMap)return;
+  remember();piece.normalStrength=$('normal-map-strength').valueAsNumber;sync();
+};
+$('normal-map-remove').onclick=()=>{
+  const piece=current();
+  if(!piece?.normalMap)return;
+  remember();delete piece.normalMap;delete piece.normalStrength;sync();
 };
 $('texture-paint').onclick=()=>{
   const piece=current();

@@ -102,7 +102,7 @@ export function createMapAudio(getContext){
       if(!list?.length)return;
       const dest=output();
       if(!dest)return;
-      const {source}=makeSource(context,profile,list,context.currentTime,level,dest);
+      const {source}=makeSource(context,profile,list,context.currentTime,level,dest,0,profile.duration??Infinity);
       if(dest!==mixer)source.addEventListener('ended',()=>dest.disconnect(),{once:true});
       surfacesPlayed++;
     };

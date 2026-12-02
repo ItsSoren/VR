@@ -1,4 +1,4 @@
-import {normalizeWater,waterPresets} from './water.js';
+import {normalizeWater,waterPresets,advancedWaterLimits} from './water.js';
 
 const sections=[
   ['Dimensions',[
@@ -10,6 +10,7 @@ const sections=[
     ['waves','Force des vagues',0,1,.01],['waveHeight','Hauteur des vagues (m)',0,.55,.005],
     ['speed','Vitesse de l’animation',0,4,.05],['wavelength','Longueur d’onde (m)',.25,18,.05],
     ['direction','Direction des vagues et du courant (°)',-360,360,1],['reflection','Intensité des reflets',0,1,.01],
+    ['surfaceScale','Taille du motif (m)',.1,50,.05],['surfaceMix','Intensité du motif',0,1,.05],
   ]],
   ['Vision sous l’eau',[
     ['filter','Teinte sous l’eau'],['clarity','Visibilité (m)',1,120,1],
@@ -35,7 +36,12 @@ export function createWaterEditor({container,current,place,preview,remember,sync
   presets.append(new Option('Choisir un préréglage',''),new Option('Miroir calme','calme'),
     new Option('Rides légères','rides'),new Option('Eau agitée','agitée'));
   const presetLabel=make('label','Surface');presetLabel.append(presets);body.append(presetLabel);
-  const fields=new Map();
+  const fields=new Map(),normalLimits=new Map();
+  const advanced=make('input');advanced.type='checkbox';
+  const advancedLabel=make('label','Plages avancées');advancedLabel.prepend(advanced);body.append(advancedLabel);
+  const texture=make('input'),textureLabel=make('label','Importer une texture de surface');
+  texture.type='file';texture.accept='image/png,image/jpeg,image/webp';textureLabel.append(texture);
+  const removeTexture=make('button','Retirer la texture de surface');
   const ceiling=make('input');ceiling.type='checkbox';
   for(const [i,[title,settings]] of sections.entries()){
     const section=make('details');
@@ -45,7 +51,7 @@ export function createWaterEditor({container,current,place,preview,remember,sync
     for(const [key,label,min,max,step] of settings){
       const input=make('input');input.dataset.water=key;
       if(min===undefined)input.type='color';
-      else Object.assign(input,{type:'number',min,max,step});
+      else{Object.assign(input,{type:'number',min,max,step});normalLimits.set(key,[min,max]);}
       const row=make('label',label);row.append(input);group.append(row);fields.set(key,input);
       input.onchange=()=>{
         const piece=current();
@@ -66,7 +72,7 @@ export function createWaterEditor({container,current,place,preview,remember,sync
     }
     section.append(group);
     if(i===1){
-      const label=make('label',' Reflets de dalles lumineuses');label.prepend(ceiling);section.append(label);
+      const label=make('label',' Reflets de dalles lumineuses');label.prepend(ceiling);section.append(label,textureLabel,removeTexture);
     }
     body.append(section);
   }
@@ -78,6 +84,33 @@ export function createWaterEditor({container,current,place,preview,remember,sync
     if(!piece?.water||!preset)return;
     remember();piece.water=normalizeWater({...piece.water,...preset});presets.value='';sync();
   };
+  advanced.onchange=()=>{
+    const piece=current();
+    if(!piece?.water)return;
+    remember();piece.water.advanced=advanced.checked;sync();
+  };
+  texture.onchange=async()=>{
+    const piece=current(),file=texture.files?.[0];
+    if(!piece?.water||!file)return;
+    try{
+      if(!['image/png','image/jpeg','image/webp'].includes(file.type))throw Error('Choisis un PNG, JPG ou WebP.');
+      const bitmap=await createImageBitmap(file),canvas=document.createElement('canvas');
+      const ratio=Math.min(1,768/Math.max(bitmap.width,bitmap.height));
+      canvas.width=Math.max(1,Math.round(bitmap.width*ratio));
+      canvas.height=Math.max(1,Math.round(bitmap.height*ratio));
+      try{canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);}finally{bitmap.close();}
+      const source=canvas.toDataURL('image/webp',.84);
+      if(source.length>850_000)throw Error('Texture trop volumineuse.');
+      if(current()!==piece)return;
+      remember();piece.water.surfaceImage=source;sync();
+    }catch(error){info.textContent=error.message;}
+    finally{texture.value='';}
+  };
+  removeTexture.onclick=()=>{
+    const piece=current();
+    if(!piece?.water?.surfaceImage)return;
+    remember();delete piece.water.surfaceImage;sync();
+  };
   ceiling.onchange=()=>{
     const piece=current();if(!piece?.water)return;
     remember();piece.water.ceiling=ceiling.checked;sync();
@@ -86,7 +119,15 @@ export function createWaterEditor({container,current,place,preview,remember,sync
     const piece=current(),water=piece?.water;
     body.hidden=test.hidden=!water;
     if(!water)return;
-    for(const [key,input] of fields)input.value=transforms.has(key)?piece[key]:water[key];
+    for(const [key,input] of fields){
+      const value=transforms.has(key)?piece[key]:water[key];
+      input.value=value;
+      if(advancedWaterLimits[key]){
+        const [min,max]=water.advanced?advancedWaterLimits[key]:normalLimits.get(key);
+        input.min=Math.min(min,value);input.max=Math.max(max,value);
+      }
+    }
+    advanced.checked=Boolean(water.advanced);removeTexture.disabled=!water.surfaceImage;
     ceiling.checked=water.ceiling;
     info.textContent=triangles()+' triangles pour cette surface. La profondeur délimite la zone de nage.';
   }

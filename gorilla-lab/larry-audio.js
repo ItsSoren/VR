@@ -33,6 +33,10 @@ export function createLarryAudio(audio){
   return {
     reset(){voices.clear();},
     scream(position,volume){audio.playSurface(volume===undefined?scream:{...scream,volume},position);},
+    reaction(position,{sound,volume,duration}){
+      const preset=sound==='growl'?hunt:scream;
+      audio.playSurface({...preset,volume,duration},position);
+    },
     update(poses,definitions,time){
       for(const pose of poses){
         if(!definitions.some(d=>d.id===pose.id&&d.look==='larry'))continue;

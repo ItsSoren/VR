@@ -1,6 +1,10 @@
 import * as T from 'three';
-import {pickSculptVariant,sculptFrames,defaultSculptClips} from './sculpt-motion.js';
-import {clipDuration} from './sculpt-timeline.js';
+import {createCreatureNavigation} from './creature-navigation.js';
+import {reactionDirection,reactionInZone,reactionEnd} from './sculpt-reactions.js';
+import {createSculptContactQueries} from './sculpt-contacts.js';
+import {sculptBones,playSculptClip} from './sculpt-rig.js';
+import {pickSculptVariant,sculptFrames,defaultSculptClips,sculptLoop,sculptGroup,sculptGroups} from './sculpt-motion.js';
+import {clipDuration,fitSculptPreset} from './sculpt-timeline.js';
 
 export const entityState=Object.freeze({patrol:0,chase:1,search:2,caught:3});
 const tick=.067;
@@ -65,24 +69,29 @@ function createEntityQueries(){
 export function createEntitySimulation(onCapture=()=>{}){
   const entities=[],protectedPlayers=new Map(),footsteps=new Map(),query=createEntityQueries();
   const eyes=new T.Vector3(),target=new T.Vector3(),direction=new T.Vector3(),next=new T.Vector3();
-  let accumulator=0,time=0;
+  const contacts=createSculptContactQueries(),contactPoint=new T.Vector3();
+  const navigation=createCreatureNavigation(query);
+  let accumulator=0,time=0,pathBudget=0;
   function set(definitions){
     entities.length=0;protectedPlayers.clear();footsteps.clear();accumulator=time=0;
     for(const p of definitions)entities.push({id:p.id,definition:p,x:p.x,y:p.y,z:p.z,yaw:p.yaw*Math.PI/180,
+      contactRig:p.sculpt?.contacts?.length?sculptBones(p.sculpt):null,
+      reactionStates:p.sculpt?.reactions?.map(()=>({inside:new Set(),nextAt:0})),
       waypoint:0,state:entityState.patrol,holdUntil:0,searchUntil:0,lookAt:0,seen:null,memory:null,caught:0,captureSeq:0,strike:null,fallSpeed:0,avoid:0,animationGroup:-1});
   }
   function targetVisible(e,p,boxes,radius,peripheral){
     const horizontal=distance(e,p);
-    if(horizontal>radius||Math.abs(p.y-e.y-.8)>1.2||
+    if(horizontal>radius||Math.abs(p.y-e.y-.8)>(e.definition.sightVertical??1.2)||
       (peripheral&&horizontal>(e.definition.look==='larry'?3.4:1.05)&&Math.abs(turn(e.yaw,face(p.x-e.x,p.z-e.z)))>1.18))return false;
     eyes.set(e.x,e.y+1.02,e.z);target.set(p.x,p.y,p.z);
     return !query.blocked(eyes,target,boxes);
   }
   function withinHitbox(e,p){
-    const box=e.definition.sculpt?.hitbox;
-    return box&&distance(e,p)<=box.radius&&p.y>=e.y+box.base&&p.y<=e.y+box.base+box.height;
+    const sculpt=e.definition.sculpt,box=sculpt?.hitbox;
+    return !sculpt?.contacts?.length&&box&&distance(e,p)<=box.radius&&p.y>=e.y+box.base&&p.y<=e.y+box.base+box.height;
   }
   function clearContact(e,p,boxes){
+    if(e.contactRig)return false;
     if(!e.definition.sculpt?.hitbox)
       return distance(e,p)<.52&&targetVisible(e,p,boxes,.55,false);
     if(!withinHitbox(e,p))return false;
@@ -90,7 +99,44 @@ export function createEntitySimulation(onCapture=()=>{}){
     eyes.set(e.x,e.y+box.base+box.height*.5,e.z);target.set(p.x,p.y,p.z);
     return !query.blocked(eyes,target,boxes);
   }
+  function overlapsEntity(entity,position){
+    return entities.some(other=>other!==entity&&(other.definition.entityCollision||entity.definition.entityCollision)&&
+      Math.abs(other.y-(position.y-.64))<1.6&&distance(other,position)<Math.min(.68,distance(other,entity)));
+  }
+  function routeGoal(e,goal,boxes){
+    if(e.definition.flying||distance(e,goal)<.35)return goal;
+    if(e.state===entityState.patrol||e.state===entityState.search&&!e.navigation?.path?.length){
+      e.navigation=null;
+      return goal;
+    }
+    const prior=e.navigation;
+    if(!prior||distance(prior.goal,goal)>1.05||Math.abs((prior.goal.y??e.y)-(goal.y??e.y))>.7){
+      e.navigation={goal:{x:goal.x,y:goal.y,z:goal.z},checkAt:0,progressAt:time,x:e.x,z:e.z,path:null,failures:0};
+    }
+    const nav=e.navigation;
+    if(distance(nav,e)>.26){nav.x=e.x;nav.z=e.z;nav.progressAt=time;nav.failures=0;}
+    const stuck=time-nav.progressAt>.85;
+    if(nav.path?.length&&distance(e,nav.path[0])<.24)nav.path.shift();
+    if(time>=nav.checkAt){
+      const clear=navigation.direct(e,goal,boxes);
+      if(clear){nav.path=null;nav.failures=0;nav.checkAt=time+.46;}
+      else if((!nav.path?.length||stuck)&&pathBudget>0){
+        pathBudget--;
+        nav.path=navigation.route(e,goal,boxes);
+        nav.checkAt=time+.58;
+        if(!nav.path?.length)nav.failures++;
+        if(nav.failures>=2&&e.definition.blockedPolicy==='abandon'&&
+          (e.state===entityState.chase||e.state===entityState.search)){
+          e.state=entityState.patrol;e.seen=null;e.memory=null;e.navigation=null;e.ignoreUntil=time+3;
+          return null;
+        }
+      }else nav.checkAt=time+.28;
+    }
+    return nav.path?.[0]??goal;
+  }
   function move(e,goal,boxes,velocity,wanderRadius=0){
+    goal=routeGoal(e,goal,boxes);
+    if(!goal)return;
     const vertical=e.definition.flying?Math.max(-1,Math.min(1,((goal.y??e.y)-e.y)/.65)):0;
     const gap=distance(e,goal);
     if(gap<.015){
@@ -109,7 +155,7 @@ export function createEntitySimulation(onCapture=()=>{}){
       next.copy(eyes).addScaledVector(direction,length);
       next.y+=vertical*velocity*tick;
       if(wanderRadius&&distance(next,e.definition)>Math.max(wanderRadius,distance(e,e.definition)))continue;
-      if(query.blocked(eyes,next,boxes,.21))continue;
+      if(query.blocked(eyes,next,boxes,.21)||overlapsEntity(e,next))continue;
       const floor=e.definition.flying?next.y-.64:query.floor(next.x,e.y,next.z,boxes);
       if(!Number.isFinite(floor))continue;
       e.x=next.x;e.y=floor;e.z=next.z;
@@ -146,9 +192,9 @@ export function createEntitySimulation(onCapture=()=>{}){
   }
   function animate(e,moved){
     const sculpt=e.definition.sculpt;
-    if(!sculpt)return;
+    if(!sculpt||e.sequence)return;
     const alerted=(e.alertUntil??0)>time;
-    if(!sculpt.variantClips&&!sculpt.motionGroups&&!alerted){
+    if(!sculpt.variantClips&&!sculpt.motionGroups&&!alerted&&!e.contactRig&&!sculpt.reactions?.length){
       e.animationSlot=undefined;e.animationGroup=-1;return;
     }
     if(moved)e.movedUntil=time+.24;
@@ -159,7 +205,8 @@ export function createEntitySimulation(onCapture=()=>{}){
     const policy=sculpt.motionGroups?.[group];
     const slot=group===3?e.contactSlot:pickSculptVariant(sculpt,group,changed?undefined:e.animationSlot);
     const frames=sculptFrames(sculpt,slot);
-    const duration=frames.length?clipDuration(frames):sculpt.clipOptions?.[slot]?.duration??clipDuration(fallbackClips[slot]);
+    const duration=frames.length?clipDuration(frames):sculpt.clipOptions?.[slot]?.duration??clipDuration(fallbackClips[sculptGroups[group][0]]);
+    if(e.animationSlot!==slot)e.animationSince=time;
     e.animationGroup=group;e.animationSlot=slot;
     e.animationUntil=group===3||!policy?.shuffle?Infinity:time+duration*policy.repeats;
   }
@@ -188,9 +235,89 @@ export function createEntitySimulation(onCapture=()=>{}){
     }
     for(const id of footsteps.keys())if(!active.has(id))footsteps.delete(id);
   }
+  function contactVolume(e,player,boxes,selected=-1){
+    contactPoint.set(player.x,player.y,player.z);
+    return contacts.contact(e.definition.sculpt.contacts,e.contactRig.bones,e,contactPoint,(a,b)=>!query.blocked(a,b,boxes),selected);
+  }
+  function updateContactPose(e){
+    const sculpt=e.definition.sculpt,slot=e.animationSlot??0,group=sculptGroup(slot,sculpt);
+    const frames=sculptFrames(sculpt,slot),preset=fallbackClips[slot]??fallbackClips[sculptGroups[group][0]];
+    const duration=sculpt.clipOptions?.[slot]?.duration;
+    e.animationTime=time-(e.animationSince??0);
+    playSculptClip(e.contactRig,frames.length?frames:duration?fitSculptPreset(preset,duration):preset,e.animationTime,sculptLoop(sculpt,slot));
+    e.contactRig.root.updateMatrixWorld(true);
+  }
+  function react(e,seen,articulated=false){
+    const d=e.definition;
+    const kills=d.sculpt?.contact!=='animate';
+    e.state=entityState.caught;
+    if(!articulated&&distance(e,seen)>.001)e.yaw=face(seen.x-e.x,seen.z-e.z);
+    e.contactSlot=d.sculpt?pickSculptVariant(d.sculpt,3,e.contactSlot):3;
+    const frames=d.sculpt?sculptFrames(d.sculpt,e.contactSlot):[];
+    const duration=Math.max(frames.length?clipDuration(frames):d.sculpt?.clipOptions?.[e.contactSlot]?.duration??(d.sculpt?clipDuration(fallbackClips[3]):1.25),
+      d.sculpt?.screamer?.duration??0);
+    e.holdUntil=time+duration;
+    protectedPlayers.set(seen.id,time+duration+1.75);
+    if(kills&&!d.sculpt?.screamer&&d.look!=='larry'&&frames.length)e.strike={id:seen.id,time:time+Math.min(1,duration*.55)};
+    else if(kills||d.sculpt?.screamer){
+      e.caught=seen.id;e.captureSeq=e.captureSeq%999+1;
+      onCapture(seen,e);
+    }
+  }
+  function updateReaction(e,players,boxes){
+    const rules=e.definition.sculpt?.reactions;
+    if(!rules?.length)return false;
+    if(e.sequence){
+      const {rule,start,end}=e.sequence,elapsed=time-start;
+      const animation=rule.actions.findLast(action=>action.type==='animation'&&action.at<=elapsed&&elapsed<action.at+action.duration);
+      if(animation){
+        const since=start+animation.at;
+        if(e.animationSlot!==animation.slot||e.animationSince!==since){
+          e.animationSlot=animation.slot;e.animationSince=since;
+        }
+      }else if(e.animationSlot!==0){e.animationSlot=0;e.animationSince=time;}
+      if(time<end)return true;
+      e.sequence=null;e.animationGroup=-1;
+    }
+    if(e.contactRig)updateContactPose(e);
+    for(const [index,rule] of rules.entries()){
+      if(!rule.actions.length)continue;
+      const state=e.reactionStates[index],inside=new Set();
+      let candidate;
+      for(const player of players){
+        let matches;
+        if(rule.type==='contact'){
+          const {side}=reactionDirection(e,player);
+          matches=(rule.direction==='any'||rule.direction===side)&&(e.contactRig?
+            contactVolume(e,player,boxes,rule.contact)>=0:clearContact(e,player,boxes));
+        }else{
+          matches=reactionInZone(rule,e,player);
+          if(matches&&rule.type==='proximity'){
+            eyes.set(e.x,e.y+.75,e.z);target.set(player.x,player.y,player.z);
+            matches=!query.blocked(eyes,target,boxes);
+          }
+        }
+        if(!matches)continue;
+        inside.add(player.id);
+        if(!candidate&&time>=state.nextAt&&(rule.type==='proximity'||!state.inside.has(player.id)))candidate=player;
+      }
+      state.inside=inside;
+      if(!candidate)continue;
+      const end=time+reactionEnd(rule);
+      state.nextAt=end+rule.cooldown;
+      e.sequence={rule,start:time,end};e.holdUntil=end;
+      e.caught=candidate.id;e.captureSeq=e.captureSeq%999+1;e.reactionRule=index+1;
+      e.animationGroup=-1;
+      const first=rule.actions.findLast(action=>action.type==='animation'&&action.at===0);
+      e.animationSlot=first?.slot??0;e.animationSince=time;
+      onCapture(candidate,e);
+      return true;
+    }
+    return false;
+  }
   function step(e,players,boxes){
     const {definition:d}=e;
-    if(!d.flying){
+    if(!d.flying&&!d.fixed){
       e.fallSpeed=Math.min(24,e.fallSpeed+9.81*tick);
       const depth=e.fallSpeed*tick;
       const floor=query.floor(e.x,e.y,e.z,boxes,Math.max(.065,depth));
@@ -209,14 +336,21 @@ export function createEntitySimulation(onCapture=()=>{}){
         onCapture(player,e);
       }
     }
-    if(time<e.holdUntil)return;
+    if(updateReaction(e,players,boxes)||time<e.holdUntil||d.fixed)return;
     if((e.alertUntil??0)>time){
       e.yaw+=turn(e.yaw,face(e.memory.x-e.x,e.memory.z-e.z))*.48;
       return;
     }
     if(e.state===entityState.caught){e.state=entityState.patrol;e.memory=null;e.seen=null;}
-    const targets=d.passive?[]:players;
+    const targets=d.passive||time<(e.ignoreUntil??0)?[]:players;
     const reachable=p=>!d.leash||distance(d,p)<=d.leash;
+    if(e.contactRig&&!d.sculpt?.reactions?.length){
+      updateContactPose(e);
+      for(const player of targets){
+        if(!reachable(player)||(protectedPlayers.get(player.id)??0)>time||distance(e,player)>12)continue;
+        if(contactVolume(e,player,boxes)>=0){react(e,player,true);return;}
+      }
+    }
     if(time>=e.lookAt){
       e.lookAt=time+.16+(e.id%3)*.016;
       let closest=null,min=Infinity;
@@ -253,27 +387,16 @@ export function createEntitySimulation(onCapture=()=>{}){
       e.wanderGoal=null;
       e.state=entityState.chase;
       e.memory={x:seen.x,y:seen.y,z:seen.z};
-      if((protectedPlayers.get(seen.id)??0)<=time&&clearContact(e,seen,boxes)){
-        const kills=d.sculpt?.contact!=='animate';
-        e.state=entityState.caught;
-        if(distance(e,seen)>.001)e.yaw=face(seen.x-e.x,seen.z-e.z);
-        e.contactSlot=d.sculpt?pickSculptVariant(d.sculpt,3,e.contactSlot):3;
-        const frames=d.sculpt?sculptFrames(d.sculpt,e.contactSlot):[];
-        const duration=Math.max(frames.length?clipDuration(frames):d.sculpt?.clipOptions?.[e.contactSlot]?.duration??(d.sculpt?clipDuration(fallbackClips[3]):1.25),
-          d.sculpt?.screamer?.duration??0);
-        e.holdUntil=time+duration;
-        protectedPlayers.set(seen.id,time+duration+1.75);
-        if(kills&&!d.sculpt?.screamer&&d.look!=='larry'&&frames.length)e.strike={id:seen.id,time:time+Math.min(1,duration*.55)};
-        else if(kills||d.sculpt?.screamer){
-          e.caught=seen.id;e.captureSeq=e.captureSeq%999+1;
-          onCapture(seen,e);
-        }
+      if(!d.sculpt?.reactions?.length&&(protectedPlayers.get(seen.id)??0)<=time&&clearContact(e,seen,boxes)){
+        react(e,seen);
         return;
       }
       move(e,seen,boxes,d.speed*(d.chaseSpeed??1.65));
       return;
     }
-    if(e.state===entityState.chase){e.state=entityState.search;e.searchUntil=time+2.6;}
+    if(e.state===entityState.chase){
+      e.state=entityState.search;e.searchUntil=time+(e.navigation?.path?.length?8:2.6);
+    }
     if(e.state===entityState.search){
       if(time<e.searchUntil){
         if(e.memory&&distance(e,e.memory)>.3)move(e,e.memory,boxes,d.speed);
@@ -297,14 +420,15 @@ export function createEntitySimulation(onCapture=()=>{}){
   return {set,poses:entities,update(dt,players,boxes){
     accumulator=Math.min(accumulator+dt,tick*3);
     while(accumulator>=tick){
-      accumulator-=tick;time+=tick;
+      accumulator-=tick;time+=tick;pathBudget=2;
       for(const [id,until] of protectedPlayers)if(until<=time)protectedPlayers.delete(id);
       if(entities.length)trackFootsteps(players);
       for(const e of entities){
-        if(e.caught&&time>=e.holdUntil+3)e.caught=0;
+        if(time>=e.holdUntil+3){e.caught=0;e.reactionRule=0;}
         const {x,z}=e;
         step(e,players,boxes);
         animate(e,Math.hypot(e.x-x,e.z-z)>.002);
+        if(e.contactRig||e.definition.sculpt?.reactions?.length)e.animationTime=time-(e.animationSince??0);
       }
     }
   }};

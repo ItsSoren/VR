@@ -442,7 +442,7 @@ function packOnlineSource(source,echoes,entities){
 }
 function unpackOnlineSource(pose,source){
   if(!source.startsWith('net:')){if(source)pose.roomSource=source;return true;}
-  const m=/^net:([0-9]{0,115});(-|[0-9]{0,531});(.*)$/.exec(source);
+  const m=/^net:([0-9]{0,115});(-|[0-9]{0,598});(.*)$/.exec(source);
   if(!m||m[1].length%23)return false;
   pose.echoes=[];
   for(let i=0;i<m[1].length;i+=23)pose.echoes.push({id:Number(m[1].slice(i,i+7)),
@@ -457,32 +457,38 @@ function unpackOnlineSource(pose,source){
 }
 function packEntities(entities){
   const captures=entities.some(e=>e.caught>=1e6&&e.caught<1e7&&e.captureSeq>0);
-  return (captures?'000':'')+entities.slice(0,16).map(e=>{
+  const modern=entities.some(e=>e.animationSlot>=15||e.reactionRule>0&&e.caught>=1e6);
+  return (modern?'000000':captures?'000':'')+entities.slice(0,16).map(e=>{
     const p=packPoint(e,true);
     if(!p||!Number.isInteger(e.id)||e.id<1||e.id>999||!Number.isFinite(e.yaw)||!Number.isInteger(e.state)||e.state<0||e.state>9)return '';
     const yaw=((e.yaw*180/Math.PI%360)+360)%360;
     // Reuse the unused heading range for animation slots, with degree precision.
-    const heading=e.animationSlot===undefined?Math.round(yaw*10)%3600:
+    const heading=modern||e.animationSlot===undefined?Math.round(yaw*10)%3600:
       3600+e.animationSlot*360+Math.round(yaw)%360;
-    return digits(e.id,3)+p+digits(heading,4)+e.state+
-      (captures?digits(e.caught>=1e6&&e.caught<1e7?e.caught:0,7)+digits(e.captureSeq??0,3):'');
+    const capture=digits(e.caught>=1e6&&e.caught<1e7?e.caught:0,7)+digits(e.captureSeq??0,3);
+    return digits(e.id,3)+p+digits(heading,4)+e.state+(modern?
+      digits(e.animationSlot===undefined?0:e.animationSlot+1,2)+digits(e.reactionRule??0,2)+capture:captures?capture:'');
   }).join('');
 }
 function unpackEntities(value){
-  const extended=value.startsWith('000');
-  const start=extended?3:0, width=extended?33:23;
+  const modern=value.startsWith('000000'),extended=value.startsWith('000');
+  const start=modern?6:extended?3:0,width=modern?37:extended?33:23;
   if((value.length-start)%width||value.length-start>16*width)return null;
   const result=[],ids=new Set();
   for(let i=start;i<value.length;i+=width){
     const id=Number(value.slice(i,i+3)),point=unpackPoint(value,i+3,true),yaw=Number(value.slice(i+18,i+22));
     if(!id||!point||yaw>=9000||ids.has(id))return null;
-    const caught=extended?Number(value.slice(i+23,i+30)):0;
-    const captureSeq=extended?Number(value.slice(i+30,i+33)):0;
-    const animationSlot=yaw>=3600?Math.floor((yaw-3600)/360):undefined;
-    const heading=animationSlot===undefined?yaw/10:(yaw-3600)%360;
+    const captureAt=i+(modern?27:23);
+    const caught=extended?Number(value.slice(captureAt,captureAt+7)):0;
+    const captureSeq=extended?Number(value.slice(captureAt+7,captureAt+10)):0;
+    const slot=modern?Number(value.slice(i+23,i+25)):0;
+    const reactionRule=modern?Number(value.slice(i+25,i+27)):0;
+    if(modern&&(yaw>=3600||slot>39||reactionRule>8))return null;
+    const animationSlot=modern?(slot?slot-1:undefined):yaw>=3600?Math.floor((yaw-3600)/360):undefined;
+    const heading=modern||animationSlot===undefined?yaw/10:(yaw-3600)%360;
     ids.add(id);result.push({id,...point,yaw:heading*Math.PI/180,state:Number(value[i+22]),
       ...(animationSlot!==undefined?{animationSlot}:{}),
-      ...(caught>=1e6&&captureSeq?{caught,captureSeq}:{})});
+      ...(caught>=1e6&&captureSeq?{caught,captureSeq,...(reactionRule?{reactionRule}:{})}:{})});
   }
   return result;
 }

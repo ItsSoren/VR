@@ -77,6 +77,9 @@ export function parseMap(input){
         pitch:terrain||water?0:number(p.pitch,-180,180,0),yaw:terrain?terrainQuarterYaw(number(p.yaw,-360,360,0)):number(p.yaw,-360,360,0),roll:terrain||water?0:number(p.roll,-180,180,0),
         ...(terrain?{terrain}:{}),
         ...(water?{water}:{}),
+        ...(!water&&!model&&!lamp&&typeof p.normalMap==='string'&&p.normalMap.length<=1_000_000&&
+          /^data:image\/(?:png|jpeg|webp);base64,[a-z0-9+/=\r\n]+$/i.test(p.normalMap)?
+          {normalMap:p.normalMap,normalStrength:number(p.normalStrength,0,4,1)}:{}),
         ...(flight?{flight}:{}),...(lamp?{lamp}:{}),
         ...(surfaceSound?{surfaceSound}:{}),
         ...(model?{model}:{}),

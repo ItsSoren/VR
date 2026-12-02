@@ -31,6 +31,8 @@ export function normalizeEntities(input){
       ...(hex(entry.face)?{face:entry.face.toLowerCase()}:{}),
       ...(sculpt?{sculpt,...(typeof entry.sculptId==='string'?{sculptId:entry.sculptId.slice(0,64)}:{})}:{}),
       ...(entry.flying===true?{flying:true}:{}),
+      ...(entry.entityCollision===true?{entityCollision:true}:{}),
+      ...(entry.fixed===true?{fixed:true}:{}),
       ...(entry.passive===true?{passive:true}:{}),
       ...(Number.isFinite(entry.leash)&&entry.leash>0?{leash:finite(entry.leash,1,100,14)}:{}),
       ...(Number.isFinite(entry.chaseSpeed)?{chaseSpeed:finite(entry.chaseSpeed,.5,3,1.65)}:{}),
@@ -38,6 +40,8 @@ export function normalizeEntities(input){
       ...(Number.isFinite(entry.wanderRadius)&&entry.wanderRadius>0?{wanderRadius:finite(entry.wanderRadius,.5,100,5)}:{}),
       yaw:finite(entry.yaw,-360,360,0),
       speed:finite(entry.speed,.5,4,1.65), sight:finite(entry.sight,2,20,10),
+      ...(Number.isFinite(entry.sightVertical)?{sightVertical:finite(entry.sightVertical,.2,28,1.2)}:{}),
+      ...(entry.blockedPolicy==='abandon'?{blockedPolicy:'abandon'}:{}),
       route:(Array.isArray(entry.route)?entry.route:[]).slice(0,entry.look==='larry'?24:maxPatrolPoints).filter(coordinates).map(point),
     });
     if(entities.length===maxMapEntities)break;

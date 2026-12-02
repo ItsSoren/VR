@@ -126,7 +126,12 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
   const fly=make('input');fly.type='checkbox';
   const flyLabel=make('label','Peut voler ');flyLabel.className='check';flyLabel.append(fly);form.append(flyLabel);
   fly.onchange=()=>commit(()=>{current().flying=fly.checked;});
-  input('speed','Vitesse (m/s)','number',.5,4,.05);input('sight','Vue (m)','number',2,20,.25);
+  input('speed','Vitesse (m/s)','number',.5,4,.05);input('sight','Portée horizontale (m)','number',2,20,.25);
+  input('sightVertical','Portée verticale (m)','number',.2,28,.25);
+  const blockedPolicy=make('select');
+  blockedPolicy.append(new Option('Recalculer et poursuivre','retry'),new Option('Abandonner la poursuite','abandon'));
+  const blockedLabel=make('label','Si aucun chemin n’est trouvé');blockedLabel.append(blockedPolicy);form.append(blockedLabel);
+  blockedPolicy.onchange=()=>commit(()=>{current().blockedPolicy=blockedPolicy.value;});
   const behavior=make('select');
   for(const [key,label] of [['','Choisir un comportement'],['guard','Gardien de zone'],['hunter','Chasseur rapide'],['passive','Patrouille passive']])
     behavior.append(new Option(label,key));
@@ -134,6 +139,13 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
   const passive=make('input');passive.type='checkbox';
   const passiveLabel=make('label','Ignorer les joueurs');passiveLabel.className='check';passiveLabel.append(passive);form.append(passiveLabel);
   passive.onchange=()=>commit(()=>{current().passive=passive.checked;});
+  const entityCollision=make('input');entityCollision.type='checkbox';
+  const collisionLabel=make('label','Collision avec les autres entités');collisionLabel.className='check';
+  collisionLabel.append(entityCollision);form.append(collisionLabel);
+  entityCollision.onchange=()=>commit(()=>{current().entityCollision=entityCollision.checked;});
+  const fixed=make('input');fixed.type='checkbox';
+  const fixedLabel=make('label','Entité fixe');fixedLabel.className='check';fixedLabel.append(fixed);form.append(fixedLabel);
+  fixed.onchange=()=>commit(()=>{current().fixed=fixed.checked;});
   behavior.onchange=()=>{
     const settings={guard:{passive:false,leash:14,speed:1.45,chaseSpeed:1.45,sight:10,hearing:4},
       hunter:{passive:false,leash:0,speed:2.25,chaseSpeed:1.95,sight:16,hearing:8},
@@ -223,6 +235,9 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
       resetColors.hidden=Boolean(d.sculpt);
       fly.checked=Boolean(d.flying);
       passive.checked=Boolean(d.passive);
+      entityCollision.checked=Boolean(d.entityCollision);
+      fixed.checked=Boolean(d.fixed);
+      blockedPolicy.value=d.blockedPolicy??'retry';
       wander.checked=Boolean(d.wanderRadius);
       wanderLabel.hidden=Boolean(d.route.length);
       fields.wanderRadius.parentElement.hidden=!wander.checked||wanderLabel.hidden;
@@ -230,7 +245,7 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
       editSculpt.textContent=d.sculpt?'Modifier le corps et le squelette':'Créer une copie modifiable';
       updateSculpt.hidden=!d.sculptId||!library.some(model=>model.id===d.sculptId);
       const palette=creaturePalette(d);
-      for(const [key,element] of Object.entries(fields))element.value=typeof d[key]==='number'?Number(d[key].toFixed(3)):palette[key]??d[key]??({hearing:4,leash:0,chaseSpeed:1.65}[key]??'');
+      for(const [key,element] of Object.entries(fields))element.value=typeof d[key]==='number'?Number(d[key].toFixed(3)):palette[key]??d[key]??({hearing:4,leash:0,chaseSpeed:1.65,sightVertical:1.2}[key]??'');
       for(const [i,p] of d.route.entries()){
         const row=make('li',p.x.toFixed(2)+' / '+p.y.toFixed(2)+' / '+p.z.toFixed(2)+' ');
         row.append(button('Replacer',()=>commit(()=>Object.assign(p,getPoint()))),

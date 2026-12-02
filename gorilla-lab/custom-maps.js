@@ -1,4 +1,5 @@
-import {makeWaterMesh,waterVolume,waterAt} from './water.js';
+import {makeWaterMesh,waterVolume,waterAt,waterSurfaceHeight} from './water.js';
+import {createMapLoadProfile} from './map-load-profile.js';
 import {createMapTextureCache} from './map-textures.js';
 import {encodeRoomMapLink,decodeRoomMapDocument,isEncodedRoomMap} from './room-map-link.js';
 import {prepareProgressiveMap,decodeMapCore,putMapImage} from './progressive-map.js';
@@ -23,8 +24,9 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
   const traffic=createTraffic(scene),mapLights=createMapLights(scene);
   const meshRows=[],hingeRows=[],mirrorRows=[],history=[],triggerRows=[];
   const hingeById=new Map(),waters=[],waveMeshes=[];
-  let insideTriggers=new Set();
-  const textures=createMapTextureCache({maxSize:2048,
+  let insideTriggers=new Set(),waterTime=0;
+  const loadProfile=createMapLoadProfile({report:detail=>window.dispatchEvent(new CustomEvent('gorilla-map-load',{detail}))});
+  const textures=createMapTextureCache({maxSize:2048,eager:true,
     onOversize:()=>inform('Une texture a été ignorée : maximum 2048 px.')});
   let loadRequest=0,roomBase=null,loadedSource=null,progressiveRoom=null;
   let map=null, signature='', selection=-1,moving=-1,status='', lastGhostKey='';
@@ -36,8 +38,8 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
   function inform(message){status=message;statusNode.textContent=message;}
   function memo(){if(history.length>=20)history.shift();history.push(JSON.stringify(map));}
   function card(model){
-    const base=arena.mapMaterial(model.material,getLevel());
-    if(!model.texture&&model.color==='#ffffff')return {material:base,custom:false};
+    const base=arena.mapMaterial(model.material,model.normalMap?Math.max(4,getLevel()):getLevel());
+    if(!model.texture&&!model.normalMap&&model.color==='#ffffff')return {material:base,custom:false};
     const material=base.clone();
     material.onBeforeCompile=base.onBeforeCompile;
     material.customProgramCacheKey=base.customProgramCacheKey;
@@ -53,7 +55,7 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
     (row.fullGeometry??row.mesh.geometry).dispose();
     row.lowGeometry?.dispose();
     if(row.vegetation)disposeVegetation(row.vegetation);
-    if(row.custom){row.ownTexture?.materials.delete(row.mesh.material);if(row.model)disposeModelMaterial(row.mesh.material);else row.mesh.material.dispose();}
+    if(row.custom){row.ownTexture?.materials.delete(row.mesh.material);row.ownNormal?.materials.delete(row.mesh.material);if(row.model)disposeModelMaterial(row.mesh.material);else row.mesh.material.dispose();}
   }
   const neutralPosition=new T.Vector3(),neutralRotation=new T.Quaternion();
   function moveHinges(row){
@@ -238,7 +240,7 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
   }
   function makeRow(piece,index){
     if(piece.water){
-      const mesh=makeWaterMesh(piece);
+      const mesh=makeWaterMesh(piece,textures);
       mesh.position.set(piece.x,piece.y,piece.z);
       mesh.scale.set(piece.w,piece.h,piece.d);
       mesh.rotation.y=T.MathUtils.degToRad(piece.yaw);
@@ -246,7 +248,7 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
       group.add(mesh);
       waters.push(waterVolume(piece));
       if(mesh.userData.animatedWater)waveMeshes.push(mesh);
-      return {mesh,custom:true,colliders:[]};
+      return {mesh,custom:true,colliders:[],ownTexture:mesh.userData.textureEntry};
     }
     if(piece.model){
       const dimensions=new T.Vector3(piece.w,piece.h,piece.d);
@@ -282,6 +284,8 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
     }
     let {material,custom,ownTexture}=piece.lamp?{material:mapLampMaterial(piece),custom:true}:card(piece);
     if(piece.lamp&&piece.texture)ownTexture=textures.acquire(piece.texture,material);
+    const ownNormal=piece.normalMap?textures.acquire(piece.normalMap,material,'normalMap'):null;
+    if(ownNormal)material.normalScale.setScalar(piece.normalStrength);
     if(piece.terrain){
       if(!custom){
         const base=material;
@@ -306,11 +310,11 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
     const half=new T.Vector3(piece.w/2,piece.h/2,piece.d/2);
     const collider={mesh,position:mesh.position,quaternion:mesh.quaternion,half,min:half.clone().negate(),
       convex:piece.primitive==='ramp',shape:piece.primitive==='ramp'?colliderFor(geometry):boxCollider(half),friction:piece.grip,gravity:piece.gravity,bounce:piece.bounce,zone:true,type:piece.material};
-    if(!piece.terrain)return {mesh,collider,custom,ownTexture};
+    if(!piece.terrain)return {mesh,collider,custom,ownTexture,ownNormal};
     if(piece.terrain.projection==='regolith')mesh.castShadow=false;
     const vegetation=terrainVegetation(piece);
     if(vegetation)mesh.add(vegetation);
-    return {mesh,collider:terrainCollider(piece,mesh),custom,ownTexture,vegetation,fullGeometry:geometry};
+    return {mesh,collider:terrainCollider(piece,mesh),custom,ownTexture,ownNormal,vegetation,fullGeometry:geometry};
   }
   function refreshMaterials(){
     for(const row of meshRows){
@@ -401,15 +405,17 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
       write.catch(()=>inform('Sauvegarde locale indisponible. Exporte la carte pour la conserver.'));
     }
   }
-  function applyMap(value,serialized,preparedSignature){
+  function applyMap(value,serialized,preparedSignature,start=performance.now()){
+    loadProfile.cancel();
     map=value;selection=moving=-1;
     boot.set(map?.spawn.x??0,map?.spawn.y??0,map?.spawn.z??3);
     rebuild(serialized,preparedSignature);onReset(map?.spawn.yaw??0);
+    if(map)loadProfile.prepared(map.name,start,map.pieces.length);
   }
-  function load(value){loadValidated(parseMap(value));}
-  function loadValidated(validated){
+  function load(value,start=performance.now()){loadValidated(parseMap(value),start);}
+  function loadValidated(validated,start){
     loadRequest++;roomBase=null;loadedSource=null;history.length=0;
-    applyMap(validated);
+    applyMap(validated,undefined,undefined,start);
     inform('Map : '+map.name+' · '+map.pieces.length+' pièces');
   }
   function reset(){
@@ -509,8 +515,8 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
     input.value='';
     try{
       if(file.size>maxMapBytes)throw Error('Map trop lourde.');
-      const contents=await file.text();
-      if(request===loadRequest)load(JSON.parse(contents));
+      const start=performance.now(),contents=await file.text();
+      if(request===loadRequest)load(JSON.parse(contents),start);
     }catch(e){if(request===loadRequest)inform(e.message);}
   };
   // Une importation peut se terminer après un reset ou un autre import. Seule l’opération courante peut charger la carte.
@@ -538,18 +544,18 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
     return {url:url.href,map:parseMap(JSON.parse(contents+decoder.decode()))};
   }
   async function loadURL(value){
-    const request=++loadRequest;
+    const request=++loadRequest,start=performance.now();
     try{
       const source=await fetchMap(value,false);
       if(request!==loadRequest)return;
-      loadValidated(source.map);
+      loadValidated(source.map,start);
       loadedSource={url:source.url,signature};
       return true;
     }catch(e){if(request===loadRequest)inform(e.message);}
     return false;
   }
   async function loadRoomMap(value,accepts,progress,signal){
-    const request=++loadRequest;
+    const request=++loadRequest,start=performance.now();
     try{
       if(value instanceof Blob&&value.size>maxMapBytes)throw Error('Carte trop lourde.');
       const remote=value==='arena'?null:value instanceof Blob?parseMap(JSON.parse(await value.text())):isEncodedRoomMap(value)?
@@ -559,7 +565,7 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
       const preparedSignature=remote?'custom-'+mapCode(serialized):'';
       if(!accepts(remote,preparedSignature))return false;
       roomBase??={map,history:history.slice(),source:loadedSource};
-      history.length=0;applyMap(remote,serialized,preparedSignature);
+      history.length=0;applyMap(remote,serialized,preparedSignature,start);
       inform(remote?'Carte du salon · '+remote.name:'Carte du salon · Arène intégrée');
       return true;
     }catch(e){
@@ -577,7 +583,7 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
     inform(previous.map?'Carte locale restaurée · '+previous.map.name:'Arène locale restaurée');
   }
   async function loadRoomCore(value,expected,active){
-    const request=++loadRequest;
+    const request=++loadRequest,start=performance.now();
     const {map:data,images,aliases=[]}=await decodeMapCore(value,maxMapBytes);
     const remote=parseMap(data),fingerprint=JSON.stringify(remote);
     if(request!==loadRequest||!active())return null;
@@ -587,7 +593,7 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
     }
     roomBase??={map,history:history.slice(),source:loadedSource};
     history.length=0;
-    applyMap(remote,fingerprint);
+    applyMap(remote,fingerprint,undefined,start);
     progressiveRoom={id:expected,fingerprint,bytes:new Blob([fingerprint]).size,pending:new Set(images),aliases:new Map(aliases.map(([i,...rest])=>[i,rest]))};
     inform('Carte du salon · '+map.name+' · images en cours');
     return images.length;
@@ -669,8 +675,16 @@ export function connectMaps({scene,arena,boot,onReset,onVisual,getLevel,lowTerra
   document.querySelector('#map-load-url').onclick=()=>loadURL(url.value);
   document.querySelector('#map-export').onclick=save;
   document.querySelector('#map-reset').onclick=reset;
-  return {waterAt:(x,z,low,high)=>waterAt(waters,x,z,low,high),
-    updateWater(time){for(const mesh of waveMeshes)mesh.material.uniforms.t.value=time;},
+  return {waterAt:(x,z,low,high)=>waterAt(waters,x,z,low,high,waterTime),
+    waterHeight:(volume,x,z)=>waterSurfaceHeight(volume,x,z,waterTime),
+    updateWater(time){waterTime=time;for(const mesh of waveMeshes)mesh.material.uniforms.t.value=time;},
+    didRender(){
+      if(!loadProfile.active)return;
+      const status=textures.status();
+      status.pending+=(progressiveRoom?.pending.size??0)+Number(Boolean(arena.skyLoading));
+      loadProfile.rendered(status);
+    },
+    get loadMetrics(){return loadProfile.last;},
     updateLights:(position,direction)=>mapLights.update(position,false,direction),get trafficCount(){return traffic.count;},get entities(){return map?.entities;},get soundZones(){return map?.soundZones;},get soundAssets(){return map?.soundAssets;},get boundary(){return map?.boundary??null;},updateFlights,checkTriggers,interactReaction,updateHinges,interactHinge,receiveHingeRequest,hingeSnapshot,receiveHinges,get worldLimits(){return worldLimits;},placedModels:()=>map?.pieces.filter(p=>p.model?.kind==='prop')??[],modelPieces:()=>map?.pieces.filter(p=>!p.terrain&&p.name!=='Sol')??[],refreshMaterials,load,loadURL,loadRoomMap,loadRoomCore,loadRoomImage,leaveRoomMap,roomMapSource,reset,blank,undo,save,edit,recenter,inform,
     mirrors:()=>mirrorRows,
     get usesBuiltInMirror(){return !map||map.arenaBase&&!map.editableArena&&!map.pieces.some(piece=>piece.sceneryId==='lab-mirror');},

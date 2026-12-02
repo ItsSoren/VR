@@ -7,12 +7,16 @@ export const sculptStates=[
   'Recherche','Recherche : inspection','Alerte sonore',
 ];
 export const sculptGroups=[[0,4,5],[1,6,7],[2,8,9],[3,10,11],[12,13],[14]];
-export const sculptGroup=slot=>sculptGroups.findIndex(slots=>slots.includes(slot));
+export const maxSculptVariants=24;
+export const sculptGroup=(slot,data)=>data?.namedVariants?.[slot]?.group??sculptGroups.findIndex(slots=>slots.includes(slot));
+export const sculptSlotName=(data,slot)=>data.namedVariants?.[slot]?.name??sculptStates[slot];
+export const sculptGroupSlots=(data,group)=>[...sculptGroups[group],
+  ...Object.keys(data.namedVariants??{}).map(Number).filter(slot=>sculptGroup(slot,data)===group)];
 export const sculptFrames=(data,slot)=>slot<4?data.clips[slot]:data.variantClips?.[slot]??[];
-export const sculptLoop=(data,slot)=>data.clipOptions?.[slot]?.loop??(![3,5].includes(sculptGroup(slot)));
+export const sculptLoop=(data,slot)=>data.clipOptions?.[slot]?.loop??(![3,5].includes(sculptGroup(slot,data)));
 
 export function sculptChoices(data,group){
-  const slots=sculptGroups[group],saved=slots.filter(slot=>sculptFrames(data,slot).length);
+  const slots=sculptGroupSlots(data,group),saved=slots.filter(slot=>sculptFrames(data,slot).length);
   return saved.length?saved:[slots[0]];
 }
 

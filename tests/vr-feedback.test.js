@@ -197,6 +197,10 @@ test('a six-player room carries captures and maps in the same entity packet',asy
   time=1100;
   assert.ok(client.tick({x:0,y:1,z:0,yaw:0,map:8,entities,roomSource:'part:fixture'}));
   assert.equal(last.entities,undefined);
+  time=1300;
+  Object.assign(entities[4],{animationSlot:38,reactionRule:8,captureSeq:3});
+  assert.ok(client.tick({x:0,y:1,z:0,yaw:0,map:8,entities,roomSource:'part:fixture'}));
+  assert.deepEqual(last.entities[4],entities[4]);
 });
 
 test('a taller VR player keeps the same short torso and low hand reach',()=>{

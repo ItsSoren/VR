@@ -58,7 +58,7 @@ export function createFlatControls({canvas,enabled,onLook,onAction,onMenu}){
 }
 
 
-const oneShotKeys=new Set(['KeyC','KeyE','KeyF','KeyG','KeyT','KeyX','Space']);
+const oneShotKeys=new Set(['KeyC','KeyE','KeyF','KeyG','KeyL','KeyT','KeyX','Space']);
 
 // Une action brève survit jusqu’à la prochaine image, même si la touche est déjà relâchée.
 export function createKeyboardState(){
