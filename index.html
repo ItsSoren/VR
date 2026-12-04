@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="fr">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Gorilla Lab R90 — Laboratoire WebXR</title>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Gorilla Lab R91.1 — Laboratoire WebXR</title>
 <style>#map-access summary{cursor:pointer;margin:.65rem 0}#map-access input{max-width:100%;margin:.35rem 0}#map-access a{color:#ffe6ac}
 :root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;color:#faf0da;background:#87c4e7;font:15px system-ui,sans-serif}html,body{width:100%;height:100%;overflow:hidden}#game{position:fixed;inset:0;display:block;width:100%;height:100%;touch-action:none}
 aside{position:fixed;left:max(clamp(10px,2vw,24px),env(safe-area-inset-left));top:max(clamp(10px,2vw,24px),env(safe-area-inset-top));width:min(342px,calc(100vw - 20px));max-height:calc(100vh - 30px);overflow:auto;padding:19px 19px 16px;background:#192934f3;border:1px solid #a1b3ac;border-radius:12px;box-shadow:0 16px 52px #17324455}
@@ -13,20 +13,75 @@ button:focus-visible{outline:2px solid #ffe6a5}button:hover{background:#4d6b78}b
 #flat-actions{display:none;position:fixed;right:max(12px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));gap:8px;max-width:200px;flex-wrap:wrap;justify-content:flex-end}
 .cloud-grid[hidden],.cloud-grid button[hidden]{display:none}.cloud-card{padding:.7rem;margin:.55rem 0;background:#223844;border:1px solid #48616a;border-radius:8px}.cloud-card h3{margin:0 0 .4rem;font-size:15px}.cloud-card input{width:100%;margin:.3rem 0 .55rem;padding:.45rem;font:inherit;text-transform:uppercase}.cloud-card button{min-height:37px}.cloud-grid{display:grid;grid-template-columns:1fr 1fr;gap:.35rem}.cloud-room-row{display:grid;grid-template-columns:1fr auto auto;gap:.35rem;align-items:center;margin:.35rem 0}#cloud-status{padding:.55rem .65rem;background:#142630;border-radius:5px}
 #flat-actions button{min-height:45px;background:#273c4bb5;touch-action:none}
-@media (any-pointer:coarse){#flat-actions{display:flex}aside{max-height:calc(100dvh - 125px)}}
+#mobile-start,#mobile-stick,#mobile-bar,#mobile-kit-toggle,#mobile-kit,#touch-dive,.mobile-only{display:none}
+.mobile-game{--safe-top:max(12px,env(safe-area-inset-top));--safe-bottom:max(14px,env(safe-area-inset-bottom));--safe-left:max(14px,env(safe-area-inset-left));--safe-right:max(14px,env(safe-area-inset-right));--actions-height:58px;--ink:#eef5e9;--mint:#a7efd0}
+.mobile-game.mobile-secondary{--actions-height:114px}
+.mobile-game #game{height:100dvh}
+.mobile-game #mobile-start{position:fixed;inset:0;display:grid;place-items:center;padding:var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);background:linear-gradient(135deg,#101e25e8,#14262976);z-index:4}
+.mobile-game .mobile-card{width:min(100%,360px);max-height:100%;overflow:auto;padding:clamp(18px,5vw,30px);border:1px solid #6c8c85;border-radius:20px;background:#111d25f5;box-shadow:0 12px 70px #080f1570}
+.mobile-game .mobile-card h1{font-size:clamp(28px,7vw,44px);color:var(--ink);line-height:1}
+.mobile-game .mobile-card p{margin:12px 0 17px;color:#c5d9d4}
+.mobile-game #mobile-play{background:var(--mint);color:#132921;border-color:#c0f5dd;font-weight:800;width:100%;min-height:50px;border-radius:11px}
+.mobile-game .mobile-links{margin-top:12px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.mobile-game .mobile-links a,.mobile-game .mobile-links button{min-height:40px;display:inline-flex;align-items:center}
+.mobile-game #mobile-bar{display:flex;position:fixed;top:var(--safe-top);left:var(--safe-left);right:var(--safe-right);justify-content:flex-end;align-items:center;pointer-events:none}
+.mobile-game #mobile-performance{padding:7px 10px;border-radius:8px;background:#11202bd9;color:#eff8ed;font-size:12px;font-variant-numeric:tabular-nums}
+.mobile-game #open-settings{top:var(--safe-top);left:var(--safe-left);min-height:44px;background:#142732e5;color:var(--ink);border-radius:11px}
+.mobile-game #game-hint{top:calc(var(--safe-top) + 52px);width:max-content;max-width:min(86vw,440px);text-align:center;z-index:2}
+.mobile-game #crosshair{width:9px;height:9px;background:transparent;border:1px solid #d3ffe6;box-shadow:0 0 4px #071219}
+.mobile-game #flat-actions{display:grid;grid-template-columns:repeat(2,minmax(64px,auto));align-items:end;right:var(--safe-right);bottom:var(--safe-bottom);max-width:none;gap:9px;pointer-events:none}
+.mobile-game #flat-actions button,.mobile-game #mobile-kit button{pointer-events:auto;min-height:48px;min-width:64px;border-radius:13px;font-size:13px;font-weight:650;background:#132732e9;color:#effaf4;border:1px solid #70958c;touch-action:none}
+.mobile-game #flat-actions button:active,.mobile-game #mobile-kit button[aria-pressed=true]{background:#356e60;color:#fff}
+.mobile-game #touch-interact{grid-row:2;grid-column:2;background:#a7efd0!important;color:#163126!important;font-weight:800!important}
+.mobile-game #touch-jump{grid-row:2;grid-column:1}
+.mobile-game #touch-dive,.mobile-game #touch-fire{display:block;grid-row:1;grid-column:2}
+.mobile-game #touch-fire{grid-column:1;background:#753b38!important}
+.mobile-game #mobile-kit-toggle{display:block;position:fixed;right:var(--safe-right);bottom:calc(var(--safe-bottom) + var(--actions-height));min-height:44px;border-radius:11px;background:#132732e9}
+.mobile-game #mobile-kit{position:fixed;right:var(--safe-right);bottom:calc(var(--safe-bottom) + var(--actions-height) + 50px);display:grid;grid-template-columns:repeat(2,minmax(80px,1fr));gap:7px;padding:8px;background:#111d25f2;border:1px solid #65837a;border-radius:15px;max-height:calc(100dvh - var(--safe-bottom) - var(--actions-height) - 108px);overflow:auto;overscroll-behavior:contain}
+.mobile-game #mobile-stick{display:grid;place-items:center;position:fixed;left:var(--safe-left);bottom:var(--safe-bottom);width:clamp(104px,27vw,140px);aspect-ratio:1;border:1px solid #c2f4d773;border-radius:50%;background:#10263199;pointer-events:none}
+.mobile-game #mobile-stick span{width:39%;aspect-ratio:1;border-radius:50%;background:#b4edcda3;border:1px solid #d3ffe5;transform:translate(var(--stick-x,0px),var(--stick-y,0px))}
+.mobile-game aside{top:auto;bottom:0;left:0;width:100%;max-height:min(86dvh,670px);padding:16px var(--safe-right) var(--safe-bottom) var(--safe-left);border-radius:22px 22px 0 0;background:#111d25fa;overscroll-behavior:contain;z-index:5}
+.mobile-game .settings-heading{position:sticky;top:-16px;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;background:#111d25}
+.mobile-game .settings-heading h1{font-size:24px}
+.mobile-game .settings-heading #close-settings{order:1}
+.mobile-game aside nav button,.mobile-game aside .setting button,.mobile-game #close-settings{min-height:44px}
+.mobile-game aside .setting{min-height:52px}
+.mobile-game aside .desktop-help{display:none}
+.mobile-game .mobile-only{display:block}
+.mobile-game.mobile-blocked #mobile-stick,.mobile-game.mobile-blocked #flat-actions,.mobile-game.mobile-blocked #mobile-kit-toggle,.mobile-game.mobile-blocked #mobile-kit,.mobile-game.mobile-blocked #mobile-bar,.mobile-game.mobile-blocked #crosshair,.mobile-game.mobile-blocked #open-settings,
+.mobile-game.immersive :is(#mobile-start,#mobile-stick,#mobile-bar,#mobile-kit-toggle,#mobile-kit,#flat-actions,#open-settings,#crosshair){display:none}
+@media (orientation:landscape) and (max-height:480px){
+  .mobile-game aside{left:auto;right:0;width:min(440px,65vw);height:100%;max-height:none;border-radius:18px 0 0 18px;padding-top:var(--safe-top)}
+  .mobile-game #mobile-stick{width:clamp(90px,31vh,120px)}
+  .mobile-game #mobile-kit{right:calc(var(--safe-right) + 154px);bottom:var(--safe-bottom);max-height:calc(100dvh - var(--safe-top) - var(--safe-bottom))}
+}
 </style></head>
 <body><canvas id="game" data-loading="true" tabindex="0" aria-label="Arène Gorilla Lab"></canvas>
-<button id="open-settings" aria-label="Ouvrir les réglages de Gorilla Lab R90" hidden>Gorilla Lab R90 · Réglages</button><div id="crosshair" aria-hidden="true"></div>
+<button id="open-settings" aria-label="Ouvrir les réglages de Gorilla Lab R91.1" hidden>Gorilla Lab R91.1 · Réglages</button><div id="crosshair" aria-hidden="true"></div>
 <div id="game-hint" role="status" hidden></div>
+<div id="mobile-start" hidden><section class="mobile-card" aria-label="Accueil mobile">
+<h1>Gorilla Lab</h1><p id="mobile-map-name">Chargement de la carte…</p>
+<button id="mobile-play" disabled>Jouer</button><div class="mobile-links">
+<a href="./index.html?exercise=validation">Aqueduc 90</a><button type="button" id="mobile-start-settings">Réglages</button></div>
+</section></div>
+<div id="mobile-bar" hidden><output id="mobile-performance" aria-label="Performances"></output></div>
+<div id="mobile-stick" aria-hidden="true"><span></span></div>
 <div id="flat-actions" aria-label="Commandes tactiles">
-<button data-flat-action="interact">Saisir</button><button data-flat-action="jump">Sauter</button>
-<button data-flat-action="tool">Outil</button><button data-flat-action="mode">Mode</button>
-<button data-flat-action="spawn">Objet</button><button data-flat-action="camera">Caméra</button><button id="touch-fire">Tirer</button>
+<button id="touch-interact" data-flat-action="interact">Interagir</button><button id="touch-jump" data-flat-action="jump">Sauter</button>
+<button id="touch-dive" hidden>Plonger</button><button id="touch-fire" hidden>Tirer</button>
 </div>
-<aside id="game-settings"><button id="close-settings" aria-label="Fermer les réglages">Fermer</button><h1>Gorilla Lab R90</h1><p id="readings" role="status">Mesure des performances…</p><p><label><input type="checkbox" id="radio-monitor"> Retour micro du talkie (local, au casque)</label></p>
+<button id="mobile-kit-toggle" aria-controls="mobile-kit" aria-expanded="false">Équipement</button>
+<div id="mobile-kit" aria-label="Équipement" hidden>
+<button data-flat-action="lamp" aria-pressed="false">Torche</button><button data-flat-action="tool" aria-pressed="false">Outil</button>
+<button data-flat-action="mode" hidden>Mode outil</button><button data-flat-action="weapon" aria-pressed="false">Pistolet</button>
+<button data-flat-action="spawn">Créer objet</button><button data-flat-action="camera">Caméra</button>
+<button data-flat-action="reset">Retour départ</button>
+</div>
+<aside id="game-settings"><header class="settings-heading"><button id="close-settings" aria-label="Fermer les réglages">Fermer</button><h1>Gorilla Lab R91.1</h1></header><p id="readings" role="status">Mesure des performances…</p><p><label><input type="checkbox" id="radio-monitor"> Retour micro du talkie (local, au casque)</label></p>
 <button id="vr" disabled>Entrer en VR</button><small id="status">Mode PC. Pour la VR, ouvrir en HTTPS sur le casque.</small>
-<p>VR : pousse avec les mains. Stick droit : rotation à 45°. Grip : saisir. B/Y : réglages. A : Tool Gun, clic stick droit : action suivante.</p>
-<small>PC : ZQSD ou WASD, Maj pour courir, Espace pour sauter. Glisse pour regarder. E : saisir ou interagir. F : créer un cube. L : lampe torche. G/T : outil et mode. X : pistolet. Clic ou J : tirer. Tab : réglages.<br>Mobile : glisse à gauche pour marcher et à droite pour regarder.</small>
+<p class="desktop-help">VR : pousse avec les mains. Stick droit : rotation à 45°. Grip : saisir. B/Y : réglages. A : Tool Gun, clic stick droit : action suivante.</p>
+<small class="desktop-help">PC : ZQSD ou WASD, Maj pour courir, Espace pour sauter. Glisse pour regarder. E : saisir ou interagir. F : créer un cube. L : lampe torche. G/T : outil et mode. X : pistolet. Clic ou J : tirer. Tab : réglages.</small>
+<p class="mobile-only">Glisse à gauche pour te déplacer et à droite pour regarder. Utilise Interagir pour saisir un objet ou activer une commande.</p>
 <nav aria-label="Réglages"><button data-page>Locomotion</button><button data-page>Objets</button><button data-page>Rendu</button><button data-page>Spawn</button><button data-page>Carte</button><button data-page>En ligne</button><button data-page>Debug</button></nav>
 <p><a href="./floor-plan.html" target="_blank" rel="noopener">Plan de l’arène</a></p><h2 id="section">Locomotion</h2><div id="settings"></div>
 <button id="restore">Réglages par défaut</button>
@@ -55,4 +110,4 @@ button:focus-visible{outline:2px solid #ffe6a5}button:hover{background:#4d6b78}b
 <div class="cloud-grid"><button id="cloud-pc">Spectateur</button><button id="cloud-camera">Caméra : Libre</button></div>
 </details>
 </section><details id="map-access"><summary>Cartes et éditeur</summary><p><a href="./index.html?exercise=validation">Jouer à Aqueduc 90</a> · <a href="./editor.html?exercise=validation">Modifier Aqueduc 90</a></p><p><a href="./editor.html">Ouvrir l’atelier PC / mobile</a></p><label>Importer un fichier <input id="map-file" type="file" accept=".json,application/json"></label><label>URL de map <input id="map-url" type="url" placeholder="https://…/map.gorilla.json"></label><button id="map-load-url">Charger URL</button> <button id="map-export">Exporter JSON</button> <button id="map-reset">Arène</button><p id="map-note" role="status"></p></details><p><small>La résolution XR s’applique à la prochaine entrée en VR.</small></p>
-</aside><script defer src="./game-lab-r39.js?v=R90"></script></body></html>
+</aside><script defer src="./game-lab-r39.js?v=R91.1"></script></body></html>
