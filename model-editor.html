@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#191d23">
-<title>GORILLA / FOUNDRY · Atelier de modèles R83</title>
+<title>GORILLA / FOUNDRY · Atelier de modèles R90</title>
 <style>
 :root{color-scheme:dark;--ink:#e4e8eb;--soft:#a4adb5;--muted:#798790;--line:#39424a;
 --panel:#232a30;--panel-2:#1d252c;--bg:#151b20;--accent:#edac67;--blue:#77c7cc;
@@ -535,6 +535,12 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
             <label class="check"><input id="drivable" type="checkbox"> Pilotable en solo sur PC et mobile</label>
             <p class="hint">La hitbox se règle dans l’onglet « Hitbox ».</p>
             <label class="check"><input id="supportWhileHeld" type="checkbox"> Appui pendant la prise</label>
+            <fieldset id="model-mining" hidden>
+              <legend>Filon en jeu</legend>
+              <label>Minerai <select id="model-ore"><option value="">Aucun</option></select></label>
+              <label>Réserve (éclats)<input id="model-ore-reserve" type="number" min="1" max="24" value="6"></label>
+              <label>Coups par éclat<input id="model-ore-strikes" type="number" min="1" max="12" value="2"></label>
+            </fieldset>
             <div class="axes">
               <label>Échelle de gravité<input id="model-gravity" type="number" min="0" max="2.5" step=".1"></label>
               <label>Rebond<input id="model-bounce" type="number" min="0" max="1.65" step=".05"></label>
@@ -552,6 +558,14 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
             <p class="hint" id="reaction-note"></p>
             <div id="reaction-fields" hidden>
               <label>Déclencheur <select id="reaction-phase"></select></label>
+              <label>Interface <select id="reaction-mode"><option value="">Standard</option><option value="button">Bouton</option><option value="terminal">Écran d’ordinateur</option><option value="key">Touche de clavier</option><option value="dial">Molette</option></select></label>
+              <label id="reaction-terminal-label" hidden>Écran commandé <select id="reaction-terminal"></select></label>
+              <label id="reaction-key-label" hidden>Touche <input id="reaction-key" maxlength="12" placeholder="A, 1, Enter…"><small class="hint">Un caractère ou Enter, Space, Backspace, Clear, ArrowUp, ArrowDown.</small></label>
+              <label id="reaction-pages-label" hidden>Pages de l’écran <textarea id="reaction-pages" rows="3" maxlength="295" placeholder="Accueil&#10;Diagnostic&#10;Journal"></textarea><small class="hint">Un titre par ligne, jusqu’à 8 pages.</small></label>
+              <label>Canal envoyé <input id="reaction-signal" maxlength="32" placeholder="ex. sas-a"></label>
+              <label>Réarmement (s) <input id="reaction-cooldown" type="number" min=".1" max="10" step=".05" value=".35"></label>
+              <label>Message d’activation <input id="reaction-messageOn" maxlength="100"></label>
+              <label>Message d’arrêt <input id="reaction-messageOff" maxlength="100"></label>
               <div class="axes">
                 <label>Porte <select id="reaction-door"></select></label>
                 <label>Mouvement <select id="reaction-doorState"><option value="open">Ouvrir</option><option value="close">Fermer</option><option value="toggle">Inverser</option><option value="hold">Ouvrir en présence</option></select></label>
@@ -612,6 +626,6 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
   <button data-action="mirror">⥊ Miroir X</button><button data-action="ground">⤓ Poser sur la grille</button>
   <button data-action="focus">⊡ Cadrer</button><button data-action="delete">✕ Supprimer</button>
 </div>
-<script defer src="./gorilla-model-editor-r39.js?v=R83"></script>
+<script defer src="./gorilla-model-editor-r39.js?v=R90"></script>
 </body>
 </html>
