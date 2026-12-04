@@ -1,3 +1,5 @@
+import {normalizeInteractionChannel} from './interaction-channel.js';
+import {normalizeDeposit} from './mining.js';
 import {normalizeHinge} from './model-hinge.js';
 import {avatarJoints,avatarReady,normalizeAvatarRig} from './avatar-rig.js';
 import * as T from 'three';
@@ -8,6 +10,7 @@ import {normalizeSketch,createSketchGeometry} from './custom-shape.js';
 import {getBuiltinAsset,isBuiltinAsset,isRetiredArenaAsset,isRetiredArenaModel} from './model-assets.js';
 
 const actionIdPattern=/^[a-z0-9-]{1,40}$/i;
+const terminalKeys=['Enter','Backspace','Clear','Space','ArrowUp','ArrowDown'];
 export const actionSounds={chime:'Carillon',alert:'Alerte',click:'Déclic'};
 export function normalizePartReaction(value,zone){
   if(!value)return null;
@@ -17,8 +20,21 @@ export function normalizePartReaction(value,zone){
   const light=typeof value.light==='string'&&actionIdPattern.test(value.light)?value.light:null;
   const sound=Object.hasOwn(actionSounds,value.sound)?value.sound:null;
   const receiver=phase==='use'&&identifier.test(value.receiver??'')?value.receiver:null;
-  if(!(door||light||sound||receiver))return null;
-  return {phase,...(receiver?{receiver}:{}),...(door?{door,doorState:['open','close','toggle'].includes(value.doorState)||zone==='trigger'&&value.doorState==='hold'?value.doorState:'open'}:{}),
+  const mode=phase==='use'&&['button','terminal','key','dial'].includes(value.mode)?value.mode:null;
+  const signal=normalizeInteractionChannel(value.signal);
+  const label=text=>typeof text==='string'?text.trim().slice(0,100):'';
+  const terminal=typeof value.terminal==='string'&&actionIdPattern.test(value.terminal)?value.terminal:null;
+  const rawKey=typeof value.key==='string'?value.key.trim():'';
+  const key=terminalKeys.find(candidate=>candidate.toLowerCase()===rawKey.toLowerCase())??
+    (/^[\p{L}\p{N}\p{P}\p{S}]$/u.test(rawKey)?rawKey:'');
+  const pages=mode==='terminal'&&(Array.isArray(value.pages)?value.pages:
+    typeof value.pages==='string'?value.pages.split(/\r?\n/):[]).slice(0,8).map(page=>label(page).slice(0,36)).filter(Boolean);
+  if(!(door||light||sound||receiver||mode||signal))return null;
+  return {phase,...(mode?{mode,cooldown:number(value.cooldown,.1,10,.35),
+    messageOn:label(value.messageOn),messageOff:label(value.messageOff)}:{}),
+    ...((mode==='key'||mode==='dial')&&terminal?{terminal}:{}),
+    ...(mode==='key'&&key?{key}:{}),...(pages?.length?{pages}:{}),
+    ...(signal?{signal}:{}),...(receiver?{receiver}:{}),...(door?{door,doorState:['open','close','toggle'].includes(value.doorState)||zone==='trigger'&&value.doorState==='hold'?value.doorState:'open'}:{}),
     ...(door&&zone==='trigger'&&value.doorState==='hold'?{doorDelay:number(value.doorDelay,.25,10,1.25)}:{}),
     ...(light?{light,lightState:['on','off','toggle'].includes(value.lightState)?value.lightState:'on',
       lightColor:colorPattern.test(value.lightColor??'')?value.lightColor:'#ffbd54'}:{}),
@@ -91,12 +107,14 @@ export function normalizeModelPack(input) {
     }
     ids.add(raw.id);
     const actionIds=new Set();
+    const mining=raw.kind==='structure'?normalizeDeposit(raw.mining):null;
     return {
       id: raw.id,
       name: label(raw.name, 'Modèle sans nom'),
       kind: raw.kind === 'avatar' ? 'avatar' : raw.kind === 'structure' ? 'structure' : 'prop',
       ...(raw.kind==='avatar'?{avatarRig:normalizeAvatarRig(raw.avatarRig)}:{}),
       ...(isBuiltinAsset(raw.assetId)?{assetId:raw.assetId}:{}),
+      ...(mining?{mining}:{}),
       inGame: raw.kind!=='avatar'&&raw.inGame===true,
       properties: {...Object.fromEntries(Object.entries(defaultModelProperties).map(([key, fallback]) => [
         key, typeof raw.properties?.[key] === 'boolean' ? raw.properties[key] : fallback,
@@ -478,7 +496,7 @@ export function createModelPropDefinitions(pack) {
     const geo = centeredGeometry(model.parts);
     const size = geo.boundingBox.getSize(new T.Vector3());
     return {
-      id: model.id, name: model.name, properties: model.properties, physics:modelPhysics(model), geo,
+      id: model.id, assetId:model.assetId, name: model.name, properties: model.properties, physics:modelPhysics(model), geo,
       material: createModelMaterial(model),
       collisionGeo:modelCollisionGeometry(model),
       mass: T.MathUtils.clamp(size.x * size.y * size.z * 9, .18, 12),

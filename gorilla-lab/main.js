@@ -1,4 +1,8 @@
-import {applyWaterMotion,createWaterVision} from './water.js';
+import {oreDropAsset} from './mining.js';
+import {miningCourse} from './mining-course.js';
+import {createValidationCourse} from './validation-course.js';
+import {createWaterContactFx} from './water-contact-fx.js';
+import {applyWaterMotion,applyPropWater,createWaterVision} from './water.js';
 import {poolRoom} from './pool-room.js';
 import {blackwaterLab} from './blackwater-lab.js';
 import {createLarryAudio} from './larry-audio.js';
@@ -30,7 +34,7 @@ import {createSettings,toolModes,shaderNames,visualPresets, readScreenRenderSett
 import {avatarReady,createAvatarRig} from './avatar-rig.js';
 import { avatarPalettes,createAvatarStyle } from './avatar-style.js';
 import {createArenaObjectSpecs,forEachStartupObject} from './arena-objects.js';
-import {spawnAssetIds} from './model-assets.js';
+import {spawnAssetIds,createBuiltinModelTemplates} from './model-assets.js';
 import { makeAnimatedProps,clonePropMaterial } from './animated-props.js';
 import {setModelEffectTime} from './model-effect.js';
 import {readModelPack,createModelPropDefinitions,createModelAvatarHead,createModelUnitGeometry,createModelMaterial,createModelPartGeometry,createModelPartMaterial,disposeModelMaterial,modelPhysics,modelCollisionGeometry,modelBounds,normalizeModelPack,modelLimits,modelStorageKey} from './model-pack.js';
@@ -93,6 +97,8 @@ try{
   if(Number.isInteger(saved)&&saved>=1&&saved<=10)settings.stepVolume=saved;
 }catch{}
 const steps=createStepSound(),mapAudio=createMapAudio(()=>steps.context),larryAudio=createLarryAudio(mapAudio);
+const waterFx=createWaterContactFx(scene,()=>steps.context);
+const waterHandPoints=new WeakMap();
 const heldItems=createHeldItems(scene,()=>steps.context,showGameHint,renderer);
 const desktopLamp=new T.Group(),desktopLampAim=new T.Vector3(),lampAxis=new T.Vector3(0,1,0);
 let desktopLampOn=false;
@@ -208,7 +214,10 @@ const cameraGeometry=new T.BoxGeometry(.26,.176,.23);
 const cameraAtlas=new T.MeshStandardMaterial({color:'#536771',roughness:.36,metalness:.28});
 objectSpecs[CAMERA_TYPE]={name:'Caméra du spectateur',geo:cameraGeometry,material:cameraAtlas,shape:cameraHull,lowShape:cameraHull,mass:1.2};
 const {props:animatedProps,animate:animateProps}=makeAnimatedProps();
-const workshopProps=createModelPropDefinitions({models:synchronizedModels});
+const resourceTemplates=createBuiltinModelTemplates().filter(model=>model.assetId==='spawn-pickaxe'||model.assetId.startsWith('ore-'));
+const workshopModels=new Map(resourceTemplates.map(model=>[model.id,{...model,inGame:true}]));
+for(const model of synchronizedModels)workshopModels.set(model.id,model);
+const workshopProps=createModelPropDefinitions({models:[...workshopModels.values()]});
 const animatedTypes=[],workshopTypes=[];
 // L’index du catalogue sert aussi d’identifiant de type dans les paquets réseau.
 function registerProps(specs,types,first=objectSpecs.length){
@@ -223,6 +232,23 @@ registerProps(animatedProps,animatedTypes);
 const firstPlacedModelType=objectSpecs.length;
 const workshopTypeBase=1024;
 registerProps(workshopProps,workshopTypes,workshopTypeBase);
+const resourceTypes=new Map(workshopTypes.map(type=>[objectSpecs[type].assetId,type]));
+function spawnMinedOre(ore,point,remaining){
+  const type=resourceTypes.get(oreDropAsset(ore));
+  if(type===undefined)return;
+  // Released pieces are ordinary props, with a cap to keep crowded mines playable.
+  const drops=objects.filter(body=>body.minedOre);
+  if(drops.length>=32){
+    const stale=drops.find(body=>!body.owner);
+    if(!stale)return;
+    objects.splice(objects.indexOf(stale),1);
+    scene.remove(stale.mesh,stale.shadow);
+    if(stale.customMaterial)disposeModelMaterial(stale.mesh.material);
+  }
+  const body=spawnObject(type,new T.Vector3(point.x,point.y+.23,point.z),null,true);
+  if(body){body.minedOre=true;body.velocity.y=1.6;}
+  if(remaining===0)showGameHint('Réserve de minerai épuisée.');
+}
 const spawnTypes=[...basicTypes,...detailTypes,...animatedTypes,...workshopTypes];
 objectSpecs[8].properties={supportWhileHeld:true};
 objectSpecs[11].properties={supportWhileHeld:true};
@@ -338,11 +364,12 @@ function resetObjects(){
 }
 function resetPlayer(){
   swimmingLast=false;for(const sample of swimSamples)sample.volume=null;
+  waterFx.reset();
   standingHeight=NaN;drop=0;underSurfaceCrouch=0;
   blaster.reset();
   rig.position.copy(boot);yaw=T.MathUtils.degToRad(maps.yaw);pitch=0;rig.rotation.y=yaw;
   velocity.set(0,0,0);snapState.armed=true;grounded=false;jumpBuffer=0;walkingSupport.normal.set(0,0,0);walkingSupport.surface=null;hasPreviousHead=false;locomotion.reset();steps.reset();torsoTilt.set(0,0);
-  for(const hand of hands){hand.valid=false;hand.hapticGrounded=false;hand.hapticPending=false;hand.hapticCooldown=0;hand.gamepad=null;release(hand,false);}
+  for(const hand of hands){waterHandPoints.delete(hand);hand.valid=false;hand.hapticGrounded=false;hand.hapticPending=false;hand.hapticCooldown=0;hand.gamepad=null;release(hand,false);}
 
 }
 resetObjects();
@@ -1131,7 +1158,7 @@ function driveHeldObject(body,origin,direction,rotation,dt){
   if(body.toolHold)heldPosition.copy(origin).addScaledVector(direction,body.toolDistance);
   else heldPosition.copy(body.offset).applyQuaternion(rotation).add(origin);
   heldRotation.multiplyQuaternions(rotation,body.relativeRotation);
-  moveKinematic(body,heldPosition,heldRotation,activeBoxes,dt);
+  moveKinematic(body,heldPosition,heldRotation,activeBoxes,dt,!spectator.role?maps.queueTerrainImpact:undefined);
 }
 function customMaterial(body){
   if(!body.customMaterial){
@@ -1252,6 +1279,31 @@ function aimTool(frame,space,{source,hand,click}){
   useToolRay(raySource,forward,click,hand);
 }
 
+function dispatchControl(event,actor){
+  if(event.notice)showGameHint(event.notice);
+  if(actor?.side&&event.part)pulseHand(actor,.16,25);
+  notifyMapTrigger(event);
+}
+function useDecorReaction(origin,direction,actor,ownsDoors,turn){
+  if(riddenVehicle)return false;
+  const event=maps.interactReaction(origin,direction,ownsDoors,actor?.held,spectator.role||!actor?null:
+    (body,position,rotation)=>{
+      release(actor,false);
+      body.mesh.position.copy(position);
+      body.mesh.quaternion.copy(rotation);
+      body.frozen=true;
+    },turn);
+  if(!event)return false;
+  dispatchControl(event,actor);
+  return true;
+}
+function useCreature(origin,direction,actor){
+  if(spectator.role&&spectator.role!=='vr'||riddenVehicle)return false;
+  localCreaturePlayer.x=worldHead.x;localCreaturePlayer.y=worldHead.y;localCreaturePlayer.z=worldHead.z;
+  if(!creatureSimulation.interact(origin,direction,localCreaturePlayer,arena.boxes))return false;
+  if(actor?.side)pulseHand(actor,.14,24);
+  return true;
+}
 function aimFixture(frame,space,input,activate){
   const pose=frame.getPose(input.targetRaySpace,space);
   if(!pose)return;
@@ -1259,6 +1311,9 @@ function aimFixture(frame,space,input,activate){
   raySource.set(p.x,p.y-drop,p.z).applyAxisAngle(up,yaw).add(rig.position);
   spin.set(q.x,q.y,q.z,q.w);
   forward.set(0,0,-1).applyQuaternion(spin).applyAxisAngle(up,yaw);
+  const hand=hands.find(candidate=>candidate.side===input.handedness);
+  if(activate&&(useDecorReaction(raySource,forward,hand,!spectator.role||spectator.role==='vr')||
+    useCreature(raySource,forward,hand)))return;
   fixtureRay(raySource,forward,activate);
 }
 const cursor=shape(scene,new T.MeshBasicMaterial({color:'#f5dfa0'}),0,0,0,.009,.009,.009);
@@ -1407,6 +1462,12 @@ function toggleSettings(force){
 }
 openSettings.onclick=()=>toggleSettings(false);
 document.querySelector('#close-settings').onclick=()=>toggleSettings(true);
+let terminalWheel=0;
+renderer.domElement.addEventListener('wheel',event=>{
+  if(renderer.xr.isPresenting||!settingsPanel.hidden||!event.deltaY)return;
+  event.preventDefault();
+  terminalWheel=Math.sign(event.deltaY);
+},{passive:false});
 const flat=createFlatControls({
   canvas:renderer.domElement,enabled:()=>!renderer.xr.isPresenting,
   onLook:(x,y,factor)=>{yaw-=x*factor;pitch=T.MathUtils.clamp(pitch-y*factor,-1.42,1.42);},
@@ -1482,16 +1543,25 @@ function maintainSpectatorCamera(){
   if(!objects.some(object=>object.netType===CAMERA_TYPE))spawnObject(CAMERA_TYPE,null,null,true);
 }
 const enter=document.querySelector('#vr');
+const xrStatus=document.querySelector('#status');
+let enteringVR=false,vrStartup=null;
 navigator.xr?.isSessionSupported('immersive-vr').then(ok=>{
   enter.disabled=!ok;
-  if(ok) document.querySelector('#status').textContent='WebXR prêt';
+  if(ok)xrStatus.textContent='WebXR prêt';
 }).catch(()=>{});
 enter.onclick=async()=>{
+  if(enteringVR||renderer.xr.isPresenting)return;
+  if(startingMap){xrStatus.textContent='La carte se charge. Réessaie après le premier affichage.';return;}
   let session;
+  const started=performance.now();
+  enteringVR=true;
   void steps.unlock();
   try{
     enter.disabled=true;
+    xrStatus.textContent='Ouverture de la session VR…';
     session=await navigator.xr.requestSession('immersive-vr',{requiredFeatures:['local-floor']});
+    const granted=performance.now();
+    xrStatus.textContent='Connexion du rendu au casque…';
     if(settings.auto){liveLevel=Math.min(liveLevel,4);qualityTimer=lowCount=highCount=0;}
     renderer.xr.setFramebufferScaleFactor(.45+settings.resolution*.055);
     await renderer.xr.setSession(session);
@@ -1499,14 +1569,19 @@ enter.onclick=async()=>{
     refreshOptions=Array.from(session.supportedFrameRates??[]).sort((a,b)=>a-b);
     fpsGoal=Math.min(90,refreshRate);
     rawFrameMs=[];diagnostics.reset();frameSampleIndex=0;diagAt=0;contactFrames=trackedFrames=launchCount=0;lastLaunch=null;reportHadVR=true;capturedVRThisSession=false;lastVR=null;
+    const connected=performance.now();
     standingHeight=NaN;drop=0;resetPlayer();applyVisual();
+    vrStartup={started,permissionMs:granted-started,rendererMs:connected-granted,setupMs:performance.now()-connected};
     document.body.classList.add('immersive');
   }catch(error){
     if(session) await session.end().catch(()=>{});
-    enter.disabled=false;document.querySelector('#status').textContent=error.message;
+    enter.disabled=false;xrStatus.textContent=error.message;
+  }finally{
+    enteringVR=false;
   }
 };
 renderer.xr.addEventListener('sessionend',()=>{
+  vrStartup=null;
   heldItems.stop();
   cancelSphereBenchmark('session VR terminée');
   if(lastVR&&!capturedVRThisSession)saveReport('VR',true);
@@ -1672,7 +1747,7 @@ function trackHands(frame,space,dt){
     }
     else if(!menu&&h.side==='right'&&settings.mapEdit)mapLook={source,click:trigger&&!h.trigger};
     else if(!menu&&h.side==='right'&&settings.toolActive)toolLook={source,hand:h,click:trigger&&!h.trigger};
-    else if(!menu&&!settings.blasterActive&&heldSpec?.id!=='flashlight'&&heldSpec?.id!=='radio'&&(h.side==='right'||trigger&&!h.trigger))fixtureAim={source,click:trigger&&!h.trigger};
+    else if(!menu&&!settings.blasterActive&&heldSpec?.id!=='flashlight'&&heldSpec?.id!=='radio'&&(trigger&&!h.trigger||h.side==='right'&&!fixtureAim?.click))fixtureAim={source,click:trigger&&!h.trigger};
     h.trigger=trigger;
   }
 }
@@ -1751,7 +1826,7 @@ function character(frame,space,pose,dt,inputDt=dt){
   currentGravity=gravity;
   const volume=maps.waterAt(worldHead.x,worldHead.z,rig.position.y+.14,worldHead.y);
   const immersion=volume?T.MathUtils.clamp((maps.waterHeight(volume,worldHead.x,worldHead.z)-rig.position.y)/Math.max(.5,head.y),0,1):0;
-  const swimming=Boolean(volume&&immersion>.25&&!riddenVehicle);
+  const swimming=Boolean(volume&&immersion>(swimmingLast?.20:.27)&&!riddenVehicle);
   if(swimming!==swimmingLast){
     locomotion.reset();
     if(swimming){
@@ -2014,6 +2089,8 @@ async function restoreStartingMap(){
     if(mapQuery.has('map'))await maps.loadURL(mapQuery.get('map'));
     else if(mapQuery.get('exercise')==='blackwater')maps.load(blackwaterLab());
     else if(mapQuery.get('exercise')==='poolroom')maps.load(poolRoom());
+    else if(mapQuery.get('exercise')==='mining')maps.load(miningCourse());
+  else if(mapQuery.get('exercise')==='validation')maps.load(createValidationCourse());
     else if(mapQuery.get('exercise')==='entites')maps.load(entityExercise());
     else if(mapQuery.get('exercise')==='appuis')maps.load(thinSurfaceCourse());
     else if(mapQuery.get('exercise')==='boules')maps.load(sphereTestCourse());
@@ -2103,6 +2180,7 @@ function updateHeldInteractions(enabled,time){
 }
 const cueOffset=new T.Vector3(),cueRight=new T.Vector3(),cueRotation=new T.Quaternion();
 function notifyMapTrigger(event){
+  if(event.signal&&!spectator.role)creatureSimulation.signal(event.signal,0);
   diagnostics.record('map-trigger',event);
   window.dispatchEvent(new CustomEvent('gorilla-model-trigger',{detail:event}));
   const cue=event.cue;
@@ -2112,6 +2190,15 @@ function notifyMapTrigger(event){
   cueOffset.fromArray(cue.at).sub(worldHead);
   const distance=cueOffset.length();
   steps.playCue(cue.name,cue.volume,distance,cueOffset.dot(cueRight)/Math.max(.001,distance));
+}
+function contactWater(source,x,y,z,speed,time){
+  const volume=maps.waterAt(x,z,y);
+  const surface=volume?maps.waterHeight(volume,x,z):0;
+  if(waterFx.contact(source,volume,x,surface,z,speed,time,worldHead)){
+    const detail={source:typeof source==='string'?source:source.side??source.spec?.id??'prop',profile:volume.config.contactSound};
+    diagnostics.record('water-contact',detail);
+    window.dispatchEvent(new CustomEvent('gorilla-water-contact',{detail}));
+  }
 }
 
 // Une image enchaîne les entrées, la simulation locale, la réception des états distants et le rendu.
@@ -2128,6 +2215,12 @@ renderer.setAnimationLoop((time,frame)=>{
   const dt=inputDt*speed;
   const inVR=renderer.xr.isPresenting;
   const space=renderer.xr.getReferenceSpace(), pose=frame&&space&&frame.getViewerPose(space);
+  if(inVR&&pose&&vrStartup){
+    const {started,...stages}=vrStartup;
+    diagnostics.record('xr-startup',{...stages,firstTrackedFrameMs:performance.now()-started});
+    xrStatus.textContent='Session VR active';
+    vrStartup=null;
+  }
   if(inVR&&(!pose||actual>TRACKING_GAP_SECONDS)){
     locomotion.reset();
     hasPreviousHead=false;
@@ -2165,6 +2258,11 @@ renderer.setAnimationLoop((time,frame)=>{
     queuedEntityEffects.splice(i,1);
     if(action.type==='scream')larryAudio.reaction({x:hit.x,y:hit.y+.85,z:hit.z},action);
     else if(action.type==='camera')creatureCameraEffect={start:time,end:time+action.duration*1000,action};
+    else if(action.type==='message'){
+      showGameHint(action.text);
+      hintUntil=time+action.duration*1000;
+      window.dispatchEvent(new CustomEvent('gorilla-entity-message',{detail:{text:action.text}}));
+    }
     else if(action.type==='push'){
       reactionPush.set(worldHead.x-hit.x,0,worldHead.z-hit.z);
       if(reactionPush.lengthSq()<.001)reactionPush.set(-Math.sin(hit.yaw),0,-Math.cos(hit.yaw));
@@ -2200,7 +2298,7 @@ renderer.setAnimationLoop((time,frame)=>{
   maps.updateLights(spectating?lightView:worldHead,lightGaze);
   mapAudio.update(inputDt,spectating?lightView:worldHead,spectating?yaw:bodyYaw,settings.ambienceAudio?settings.ambienceVolume/10:0);
   const ownsReactionDoors=!spectator.role||spectator.role==='vr';
-  if(!inVR&&!spectating)for(const event of maps.checkTriggers(worldHead,ownsReactionDoors)){
+  if(!spectating)for(const event of maps.checkTriggers(worldHead,ownsReactionDoors)){
     notifyMapTrigger(event);
     if(event.message||event.phase==='enter')showGameHint(event.message??'Déclencheur · '+event.part);
     if(event.portal&&!spectator.role&&!portalInProgress&&time>=portalCooldown){
@@ -2238,11 +2336,47 @@ renderer.setAnimationLoop((time,frame)=>{
   const simulatesObjects=!remoteWorld&&settings.objects;
   if(simulatesObjects){
     const physicsStart=performance.now();
-    solveObjects(objects,arena.boxes,dt,9.81*settings.gravity/5,.12+settings.bounce*.064,surfaceAt,mapAudio.impact);
+    if(maps.hasPropWater)for(const body of objects){
+      if(body.owner||body.frozen)continue;
+      const {x,y,z}=body.mesh.position;
+      const water=maps.propWaterAt(x,z,y-body.radius,y+body.radius);
+      if(!water)continue;
+      const gravity=9.81*settings.gravity/5*(body.spec?.physics?.gravity??1)*(surfaceAt(body.mesh.position)?.gravity??1);
+      applyPropWater(body,water,dt,gravity,maps.waterHeight(water,x,z));
+    }
+    solveObjects(objects,arena.boxes,dt,9.81*settings.gravity/5,.12+settings.bounce*.064,surfaceAt,mapAudio.impact,!spectator.role?maps.queueTerrainImpact:undefined);
     physicsCpuMs=performance.now()-physicsStart;
 
   }
-  if(inVR&&!menu&&spectator.role!=='pc')for(const hand of hands)touchFixture(hand);
+  if(!spectator.role)maps.updateDigging(time,worldHead,spawnMinedOre);
+  if(maps.hasWater&&!spectating){
+    const seconds=time/1000;
+    contactWater('player',worldHead.x,rig.position.y+.16,worldHead.z,velocity.length(),seconds);
+    if(inVR)for(const hand of hands){
+      if(!hand.valid){
+        waterHandPoints.delete(hand);
+        waterFx.contact(hand,null,0,0,0,0,seconds);
+        continue;
+      }
+      const current=hand.mesh.position;
+      let previous=waterHandPoints.get(hand);
+      if(!previous){previous=current.clone();waterHandPoints.set(hand,previous);}
+      contactWater(hand,current.x,current.y,current.z,Math.min(10,current.distanceTo(previous)/inputDt),seconds);
+      previous.copy(current);
+    }
+    if(simulatesObjects)for(const body of objects){
+      if(body.frozen)continue;
+      const {x,y,z}=body.mesh.position;
+      contactWater(body,x,y-body.radius,z,body.velocity.length(),seconds);
+    }
+  }
+  waterFx.update(inputDt);
+  if(inVR)for(const hand of hands){
+    const active=!menu&&!settings.mapEdit&&spectator.role!=='pc';
+    const event=maps.touchReaction(hand,ownsReactionDoors,active&&hand.valid&&!hand.held&&!hand.remoteHeld);
+    if(event)dispatchControl(event,hand);
+    if(active)touchFixture(hand);
+  }
   arena.probe.rotation.y+=dt*.29;
   updateFps(Math.min(.3,actual),inVR);
   panel.mesh.visible=inVR&&menu;
@@ -2257,19 +2391,15 @@ renderer.setAnimationLoop((time,frame)=>{
     if(actions.delete('KeyG')){change('toolActive',1);if(settings.toolActive)showGameHint('Outil · '+toolModes[settings.toolMode-1]);}
     if(actions.delete('KeyT'))change('toolMode',1);
     const interact=actions.delete('KeyE');
+    if(terminalWheel){
+      if(!settings.toolActive)useDecorReaction(raySource,forward,desktopActor,ownsReactionDoors,terminalWheel);
+      terminalWheel=0;
+    }
     if(settings.toolActive)useToolRay(raySource,forward,interact,null);
     else if(interact){
       const hosting=spectator.role==='vr';
       const request=spectator.guestActive?id=>spectator.sendAction({type:'hinge',objectId:id}):null;
-      const reaction=riddenVehicle?null:maps.interactReaction(raySource,forward,ownsReactionDoors,desktopActor.held,
-        spectator.role?null:(body,position,rotation)=>{
-          release(desktopActor,false);
-          body.mesh.position.copy(position);
-          body.mesh.quaternion.copy(rotation);
-          body.frozen=true;
-        });
-      if(reaction){if(reaction.notice)showGameHint(reaction.notice);notifyMapTrigger(reaction);}
-      else {
+      if(!useDecorReaction(raySource,forward,desktopActor,ownsReactionDoors)&&!useCreature(raySource,forward,desktopActor)){
         const door=riddenVehicle?false:maps.interactHinge(raySource,forward,ownsReactionDoors,request,hosting);
         if(door)showGameHint(door);
         else if(!grabFlat(raySource,forward))fixtureRay(raySource,forward,true);

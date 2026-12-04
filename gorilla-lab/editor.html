@@ -534,6 +534,10 @@
             <label>Pinceau<select id="terrain-brush"><option value="raise">Monter</option><option value="lower">Creuser</option><option value="smooth">Lisser</option><option value="flatten">Aplanir</option></select></label>
             <label>Rayon (m)<input id="brush-radius" value="3" type="number" min=".4" max="20" step=".2"></label>
             <label>Force par passage<input id="brush-strength" value=".6" type="number" min=".05" max="4" step=".05"></label>
+            <label><input id="terrain-diggable" type="checkbox"> Creusable en jeu</label>
+            <label>Minerai du sol<select id="terrain-ore"><option value="">Aucun</option></select></label>
+            <label>Réserve (éclats)<input id="terrain-ore-yield" type="number" min="1" max="24" value="6"></label>
+            <label>Reconstitution sans joueur (s, 0 = rechargement seulement)<input id="terrain-dig-reset" type="number" min="0" max="3600" value="60"></label>
             <button id="terrain-reset">Effacer le sculpt</button>
           </div>
           <h3>Raccord de relief</h3>

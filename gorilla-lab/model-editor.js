@@ -1,5 +1,6 @@
 import {openEntitySculptor} from './entity-sculptor.js';
 import {actionSounds,normalizePartReaction} from './model-pack.js';
+import {normalizeDeposit,ores} from './mining.js';
 import * as T from 'three';
 import {effectChannels,normalizeModelEffect,setModelEffectTime} from './model-effect.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
@@ -290,6 +291,11 @@ function updateInspector(){
     if(document.activeElement!==$('model-name'))$('model-name').value=model.name;
     $('model-kind').value=model.kind||'prop';
     $('model-kind').disabled=model.kind==='avatar';
+    $('model-mining').hidden=model.kind!=='structure';
+    $('model-ore').value=model.mining?.ore??'';
+    $('model-ore-reserve').value=model.mining?.reserve??6;
+    $('model-ore-strikes').value=model.mining?.strikesPerDrop??2;
+    $('model-ore-reserve').disabled=$('model-ore-strikes').disabled=!model.mining;
     $('in-game').disabled=model.kind==='avatar';
     const physics=modelPhysics(model);
     for(const key of ['gravity','bounce'])if(document.activeElement!==$('model-'+key))$('model-'+key).value=physics[key];
@@ -446,7 +452,7 @@ function stopHingePreview(){
   cancelAnimationFrame(hingeFrame);hingeFrame=0;$('hinge-preview').value=0;
   $('hinge-play').textContent='Lire';
 }
-const reactionFields=['phase','door','doorState','doorDelay','receiver','light','lightState','lightColor','sound','soundVolume'];
+const reactionFields=['phase','mode','terminal','key','pages','signal','cooldown','messageOn','messageOff','door','doorState','doorDelay','receiver','light','lightState','lightColor','sound','soundVolume'];
 function updateReactionInspector(){
   const model=currentModel(),part=currentPart();
   const eligible=part&&model.kind==='structure'&&(part.zone!=='trigger'||model.partCollisions&&model.properties.collidable);
@@ -461,9 +467,15 @@ function updateReactionInspector(){
     setOptions($('reaction-'+id),[['','Aucun'],...entries],selected<0?'':String(selected));
   };
   setOptions($('reaction-phase'),part.zone==='trigger'?[['enter','Entrée dans la zone'],['exit','Sortie de la zone']]:
-    [['use','Interaction avec E']],reaction.phase??(part.zone==='trigger'?'enter':'use'));
+    [['use','Interaction']],reaction.phase??(part.zone==='trigger'?'enter':'use'));
   options('door',value=>Boolean(value.hinge));
   options('light',value=>value.zone!=='trigger');
+  options('terminal',value=>value.zone!=='trigger'&&value.reaction?.mode==='terminal');
+  $('reaction-terminal-label').hidden=!['key','dial'].includes(reaction.mode);
+  $('reaction-key-label').hidden=reaction.mode!=='key';
+  $('reaction-pages-label').hidden=reaction.mode!=='terminal';
+  $('reaction-key').value=reaction.key??'';
+  $('reaction-pages').value=reaction.pages?.join('\n')??'';
   setOptions($('reaction-sound'),[['','Aucun'],...Object.entries(actionSounds)],reaction.sound??'');
   $('reaction-doorState').querySelector('[value=hold]').hidden=part.zone!=='trigger';
   $('reaction-doorState').value=reaction.doorState??'open';
@@ -472,6 +484,12 @@ function updateReactionInspector(){
   $('reaction-lightColor').value=reaction.lightColor??'#ffbd54';
   $('reaction-soundVolume').value=reaction.soundVolume??.6;
   $('reaction-receiver').disabled=part.zone==='trigger';
+  for(const key of ['mode','cooldown','messageOn','messageOff'])$('reaction-'+key).disabled=part.zone==='trigger';
+  $('reaction-mode').value=reaction.mode??'';
+  $('reaction-signal').value=reaction.signal??'';
+  $('reaction-cooldown').value=reaction.cooldown??.35;
+  $('reaction-messageOn').value=reaction.messageOn??'';
+  $('reaction-messageOff').value=reaction.messageOff??'';
   $('reaction-receiver').value=reaction.receiver??'';
 }
 for(const field of reactionFields)$('reaction-'+field).onchange=()=>{
@@ -479,7 +497,7 @@ for(const field of reactionFields)$('reaction-'+field).onchange=()=>{
   if(!part||model.kind!=='structure')return;
   remember();
   const value=Object.fromEntries(reactionFields.map(key=>[key,$('reaction-'+key).value]));
-  for(const key of ['door','light']){
+  for(const key of ['door','light','terminal']){
     if(value[key]==='')continue;
     const target=model.parts[Number(value[key])];
     if(!target){value[key]='';continue;}
@@ -488,10 +506,12 @@ for(const field of reactionFields)$('reaction-'+field).onchange=()=>{
   }
   value.soundVolume=$('reaction-soundVolume').valueAsNumber;
   value.doorDelay=$('reaction-doorDelay').valueAsNumber;
+  value.cooldown=$('reaction-cooldown').valueAsNumber;
   const reaction=normalizePartReaction(value,part.zone);
   if(reaction)part.reaction=reaction;
   else delete part.reaction;
   markDirty();
+  updateReactionInspector();
 };
 function updateHingeInspector(){
   const part=currentPart(),model=currentModel(),hinge=model?.kind==='structure'&&part?.zone!=='trigger'?part?.hinge:null;
@@ -1081,7 +1101,7 @@ function importBuiltinAsset(assetId,open=false){
   if(!source)return status('Asset intégré introuvable.',true);
   if(pack.models.length>=modelLimits.models)return status('Limite de '+modelLimits.models+' modèles atteinte.',true);
   remember();
-  const model=structuredClone(source);model.id=newModelId();
+  const {models:[model]}=normalizeModelPack({version:1,models:[{...source,id:newModelId()}]});
   if(pack.models.some(entry=>entry.name===model.name))model.name=(model.name+' · copie').slice(0,48);
   pack.models.push(model);modelId=model.id;partIndex=0;multi.clear();
   markDirty();refreshModel();
@@ -1415,6 +1435,18 @@ for(const key of ['center','size'])for(let i=0;i<3;i++){
   };
   input.onchange=updateHitboxControls;
 }
+$('model-ore').append(...Object.entries(ores).map(([id,ore])=>new Option(ore.name,id)));
+for(const id of ['model-ore','model-ore-reserve','model-ore-strikes'])$(id).onchange=()=>{
+  const model=currentModel();
+  if(model?.kind!=='structure')return;
+  remember();
+  const ore=$('model-ore').value;
+  const mining=normalizeDeposit({ore,reserve:$('model-ore-reserve').valueAsNumber,
+    strikesPerDrop:id==='model-ore'?undefined:$('model-ore-strikes').valueAsNumber});
+  if(mining)model.mining=mining;
+  else delete model.mining;
+  markDirty();updateInspector();
+};
 $('model-kind').onchange=event=>{
   if(!currentModel()||currentModel().kind==='avatar')return;beforeChange(event.target);
   currentModel().kind=event.target.value;markDirty();updateInspector();updatePreview();

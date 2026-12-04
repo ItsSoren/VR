@@ -9,7 +9,7 @@ const sections=[
     ['color','Couleur de surface'],['deep','Couleur profonde'],['opacity','Opacité',.1,1,.01],
     ['waves','Force des vagues',0,1,.01],['waveHeight','Hauteur des vagues (m)',0,.55,.005],
     ['speed','Vitesse de l’animation',0,4,.05],['wavelength','Longueur d’onde (m)',.25,18,.05],
-    ['direction','Direction des vagues et du courant (°)',-360,360,1],['reflection','Intensité des reflets',0,1,.01],
+    ['direction','Direction des vagues (°)',-360,360,1],['reflection','Intensité des reflets',0,1,.01],
     ['surfaceScale','Taille du motif (m)',.1,50,.05],['surfaceMix','Intensité du motif',0,1,.05],
   ]],
   ['Vision sous l’eau',[
@@ -17,7 +17,13 @@ const sections=[
   ]],
   ['Nage',[
     ['density','Flottabilité',0,2,.05],['drag','Résistance de l’eau',.05,10,.05],
-    ['propulsion','Puissance des mouvements',0,4,.05],['current','Courant (m/s)',-3,3,.05],
+    ['propulsion','Puissance des mouvements',0,4,.05],['current','Courant horizontal (m/s)',-3,3,.05],
+    ['currentDirection','Direction du courant (°)',-360,360,1],
+    ['verticalCurrent','Courant vertical (m/s)',-3,3,.05],
+  ]],
+  ['Effets au contact',[
+    ['contactParticles','Intensité des éclaboussures',0,2,.05],
+    ['contactVolume','Volume des éclaboussures',0,1,.05],
   ]],
 ];
 const transforms=new Set(['w','h','d','yaw']);
@@ -42,7 +48,14 @@ export function createWaterEditor({container,current,place,preview,remember,sync
   const texture=make('input'),textureLabel=make('label','Importer une texture de surface');
   texture.type='file';texture.accept='image/png,image/jpeg,image/webp';textureLabel.append(texture);
   const removeTexture=make('button','Retirer la texture de surface');
+  const props=make('input');props.type='checkbox';
+  const propsLabel=make('label','Le courant et la flottabilité affectent les objets');propsLabel.prepend(props);
   const ceiling=make('input');ceiling.type='checkbox';
+  const contactSound=make('select'),contactSoundLabel=make('label','Son au contact');
+  contactSound.dataset.water='contactSound';
+  contactSound.append(new Option('Piscine','pool'),new Option('Ruisseau','stream'),
+    new Option('Eau profonde','heavy'),new Option('Silencieux','none'));
+  contactSoundLabel.append(contactSound);
   for(const [i,[title,settings]] of sections.entries()){
     const section=make('details');
     section.open=i<2;
@@ -74,6 +87,8 @@ export function createWaterEditor({container,current,place,preview,remember,sync
     if(i===1){
       const label=make('label',' Reflets de dalles lumineuses');label.prepend(ceiling);section.append(label,textureLabel,removeTexture);
     }
+    if(i===3)section.append(propsLabel);
+    if(title==='Effets au contact')section.append(contactSoundLabel);
     body.append(section);
   }
   body.append(info);container.append(actions,body);
@@ -111,16 +126,25 @@ export function createWaterEditor({container,current,place,preview,remember,sync
     if(!piece?.water?.surfaceImage)return;
     remember();delete piece.water.surfaceImage;sync();
   };
+  props.onchange=()=>{
+    const piece=current();
+    if(!piece?.water)return;
+    remember();piece.water.affectProps=props.checked;sync();
+  };
   ceiling.onchange=()=>{
     const piece=current();if(!piece?.water)return;
     remember();piece.water.ceiling=ceiling.checked;sync();
+  };
+  contactSound.onchange=()=>{
+    const piece=current();if(!piece?.water)return;
+    remember();piece.water=normalizeWater({...piece.water,contactSound:contactSound.value});sync();
   };
   function refresh(){
     const piece=current(),water=piece?.water;
     body.hidden=test.hidden=!water;
     if(!water)return;
     for(const [key,input] of fields){
-      const value=transforms.has(key)?piece[key]:water[key];
+      const value=transforms.has(key)?piece[key]:water[key]??(key==='currentDirection'?water.direction:0);
       input.value=value;
       if(advancedWaterLimits[key]){
         const [min,max]=water.advanced?advancedWaterLimits[key]:normalLimits.get(key);
@@ -128,6 +152,8 @@ export function createWaterEditor({container,current,place,preview,remember,sync
       }
     }
     advanced.checked=Boolean(water.advanced);removeTexture.disabled=!water.surfaceImage;
+    props.checked=Boolean(water.affectProps);
+    contactSound.value=water.contactSound??'pool';
     ceiling.checked=water.ceiling;
     info.textContent=triangles()+' triangles pour cette surface. La profondeur délimite la zone de nage.';
   }

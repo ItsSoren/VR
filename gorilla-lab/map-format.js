@@ -53,7 +53,7 @@ export function parseMap(input){
   return {
     format:'gorilla-lab-map',version:1,...(input.arenaBase===true?{arenaBase:true}:{}),...(input.assetLayer===true?{assetLayer:true}:{}),...(input.editableArena===true?{editableArena:true}:{}),name:text(input.name,56,'Ma map'),
     worldSize:number(input.worldSize,24,2048,240),
-    ...(input.exercise==='boules'?{exercise:'boules'}:{}),
+    ...(['boules','mining','validation'].includes(input.exercise)?{exercise:input.exercise}:{}),
     ...(environment?{environment}:{}),
     ...(traffic.length?{traffic}:{}),...(entities.length?{entities}:{}),
     ...(soundZones.length?{soundZones}:{}),...(soundAssets.length?{soundAssets}:{}),

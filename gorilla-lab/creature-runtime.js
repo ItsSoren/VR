@@ -67,17 +67,48 @@ function createEntityQueries(){
 }
 
 export function createEntitySimulation(onCapture=()=>{}){
+  const signals=new Map(),interactions=new Map();
   const entities=[],protectedPlayers=new Map(),footsteps=new Map(),query=createEntityQueries();
   const eyes=new T.Vector3(),target=new T.Vector3(),direction=new T.Vector3(),next=new T.Vector3();
   const contacts=createSculptContactQueries(),contactPoint=new T.Vector3();
+  const interactionRay=new T.Ray(),interactionCenter=new T.Vector3(),interactionHit=new T.Vector3();
+  const interactionTarget=new T.Sphere(interactionCenter);
   const navigation=createCreatureNavigation(query);
   let accumulator=0,time=0,pathBudget=0;
   function set(definitions){
-    entities.length=0;protectedPlayers.clear();footsteps.clear();accumulator=time=0;
+    entities.length=0;signals.clear();interactions.clear();protectedPlayers.clear();footsteps.clear();accumulator=time=0;
     for(const p of definitions)entities.push({id:p.id,definition:p,x:p.x,y:p.y,z:p.z,yaw:p.yaw*Math.PI/180,
       contactRig:p.sculpt?.contacts?.length?sculptBones(p.sculpt):null,
-      reactionStates:p.sculpt?.reactions?.map(()=>({inside:new Set(),nextAt:0})),
+      reactionStates:p.sculpt?.reactions?.map(()=>({inside:new Set(),seen:new Set(),nextAt:0})),
       waypoint:0,state:entityState.patrol,holdUntil:0,searchUntil:0,lookAt:0,seen:null,memory:null,caught:0,captureSeq:0,strike:null,fallSpeed:0,avoid:0,animationGroup:-1});
+  }
+  function interact(origin,direction,player,boxes){
+    if(direction.lengthSq()<1e-8)return false;
+    interactionRay.origin.copy(origin);
+    interactionRay.direction.copy(direction).normalize();
+    let nearest=null,best=Infinity;
+    for(const entity of entities){
+      if(entity.sequence||interactions.has(entity))continue;
+      const rules=entity.definition.sculpt?.reactions;
+      if(!rules?.length)continue;
+      for(const [index,rule] of rules.entries()){
+        if(rule.type!=='use'||!rule.actions.length||time<entity.reactionStates[index].nextAt||
+          !reactionInZone(rule,entity,player))continue;
+        const [x,y,z]=rule.center,c=Math.cos(entity.yaw),s=Math.sin(entity.yaw);
+        interactionCenter.set(entity.x+x*c+z*s,entity.y+y,entity.z-x*s+z*c);
+        interactionTarget.radius=Math.min(.5,rule.radius);
+        const hit=interactionRay.intersectSphere(interactionTarget,interactionHit);
+        if(!hit)continue;
+        const distance=interactionRay.origin.distanceTo(hit);
+        if(distance>=best)continue;
+        interactionRay.closestPointToPoint(interactionCenter,interactionHit);
+        if(query.blocked(interactionRay.origin,interactionHit,boxes))continue;
+        best=distance;nearest={entity,index};
+      }
+    }
+    if(!nearest)return false;
+    interactions.set(nearest.entity,{index:nearest.index,playerId:player.id});
+    return true;
   }
   function targetVisible(e,p,boxes,radius,peripheral){
     const horizontal=distance(e,p);
@@ -280,11 +311,18 @@ export function createEntitySimulation(onCapture=()=>{}){
       e.sequence=null;e.animationGroup=-1;
     }
     if(e.contactRig)updateContactPose(e);
+    const request=interactions.get(e);
     for(const [index,rule] of rules.entries()){
       if(!rule.actions.length)continue;
-      const state=e.reactionStates[index],inside=new Set();
+      const state=e.reactionStates[index],inside=state.seen;
+      inside.clear();
       let candidate;
-      for(const player of players){
+      if(request?.index===index&&time>=state.nextAt){
+        candidate=players.find(player=>player.id===request.playerId);
+      }else if(rule.type==='signal'){
+        const sender=signals.get(rule.channel);
+        if(sender!==undefined&&time>=state.nextAt)candidate=players.find(player=>player.id===sender);
+      }else if(rule.type!=='use')for(const player of players){
         let matches;
         if(rule.type==='contact'){
           const {side}=reactionDirection(e,player);
@@ -301,8 +339,8 @@ export function createEntitySimulation(onCapture=()=>{}){
         inside.add(player.id);
         if(!candidate&&time>=state.nextAt&&(rule.type==='proximity'||!state.inside.has(player.id)))candidate=player;
       }
-      state.inside=inside;
-      if(!candidate)continue;
+      state.seen=state.inside;state.inside=inside;
+      if(!candidate||(request&&request.index!==index))continue;
       const end=time+reactionEnd(rule);
       state.nextAt=end+rule.cooldown;
       e.sequence={rule,start:time,end};e.holdUntil=end;
@@ -417,7 +455,9 @@ export function createEntitySimulation(onCapture=()=>{}){
       else e.yaw+=.6*tick;
     }else move(e,point,boxes,d.speed);
   }
-  return {set,poses:entities,update(dt,players,boxes){
+  return {set,poses:entities,interact,signal(channel,playerId){
+    if(channel&&signals.size<32)signals.set(channel,playerId);
+  },update(dt,players,boxes){
     accumulator=Math.min(accumulator+dt,tick*3);
     while(accumulator>=tick){
       accumulator-=tick;time+=tick;pathBudget=2;
@@ -430,6 +470,8 @@ export function createEntitySimulation(onCapture=()=>{}){
         animate(e,Math.hypot(e.x-x,e.z-z)>.002);
         if(e.contactRig||e.definition.sculpt?.reactions?.length)e.animationTime=time-(e.animationSince??0);
       }
+      signals.clear();
+      interactions.clear();
     }
   }};
 }

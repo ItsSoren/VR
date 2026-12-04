@@ -6,7 +6,8 @@ export const waterPresets={
   agitée:{waves:.92,waveHeight:.17,speed:1.8,reflection:.72},
 };
 export const advancedWaterLimits={waveHeight:[0,3],speed:[0,12],wavelength:[.12,64],
-  detail:[0,96],clarity:[.25,300],density:[0,4],drag:[.02,25],propulsion:[0,10],current:[-8,8]};
+  detail:[0,96],clarity:[.25,300],density:[0,4],drag:[.02,25],propulsion:[0,10],current:[-8,8],verticalCurrent:[-8,8]};
+export const waterContactSounds=['pool','stream','heavy','none'];
 const number=(value,min,max,fallback)=>Number.isFinite(value)?Math.max(min,Math.min(max,value)):fallback;
 const color=(value,fallback)=>typeof value==='string'&&/^#[a-f0-9]{6}$/i.test(value)?value:fallback;
 export function normalizeWater(raw){
@@ -20,11 +21,16 @@ export function normalizeWater(raw){
     bend:number(raw.bend,-.85,.85,0),detail:Math.round(number(raw.detail,...advancedWaterLimits.detail,0)),
     density:number(raw.density,...advancedWaterLimits.density,1),drag:number(raw.drag,...advancedWaterLimits.drag,2.8),
     propulsion:number(raw.propulsion,...advancedWaterLimits.propulsion,1),current:number(raw.current,...advancedWaterLimits.current,0),
+    ...(Number.isFinite(raw.currentDirection)?{currentDirection:number(raw.currentDirection,-360,360,0)}:{}),
+    ...(raw.verticalCurrent?{verticalCurrent:number(raw.verticalCurrent,...advancedWaterLimits.verticalCurrent,0)}:{}),
+    ...(raw.affectProps===true?{affectProps:true}:{}),
     ceiling:raw.ceiling===true,
     ...(raw.advanced===true?{advanced:true}:{}),
     ...(typeof raw.surfaceImage==='string'&&raw.surfaceImage.length<=850_000&&
       /^data:image\/(?:png|jpeg|webp);base64,[a-z0-9+/=\r\n]+$/i.test(raw.surfaceImage)?{surfaceImage:raw.surfaceImage}:{}),
     surfaceScale:number(raw.surfaceScale,.1,50,2),surfaceMix:number(raw.surfaceMix,0,1,.55),
+    contactParticles:number(raw.contactParticles,0,2,.8),contactVolume:number(raw.contactVolume,0,1,.6),
+    contactSound:waterContactSounds.includes(raw.contactSound)?raw.contactSound:'pool',
   };
 }
 
@@ -65,7 +71,8 @@ export function waterSurfaceHeight(volume,x,z,time=0){
 
 export function waterVolume(piece){
   const angle=piece.yaw*Math.PI/180;
-  const localHeading=piece.water.direction*Math.PI/180,heading=angle+localHeading;
+  const localHeading=piece.water.direction*Math.PI/180;
+  const heading=angle+(piece.water.currentDirection??piece.water.direction)*Math.PI/180;
   const [columns,rows]=waterGrid(piece),scale=waveTau/piece.water.wavelength;
   return {piece,config:piece.water,top:piece.y+piece.h*.5,bottom:piece.y-piece.h*.5,
     amplitude:waveAmplitude(piece),columns,rows,phaseX:Math.sin(localHeading)*scale,phaseZ:Math.cos(localHeading)*scale,
@@ -88,12 +95,25 @@ export function waterAt(volumes,x,z,low,high=low,time=0){
 }
 
 export function applyWaterMotion(velocity,volume,immersion,dt,gravity){
-  const {density,drag,current}=volume.config;
+  const {density,drag,current,verticalCurrent=0}=volume.config;
   // Effective average density, with lift proportional to the submerged body.
   const retain=Math.exp(-drag*immersion*dt);
   velocity.x=velocity.x*retain+volume.flowX*current*(1-retain);
   velocity.z=velocity.z*retain+volume.flowZ*current*(1-retain);
-  velocity.y=(velocity.y+gravity*(density*1.45*immersion-1)*dt)*retain;
+  velocity.y=(velocity.y+gravity*(density*1.45*immersion-1)*dt)*retain+verticalCurrent*(1-retain);
+}
+
+export function applyPropWater(body,volume,seconds,gravity,surface){
+  const radius=Math.max(.035,body.radius);
+  const fraction=T.MathUtils.clamp((surface-body.mesh.position.y+radius)/(2*radius),0,1);
+  if(!fraction)return false;
+  const {current,verticalCurrent,density}=volume.config;
+  if(body.sleeping&&!current&&!verticalCurrent&&density*fraction<.7)return false;
+  applyWaterMotion(body.velocity,volume,fraction,seconds,gravity);
+  // The object solver applies gravity after the fluid changes velocity.
+  body.velocity.y+=gravity*seconds;
+  body.sleeping=false;
+  return true;
 }
 
 export function makeWaterMesh(piece,textures){

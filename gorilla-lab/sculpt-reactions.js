@@ -1,3 +1,4 @@
+import {normalizeInteractionChannel} from './interaction-channel.js';
 import {sculptSlotName,sculptStates} from './sculpt-motion.js';
 
 const bounded=(value,min,max,fallback=0)=>Number.isFinite(value)?Math.min(max,Math.max(min,value)):fallback;
@@ -5,14 +6,14 @@ export const maxReactions=8,maxReactionActions=8;
 export const reactionDirections={
   any:'Tous',front:'Avant',back:'Arrière',left:'Gauche',right:'Droite',
 };
-export const reactionTypes={proximity:'Proximité',contact:'Contact',enter:'Entrée dans une zone'};
-export const reactionActions={animation:'Animation',scream:'Cri',camera:'Caméra',push:'Impulsion'};
+export const reactionTypes={proximity:'Proximité',contact:'Contact',enter:'Entrée dans une zone',signal:'Signal d’un bouton / terminal',use:'Interaction directe (E / VR)'};
+export const reactionActions={animation:'Animation',scream:'Cri',camera:'Caméra',push:'Impulsion',message:'Message'};
 
 export function normalizeSculptReactions(raw,data){
   if(!Array.isArray(raw))return [];
   return raw.slice(0,maxReactions).filter(rule=>Object.hasOwn(reactionTypes,rule?.type)).map((rule,i)=>({
     name:typeof rule.name==='string'&&rule.name.trim()?rule.name.trim().slice(0,40):'Réaction '+(i+1),
-    type:rule.type,direction:Object.hasOwn(reactionDirections,rule.direction)?rule.direction:'any',
+    type:rule.type,...(rule.type==='signal'?{channel:normalizeInteractionChannel(rule.channel)}:{}),direction:Object.hasOwn(reactionDirections,rule.direction)?rule.direction:'any',
     radius:bounded(rule.radius,.05,30,1.5),height:bounded(rule.height,.1,20,2.4),
     center:[0,1,2].map(axis=>bounded(rule.center?.[axis],-20,20,axis===1?1.1:0)),
     contact:Number.isInteger(rule.contact)&&data.contacts?.[rule.contact]?rule.contact:-1,
@@ -25,6 +26,8 @@ export function normalizeSculptReactions(raw,data){
           case 'animation':return {...base,slot:Number.isInteger(action.slot)&&sculptSlotName(data,action.slot)?action.slot:3};
           case 'scream':return {...base,volume:bounded(action.volume,0,1,.75),sound:action.sound==='growl'?'growl':'scream'};
           case 'camera':return {...base,shake:bounded(action.shake,0,1,.35),vr:bounded(action.vr,0,1)};
+          case 'message':return {...base,duration:bounded(action.duration,.05,20,3),
+            text:typeof action.text==='string'?action.text.trim().slice(0,120):''};
           case 'push':return {...base,speed:bounded(action.speed,0,14,4),lift:bounded(action.lift,0,8,1)};
         }
       }).sort((a,b)=>a.at-b.at),

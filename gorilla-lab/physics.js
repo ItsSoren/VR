@@ -428,13 +428,20 @@ export function palmContact(from,to,rotation,boxes,out,hitNormal,shape=palmHull,
   return null;
 }
 
-export function placeObject(body,boxes){
+const kinematicContactVelocity=new T.Vector3(),kinematicContactLever=new T.Vector3();
+export function placeObject(body,boxes,onTerrainImpact,linear,angular){
   for(let pass=0;pass<4;pass++){
     let moved=false;
     for(const box of boxes){
       if(!nearBox(body.mesh.position,body.radius,box))continue;
-      const depth=shapeContact(body,box,normal);
+      const depth=shapeContact(body,box,normal,onTerrainImpact&&box.oreNode?contact:undefined);
       if(depth<=1e-6)continue;
+      if(onTerrainImpact&&(box.heightfield||box.oreNode)){
+        kinematicContactLever.subVectors(contact,body.mesh.position);
+        kinematicContactVelocity.crossVectors(angular,kinematicContactLever).add(linear);
+        const speed=-normal.dot(kinematicContactVelocity);
+        if(speed>2)onTerrainImpact(body,box,contact,speed);
+      }
       body.mesh.position.addScaledVector(normal,depth);
       moved=true;
     }
@@ -444,13 +451,14 @@ export function placeObject(body,boxes){
 
 const kinematicStart=new T.Vector3(), kinematicStep=new T.Vector3(), kinematicSpin=new T.Vector3();
 const kinematicRotation=new T.Quaternion(), turn=new T.Quaternion(), turnStep=new T.Quaternion();
+const kinematicLinearVelocity=new T.Vector3(),kinematicAngularVelocity=new T.Vector3();
 function rotationDelta(from,to,out){
   out.copy(from).invert().premultiply(to).normalize();
   if(out.w<0)out.set(-out.x,-out.y,-out.z,-out.w);
   return 2*Math.atan2(Math.hypot(out.x,out.y,out.z),out.w);
 }
 
-export function moveKinematic(body,targetPosition,targetRotation,boxes,dt){
+export function moveKinematic(body,targetPosition,targetRotation,boxes,dt,onTerrainImpact){
   const {mesh,shape}=body;
   kinematicStart.copy(mesh.position);
   kinematicRotation.copy(mesh.quaternion);
@@ -464,14 +472,18 @@ export function moveKinematic(body,targetPosition,targetRotation,boxes,dt){
   kinematicSpin.set(turn.x,turn.y,turn.z).normalize();
   turnStep.setFromAxisAngle(kinematicSpin,radiansPerStep);
   kinematicStep.multiplyScalar(fraction/count);
+  const elapsed=Math.max(.006,dt||0);
+  if(onTerrainImpact){
+    kinematicLinearVelocity.copy(kinematicStep).multiplyScalar(count/elapsed);
+    kinematicAngularVelocity.copy(kinematicSpin).multiplyScalar(angle*fraction/elapsed);
+  }
   // Apply each successive controller increment from the last valid pose, preserving
   // motion along the surface when another component of the motion is blocked.
   for(let i=0;i<count;i++){
     mesh.position.add(kinematicStep);
     mesh.quaternion.premultiply(turnStep).normalize();
-    placeObject(body,boxes);
+    placeObject(body,boxes,onTerrainImpact,kinematicLinearVelocity,kinematicAngularVelocity);
   }
-  const elapsed=Math.max(.006,dt||0);
   body.velocity.lerp(kinematicStep.subVectors(mesh.position,kinematicStart).divideScalar(elapsed).clampLength(0,23),.52);
   const movedAngle=rotationDelta(kinematicRotation,mesh.quaternion,turn);
   kinematicSpin.set(turn.x,turn.y,turn.z).normalize().multiplyScalar(Math.min(24,movedAngle/elapsed));
@@ -583,7 +595,7 @@ function frictionOf(body){
   return body.friction??body.spec?.friction??.78;
 }
 
-function resolveContact(a,b,box,depth,rebound,onImpact){
+function resolveContact(a,b,box,depth,rebound,onImpact,onTerrainImpact){
   const {body}=a;
   const other=b?.body;
   const friction=other?Math.sqrt(frictionOf(body)*frictionOf(other)):Math.min(frictionOf(body),box.friction??.78);
@@ -593,6 +605,7 @@ function resolveContact(a,b,box,depth,rebound,onImpact){
   const inwardSpeed=relativeVelocity.dot(normal);
   let changed=false;
   if(inwardSpeed<-1e-5){
+    if((box?.heightfield||box?.oreNode)&&inwardSpeed<-2)onTerrainImpact?.(body,box,contact,-inwardSpeed);
     if(box?.sound&&-inwardSpeed>=box.sound.minImpact)onImpact?.(body,box.sound,contact,-inwardSpeed);
     const bounce=inwardSpeed<-.8?T.MathUtils.clamp(rebound*(box?.bounce??1)*(body.spec?.physics?.bounce??1)*(other?.spec?.physics?.bounce??1),0,.98):0;
     const impulse=-inwardSpeed*(1+bounce)/(impulseResponse(a,leverA,normal)+impulseResponse(b,leverB,normal));
@@ -690,7 +703,7 @@ function sweptBounds(body,dt,gravity){
 }
 function surfaceAtGravity(body){return body.sweepGravity??1;}
 
-export function solveObjects(objects,boxes,dt,gravity,rebound,surfaceAt,onImpact) {
+export function solveObjects(objects,boxes,dt,gravity,rebound,surfaceAt,onImpact,onTerrainImpact) {
   Object.assign(objectPhysicsStats,{substeps:0,active:0,free:0,sleeping:0});
   if(!Number.isFinite(dt)||dt<=0)return;
   const states=[], free=[], arena=boxes.map(box=>({box,bounds:boundsFor(box)}));
@@ -742,7 +755,7 @@ export function solveObjects(objects,boxes,dt,gravity,rebound,surfaceAt,onImpact
         for(const {box,bounds} of arena){
           if(!overlapsArena(state.bounds,box,bounds))continue;
           const depth=shapeContact(state.body,box,normal,contact);
-          if(depth>0)changed=resolveContact(state,null,box,depth,rebound,onImpact)||changed;
+          if(depth>0)changed=resolveContact(state,null,box,depth,rebound,onImpact,onTerrainImpact)||changed;
         }
       }
       for(const state of states){state.sweepStart=state.bounds.min.x;state.sweepEnd=state.bounds.max.x;}

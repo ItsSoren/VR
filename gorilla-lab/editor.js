@@ -1,6 +1,9 @@
 import {normalizeWater,makeWaterMesh,waterVolume,waterAt,createWaterVision} from './water.js';
+import {ores} from './mining.js';
 import {createWaterEditor} from './water-editor.js';
 import {poolRoom} from './pool-room.js';
+import {miningCourse} from './mining-course.js';
+import {createValidationCourse} from './validation-course.js';
 import {surfaceNormalImage} from './surface-normal-map.js';
 import {createMapTextureCache} from './map-textures.js';
 import {blackwaterLab} from './blackwater-lab.js';
@@ -38,7 +41,7 @@ const uvFields=['uvScale','uvRotation','uvOffsetX','uvOffsetY'];
 const toolButtons = [...document.querySelectorAll('.tool')];
 const exercise=new URLSearchParams(location.search).get('exercise');
 const entityDemo=exercise==='entites';
-const draftKey=exercise==='poolroom'?'gorilla-lab-poolroom-draft':exercise==='blackwater'?'gorilla-lab-blackwater-draft':entityDemo?'gorilla-lab-entity-exercise-draft':'gorilla-lab-editor-draft';
+const draftKey=exercise==='validation'?'gorilla-lab-validation-draft':exercise==='mining'?'gorilla-lab-mining-draft':exercise==='poolroom'?'gorilla-lab-poolroom-draft':exercise==='blackwater'?'gorilla-lab-blackwater-draft':entityDemo?'gorilla-lab-entity-exercise-draft':'gorilla-lab-editor-draft';
 const modelPack = readModelPack(localStorage);
 const builtinModelLibrary=createBuiltinModelTemplates();
 const modelLibrary=[...new Map([...builtinModelLibrary,...modelPack.models.filter(model=>model.kind!=='avatar')].map(model=>[model.id,model])).values()].filter(model=>model.parts.length);
@@ -1206,6 +1209,13 @@ function updateInspector() {
   $('terrain-controls').hidden=$('terrain-props').hidden=$('terrain-texture-density-fields').hidden=!terrain;
   $('texture-scale-label').hidden=Boolean(terrain);
   if(terrain){
+    $('terrain-diggable').checked=Boolean(terrain.diggable);
+    $('terrain-dig-reset').disabled=!terrain.diggable;
+    $('terrain-dig-reset').value=terrain.digResetSeconds??60;
+    $('terrain-ore').disabled=!terrain.diggable;
+    $('terrain-ore').value=terrain.ore??'';
+    $('terrain-ore-yield').disabled=!terrain.ore;
+    $('terrain-ore-yield').value=terrain.oreYield??6;
     $('terrain-triangulation').value=terrain.triangulation??'regular';
     $('terrain-projection').value=terrain.projection??'flat';
     for(const key of terrainFields)$('terrain-'+key).value=terrain[key]??0;
@@ -2463,6 +2473,16 @@ for(const key of ['x','z','radius','blend'])$('terrain-relief-'+key).onchange=ev
   const piece=current(),value=event.target.valueAsNumber;
   if(piece?.terrain?.reliefArea&&Number.isFinite(value))changeReliefArea({...piece.terrain.reliefArea,[key]:value});
 };
+$('terrain-ore').append(...Object.entries(ores).map(([id,ore])=>new Option(ore.name,id)));
+for(const id of ['terrain-diggable','terrain-dig-reset','terrain-ore','terrain-ore-yield'])$(id).onchange=()=>{
+  const piece=current();
+  if(!piece?.terrain)return;
+  remember();
+  piece.terrain=normalizeTerrain({...piece.terrain,diggable:$('terrain-diggable').checked,
+    digResetSeconds:$('terrain-dig-reset').valueAsNumber,ore:$('terrain-ore').value,
+    oreYield:$('terrain-ore-yield').valueAsNumber},piece.w*piece.d);
+  sync();
+};
 $('terrain-reset').onclick=()=>{
   if(!current()?.terrain)return;
   remember();current().terrain.heights=null;sync();
@@ -2608,6 +2628,8 @@ for(const canvas of [screen,plan])canvas.addEventListener('pointermove',event=>{
 async function startEditor(){
 if(exercise==='blackwater')map=parseMap(blackwaterLab());
 if(exercise==='poolroom')map=parseMap(poolRoom());
+if(exercise==='mining')map=parseMap(miningCourse());
+if(exercise==='validation')map=parseMap(createValidationCourse());
 if(entityDemo)map=parseMap(entityExercise());
 try {
   const draft = await readLocalMap(draftKey);

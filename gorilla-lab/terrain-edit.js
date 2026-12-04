@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {normalizeOre} from './mining.js';
 import {normalizeModelPack,createModelUnitGeometry,createModelMaterial,disposeModelMaterial,modelDimensions} from './model-pack.js';
 
 export const maxTerrainDetail=512;
@@ -92,9 +93,11 @@ function readTerrainRules(value,area){
 
 export function normalizeTerrain(value = {},area=1) {
   const detail=terrainDetail(value?.detail);
-  const heights = value?.heights;
+  const heights = value?.heights,ore=normalizeOre(value?.ore);
   return {
     detail,
+    ...(value?.diggable===true&&ore?{ore,oreYield:Math.round(bounded(value.oreYield,1,24,6))}:{}),
+    ...(value?.diggable===true?{diggable:true,digResetSeconds:Math.round(bounded(value.digResetSeconds,0,3600,60))}:{}),
     ...(['varied','irregular','staggered'].includes(value?.triangulation)?{triangulation:value.triangulation}:{}),
     ...(value?.thickness>0?{thickness:bounded(value.thickness,0,100,0)}:{}),
     seed: Math.round(bounded(value?.seed, 0, 2147483647, 1)),
@@ -350,7 +353,7 @@ function neighborHeight(grid, col, row) {
   return total / count;
 }
 
-export function sculptTerrain(piece, x, z, { mode, radius, strength, target } = {}) {
+export function sculptTerrain(piece, x, z, { mode, radius, strength, target, reuseOffsets=false, changedVertices } = {}) {
   if (!piece?.terrain || !['raise', 'lower', 'smooth', 'flatten'].includes(mode) ||
       ![x, z, radius, strength].every(Number.isFinite) || radius <= 0 || strength <= 0) return false;
 
@@ -366,7 +369,8 @@ export function sculptTerrain(piece, x, z, { mode, radius, strength, target } = 
   const z0 = Math.max(0, Math.ceil(gz - radius / dz-(layout ? .25 : 0))), z1 = Math.min(detail, Math.floor(gz + radius / dz+(layout ? .25 : 0)));
   const flat = Number.isFinite(target) ? target - piece.y : localHeight(grid, localX, localZ);
   const stride = detail + 1;
-  const offsets = grid.heights?.slice() ?? new Array(stride ** 2).fill(0);
+  const reuse=reuseOffsets&&grid.heights&&(mode==='raise'||mode==='lower');
+  const offsets = (reuse?grid.heights:grid.heights?.slice()) ?? new Array(stride ** 2).fill(0);
   let touched = false, changed = false;
 
   function stamp(col, row, weight) {
@@ -383,6 +387,8 @@ export function sculptTerrain(piece, x, z, { mode, radius, strength, target } = 
     offset = clamp(offset, -maxSculptHeight, maxSculptHeight);
     if (Math.abs(offset - previous) < 1e-7) return;
     offsets[i] = offset;
+    if(reuse)surface[i]=procedural[i]+offset;
+    changedVertices?.push(i);
     changed = true;
   }
 
@@ -540,9 +546,72 @@ export function terrainGeometry(piece) {
   return geometry;
 }
 
-export function updateTerrainGeometry(geometry, piece) {
+const terrainFaces=new WeakMap();
+function terrainVertexFaces(geometry){
+  if(terrainFaces.has(geometry))return terrainFaces.get(geometry);
+  const indices=geometry.index.array,count=geometry.attributes.position.count;
+  const offsets=new Uint32Array(count+1),faces=new Uint32Array(indices.length);
+  for(const vertex of indices)offsets[vertex+1]++;
+  for(let i=1;i<offsets.length;i++)offsets[i]+=offsets[i-1];
+  const cursor=offsets.slice();
+  for(let i=0;i<indices.length;i++)faces[cursor[indices[i]]++]=i-i%3;
+  const links={offsets,faces,indices};
+  terrainFaces.set(geometry,links);
+  return links;
+}
+
+function markTerrainRange(attribute,first,last){
+  let start=first*3,end=(last+1)*3;
+  for(const range of attribute.updateRanges){
+    start=Math.min(start,range.start);
+    end=Math.max(end,range.start+range.count);
+  }
+  attribute.clearUpdateRanges();
+  attribute.addUpdateRange(start,end-start);
+  attribute.needsUpdate=true;
+}
+
+function updateLocalTerrainGeometry(geometry,surface,vertices){
+  const {position,normal}=geometry.attributes;
+  const {offsets,faces,indices}=terrainVertexFaces(geometry);
+  const affected=new Set(),a=new T.Vector3(),b=new T.Vector3(),c=new T.Vector3();
+  const sum=new T.Vector3(),sphere=geometry.boundingSphere,bounds=geometry.boundingBox;
+  let first=Infinity,last=-1,normalFirst=Infinity,normalLast=-1;
+  for(const i of vertices){
+    position.setY(i,surface[i]);
+    first=Math.min(first,i);last=Math.max(last,i);
+    a.fromBufferAttribute(position,i);
+    if(sphere)sphere.radius=Math.max(sphere.radius,a.distanceTo(sphere.center));
+    bounds?.expandByPoint(a);
+    for(let n=offsets[i];n<offsets[i+1];n++){
+      const face=faces[n];
+      affected.add(indices[face]);affected.add(indices[face+1]);affected.add(indices[face+2]);
+    }
+  }
+  for(const vertex of affected){
+    sum.set(0,0,0);
+    for(let n=offsets[vertex];n<offsets[vertex+1];n++){
+      const face=faces[n];
+      a.fromBufferAttribute(position,indices[face]);
+      b.fromBufferAttribute(position,indices[face+1]);
+      c.fromBufferAttribute(position,indices[face+2]);
+      sum.add(c.sub(b).cross(a.sub(b)));
+    }
+    sum.normalize();
+    normal.setXYZ(vertex,sum.x,sum.y,sum.z);
+    normalFirst=Math.min(normalFirst,vertex);normalLast=Math.max(normalLast,vertex);
+  }
+  markTerrainRange(position,first,last);
+  markTerrainRange(normal,normalFirst,normalLast);
+}
+
+export function updateTerrainGeometry(geometry, piece, changedVertices) {
   const {surface}=gridFor(piece),{position}=geometry.attributes;
   const thickness=piece.terrain.thickness??0,topCount=surface.length;
+  if(!thickness&&geometry.index&&changedVertices?.length&&changedVertices.length<topCount/5){
+    updateLocalTerrainGeometry(geometry,surface,changedVertices);
+    return;
+  }
   for(let i=0;i<topCount;i++){
     position.setY(i,surface[i]);
     if(thickness)position.setY(topCount+i,surface[i]-thickness);
@@ -552,8 +621,10 @@ export function updateTerrainGeometry(geometry, piece) {
     position.setY(k,surface[a]);position.setY(k+1,surface[b]);
     position.setY(k+2,surface[a]-thickness);position.setY(k+3,surface[b]-thickness);
   });
-  position.needsUpdate=true;
   geometry.computeVertexNormals();
+  markTerrainRange(position,0,position.count-1);
+  const normal=geometry.attributes.normal;
+  markTerrainRange(normal,0,normal.count-1);
   geometry.computeBoundingSphere();
   if(geometry.boundingBox)geometry.computeBoundingBox();
 }

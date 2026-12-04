@@ -1,3 +1,5 @@
+import {createControlLabels,createTerminalScreen,terminalInput} from './terminal-runtime.js';
+import {mineableImpact,recordOreStrike} from './mining.js';
 import {makeWaterMesh,waterVolume,waterAt,waterSurfaceHeight} from './water.js';
 import {createMapLoadProfile} from './map-load-profile.js';
 import {createMapTextureCache} from './map-textures.js';
@@ -10,7 +12,7 @@ import * as T from 'three';
 import {createMapLights,mapLampMaterial} from './map-lights.js';
 import {shouldKeepArenaAsset} from './arena-map-pieces.js';
 import {tiledBox,transformUVs,decorPrimitiveGeometry,rampGeometry} from './texture-geometry.js';
-import {terrainGeometry,reducedTerrainGeometry,applyTerrainProjection,terrainCollider,terrainVegetation,terrainInstanceBoxes,disposeVegetation,sculptTerrain,normalizeTerrain,resizeTerrain} from './terrain-edit.js';
+import {terrainGeometry,updateTerrainGeometry,reducedTerrainGeometry,applyTerrainProjection,terrainCollider,terrainVegetation,terrainInstanceBoxes,disposeVegetation,sculptTerrain,normalizeTerrain,resizeTerrain} from './terrain-edit.js';
 import {applyMechanism} from './model-hinge.js';
 import {boxCollider,colliderFor} from './physics.js';
 import {createModelUnitGeometry,createModelMaterial,modelCollisionZones,modelCollisionGeometry,disposeModelMaterial,createModelPartGeometry,createModelPartMaterial,modelBounds} from './model-pack.js';
@@ -22,8 +24,9 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
   const replaceableMeshes=new Set(builtBoxes.filter(box=>box.half&&box.mesh?.isObject3D).map(box=>box.mesh));
   const group=new T.Group();scene.add(group);
   const traffic=createTraffic(scene),mapLights=createMapLights(scene);
-  const meshRows=[],hingeRows=[],mirrorRows=[],history=[],triggerRows=[];
-  const hingeById=new Map(),waters=[],waveMeshes=[];
+  const meshRows=[],hingeRows=[],mirrorRows=[],history=[],triggerRows=[],pickTargets=[];
+  const touchRows=[],touchLatch=new WeakMap();
+  const hingeById=new Map(),waters=[],propWaters=[],waveMeshes=[];
   let insideTriggers=new Set(),waterTime=0;
   const loadProfile=createMapLoadProfile({report:detail=>window.dispatchEvent(new CustomEvent('gorilla-map-load',{detail}))});
   const headsetBrowser=/OculusBrowser|Quest/i.test(globalThis.navigator?.userAgent??'');
@@ -51,6 +54,13 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
   function removeRow(row){
     group.remove(row.mesh);
     if(row.hinges){
+      for(const source of row.terminals.values())source.screen?.dispose();
+      if(row.labels){
+        row.mesh.remove(row.labels);
+        row.labels.geometry.dispose();
+        row.labels.material.map.dispose();
+        row.labels.material.dispose();
+      }
       for(const mesh of row.mesh.children){mesh.geometry.dispose();disposeModelMaterial(mesh.material);}
       return;
     }
@@ -80,7 +90,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     group.add(root);
     const bounds=modelBounds(model),center=bounds.getCenter(new T.Vector3());
     const ratio=dimensions.clone().divide(bounds.getSize(new T.Vector3()).max(new T.Vector3(.00001,.00001,.00001)));
-    const row={mesh:root,hinges:[],colliders:[],model:true,targets:new Map()};
+    const row={mesh:root,hinges:[],colliders:[],model:true,targets:new Map(),terminals:new Map(),controls:[]};
     const articulated=model.parts.some(part=>part.hinge);
     const zones=modelCollisionZones(articulated?{...model,partCollisions:true}:model,dimensions);
     if(zones===null)row.colliders.push(globalModelCollider(piece,dimensions,root));
@@ -98,7 +108,13 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
       mesh.userData.mapIndex=index;mesh.castShadow=mesh.receiveShadow=true;root.add(mesh);
       if(part.actionId)row.targets.set(part.actionId,{mesh,hinge:null,lightOn:false,
         originalEmission:mesh.material.emissive?.clone()});
-      if(part.reaction?.phase==='use')mesh.userData.reaction={row,part};
+      if(part.reaction?.phase==='use'){
+        const source={row,part,mesh};
+        mesh.userData.reaction=source;
+        const {mode}=part.reaction;
+        if(mode)row.controls.push(source);
+        if(mode==='terminal'&&part.actionId)row.terminals.set(part.actionId,source);
+      }
       if(part.zone==='trigger')mesh.userData.triggerVolume=true;
       const zone=zones?.length&&part.zone!=='pass'?zones[zoneIndex++]:null;
       let collider=null;
@@ -128,6 +144,21 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
       const parent=row.hinges.find(hinge=>hinge.group===child.group);
       if(parent){parent.children.push(child);child.mesh.userData.hingeId=parent.id;}
     }
+    const keys=row.controls.filter(({part})=>['key','dial'].includes(part.reaction.mode));
+    for(const {part} of keys){
+      const target=row.terminals.get(part.reaction.terminal);
+      if(target)target.terminalState??={active:false,page:0,line:'',submitted:''};
+    }
+    if(typeof document!=='undefined')row.labels=createControlLabels(keys);
+    if(row.labels)root.add(row.labels);
+    if(row.controls.length){
+      row.touchBounds=new T.Box3();
+      for(const {mesh} of row.controls){
+        mesh.geometry.computeBoundingBox();
+        row.touchBounds.union(mesh.geometry.boundingBox);
+      }
+      touchRows.push(row);
+    }
     moveHinges(row);
     return row;
   }
@@ -153,10 +184,8 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     }
   }
   function pickPiece(origin,direction){
-    const rowTargets=meshRows.filter(row=>row.mesh.visible);
     trace.set(origin,direction);trace.far=3.5;
-    const hit=trace.intersectObjects(rowTargets.flatMap(row=>row.hinges?row.mesh.children.filter(mesh=>!mesh.userData.triggerVolume):[row.mesh]),false)[0];
-    return hit;
+    return trace.intersectObjects(pickTargets,false).find(({object})=>object.visible&&object.parent?.visible);
   }
   function pickHinge(origin,direction){
     return hingeRows.length?hingeById.get(pickPiece(origin,direction)?.object.userData.hingeId):null;
@@ -172,13 +201,23 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
       if(light.lightOn)color.set(reaction.lightColor);
       else color.copy(light.originalEmission);
     }
-    return reaction.sound?{cue:{name:reaction.sound,volume:reaction.soundVolume,at:position.toArray()}}:door||light?.originalEmission?{}:null;
+    if(!reaction.sound&&!reaction.signal&&!door&&!light?.originalEmission)return null;
+    return {
+      ...(reaction.sound?{cue:{name:reaction.sound,volume:reaction.soundVolume,at:position.toArray()}}:{}),
+      ...(reaction.signal?{signal:reaction.signal}:{}),
+    };
   }
-  function interactReaction(origin,direction,ownsDoors,held,dock){
+  function interactReaction(origin,direction,ownsDoors,held,dock,turn){
     if(!hasUseReaction)return null;
     const hit=pickPiece(origin,direction),source=hit?.object.userData.reaction;
-    if(!source)return null;
+    if(!source||turn&&source.part.reaction.mode!=='dial')return null;
+    return activateControl(source,hit.point,ownsDoors,held,dock,turn);
+  }
+  function activateControl(source,point,ownsDoors,held,dock,turn){
+    const object=source.mesh;
     const config=source.part.reaction;
+    const now=performance.now();
+    if(config.mode&&now<(source.readyAt??0))return {phase:'use'};
     if(config.receiver){
       if(!dock)return {phase:'use',notice:'Le raccordement de la batterie se fait en solo.'};
       const socket=source.row;
@@ -186,12 +225,67 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
       if(socket.battery)return {phase:'use',notice:'Station alimentée.'};
       if(held?.spec.id!==config.receiver)return {phase:'use',notice:'Prends le module de réserve, puis vise le logement et appuie sur E.'};
       socket.battery=held;
-      hit.object.geometry.computeBoundingBox();
-      const position=hit.object.localToWorld(hit.object.geometry.boundingBox.getCenter(new T.Vector3()));
+      if(!object.geometry.boundingBox)object.geometry.computeBoundingBox();
+      const position=object.localToWorld(object.geometry.boundingBox.getCenter(new T.Vector3()));
       dock(held,position,source.row.mesh.quaternion);
     }
-    const reaction=performReaction(source.row,config,hit.point,ownsDoors);
-    return reaction?{phase:'use',part:source.part.name,...(config.receiver?{notice:'Batterie raccordée : circuit alimenté.'}:{}),...reaction}:null;
+    if(config.mode)source.readyAt=now+config.cooldown*1000;
+    if(config.mode==='key'||config.mode==='dial'){
+      const target=source.row.terminals.get(config.terminal),state=target?.terminalState;
+      if(!state?.active)return {phase:'use',notice:target?'Allume d’abord le terminal.':'Écran non relié.'};
+      const key=config.mode==='dial'?'Dial':config.key;
+      const submit=terminalInput(state,key,target.part.reaction.pages?.length||1,turn);
+      target.screen?.draw(state,target.part.reaction);
+      const event=submit?performReaction(source.row,target.part.reaction,point,ownsDoors):null;
+      return {phase:'use',part:source.part.name,terminal:{key,page:state.page,line:state.line,submitted:state.submitted},
+        ...event,...performReaction(source.row,config,point,ownsDoors)};
+    }
+    if(config.mode==='terminal'){
+      source.active=!source.active;
+      if(source.terminalState){
+        source.terminalState.active=source.active;
+        source.screen??=createTerminalScreen(object);
+        source.screen?.draw(source.terminalState,config);
+      }
+      const emission=object.material.emissive;
+      if(emission){
+        source.idleEmission??=emission.clone();
+        if(source.active)emission.set('#125652');
+        else emission.copy(source.idleEmission);
+      }
+      if(source.terminalState)return {phase:'use',part:source.part.name,
+        notice:source.active?(config.messageOn||'Terminal en ligne'):(config.messageOff||'Terminal hors ligne'),
+        ...(config.sound?{cue:{name:config.sound,volume:config.soundVolume,at:point.toArray()}}:{})};
+      if(!source.active)return {phase:'use',part:source.part.name,notice:config.messageOff||'Terminal hors ligne'};
+    }
+    const reaction=performReaction(source.row,config,point,ownsDoors);
+    const notice=config.receiver?'Batterie raccordée : circuit alimenté.':
+      config.messageOn||(config.mode==='terminal'?'Terminal en ligne':config.mode==='button'?'Bouton actionné':'');
+    return reaction||notice?{phase:'use',part:source.part.name,...(notice?{notice}:{}),...reaction}:null;
+  }
+  const touchLocal=new T.Vector3(),touchCenter=new T.Vector3();
+  const touchBounds=new T.Box3();
+  function touchReaction(hand,ownsDoors,enabled){
+    if(!enabled){touchLatch.delete(hand);return null;}
+    const position=hand.mesh.position;
+    let nearest=null,distance=Infinity;
+    for(const row of touchRows){
+      if(!row.mesh.visible)continue;
+      row.mesh.worldToLocal(touchLocal.copy(position));
+      if(!row.hinges.length&&!touchBounds.copy(row.touchBounds).expandByScalar(.025).containsPoint(touchLocal))continue;
+      for(const source of row.controls){
+        const {mesh}=source;
+        if(row.hinges.length)mesh.worldToLocal(touchLocal.copy(position));
+        const bounds=mesh.geometry.boundingBox;
+        if(!touchBounds.copy(bounds).expandByScalar(.018).containsPoint(touchLocal))continue;
+        const d=touchLocal.distanceToSquared(bounds.getCenter(touchCenter));
+        if(d<distance){nearest=source;distance=d;}
+      }
+    }
+    const previous=touchLatch.get(hand);
+    if(previous===nearest)return null;
+    touchLatch.set(hand,nearest);
+    return nearest?activateControl(nearest,position,ownsDoors,undefined,null):null;
   }
   function toggleHinge(hinge,online){
     if(online&&hingeById.size>maxSyncedHinges)return 'Trop de portes à synchroniser sur cette carte.';
@@ -248,7 +342,9 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
       mesh.rotation.y=T.MathUtils.degToRad(piece.yaw);
       mesh.userData.mapIndex=index;
       group.add(mesh);
-      waters.push(waterVolume(piece));
+      const volume=waterVolume(piece);
+      waters.push(volume);
+      if(volume.config.affectProps)propWaters.push(volume);
       if(mesh.userData.animatedWater)waveMeshes.push(mesh);
       return {mesh,custom:true,colliders:[],ownTexture:mesh.userData.textureEntry};
     }
@@ -316,13 +412,69 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     if(piece.terrain.projection==='regolith')mesh.castShadow=false;
     const vegetation=terrainVegetation(piece);
     if(vegetation)mesh.add(vegetation);
-    return {mesh,collider:terrainCollider(piece,mesh),custom,ownTexture,ownNormal,vegetation,fullGeometry:geometry};
+    const diggablePiece=piece.solid&&piece.terrain.diggable?{...piece,terrain:{...piece.terrain}}:null;
+    return {mesh,collider:terrainCollider(diggablePiece??piece,mesh),custom,ownTexture,ownNormal,vegetation,
+      fullGeometry:geometry,diggablePiece};
+  }
+  const scars=new Map(),pendingDig=new Map(),pendingOre=new Map();
+  let nextDig=0;
+  function queueTerrainImpact(body,box,point,speed){
+    const asset=body.spec?.assetId;
+    if(!mineableImpact(asset,speed)||![point.x,point.y,point.z].every(Number.isFinite))return;
+    const node=box.oreNode;
+    if(node){
+      if(node.remaining>0&&!pendingOre.has(node))pendingOre.set(node,{x:point.x,y:point.y,z:point.z});
+      return;
+    }
+    const row=box.diggableTerrainRow;
+    if(!row)return;
+    const pickaxe=asset==='spawn-pickaxe';
+    const previous=pendingDig.get(row);
+    if(!previous||speed>previous.speed)pendingDig.set(row,{x:point.x,y:point.y,z:point.z,speed,pickaxe});
+  }
+  function updateDigging(now,player,onDrop=()=>{}){
+    for(const [node,point] of pendingOre){
+      if(now<node.nextStrike)continue;
+      node.nextStrike=now+240;
+      if(recordOreStrike(node,node.ore))onDrop(node.ore,point,node.remaining);
+    }
+    pendingOre.clear();
+    if(pendingDig.size&&now>=nextDig){
+      const [row,hit]=pendingDig.entries().next().value;
+      const piece=row.diggablePiece;
+      let scar=scars.get(row);
+      const original=scar?scar.original:piece.terrain.heights;
+      const radius=Math.max(hit.pickaxe ? .85 : 1.05,Math.min(3,1.5*Math.max(piece.w,piece.d)/piece.terrain.detail));
+      const changedVertices=[];
+      if(sculptTerrain(piece,hit.x,hit.z,{mode:'lower',radius,strength:Math.min(hit.pickaxe ? .7 : .24,hit.speed*.085),
+        reuseOffsets:Boolean(scar),changedVertices})){
+        if(!scar){scar={original,emptySince:null,strikes:0,remaining:piece.terrain.oreYield??0};scars.set(row,scar);}
+        if(piece.terrain.ore&&recordOreStrike(scar,piece.terrain.ore))onDrop(piece.terrain.ore,hit,scar.remaining);
+        scar.emptySince=null;
+        updateTerrainGeometry(row.fullGeometry,piece,changedVertices);
+        nextDig=now+180;
+      }
+    }
+    pendingDig.clear();
+    for(const [row,scar] of scars){
+      const piece=row.diggablePiece;
+      const delay=piece.terrain.digResetSeconds;
+      if(!delay)continue;
+      const box=row.collider;
+      const occupied=player.x>=box.xMin-.5&&player.x<=box.xMax+.5&&player.z>=box.zMin-.5&&player.z<=box.zMax+.5;
+      if(occupied){scar.emptySince=null;continue;}
+      scar.emptySince??=now;
+      if(now-scar.emptySince<delay*1000)continue;
+      piece.terrain.heights=scar.original;
+      updateTerrainGeometry(row.fullGeometry,piece);
+      scars.delete(row);
+    }
   }
   function refreshMaterials(){
     for(const row of meshRows){
       const model=map?.pieces[row.mesh.userData.mapIndex];
       if(!model)continue;
-      if(row.fullGeometry&&model.terrain?.projection==='regolith'&&model.terrain.detail>128&&Math.min(model.w,model.d)>=128){
+      if(row.fullGeometry&&!model.terrain?.diggable&&model.terrain?.projection==='regolith'&&model.terrain.detail>128&&Math.min(model.w,model.d)>=128){
         if(lowTerrainDetail()){
           row.lowGeometry??=transformUVs(reducedTerrainGeometry(model,128),model);
           row.mesh.geometry=row.lowGeometry;
@@ -349,9 +501,10 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
   let worldLimits=null;
   const worldBox=new T.Box3(),pieceBox=new T.Box3();
   function rebuild(serialized=map?JSON.stringify(map):null,preparedSignature){
-    progressiveRoom=null;waters.length=waveMeshes.length=0;
+    scars.clear();pendingDig.clear();pendingOre.clear();nextDig=0;
+    progressiveRoom=null;waters.length=propWaters.length=waveMeshes.length=0;
     for(const row of meshRows)removeRow(row);
-    meshRows.length=hingeRows.length=0;hingeById.clear();
+    meshRows.length=hingeRows.length=touchRows.length=pickTargets.length=0;hingeById.clear();
     flights.length=0;mirrorRows.length=0;triggerRows.length=0;insideTriggers.clear();hasUseReaction=false;
     const nodes=map?.pieces??[];
     traffic.set(map?.traffic);mapLights.set(nodes);
@@ -367,6 +520,15 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     for(const [index,piece] of nodes.entries()){
       const row=makeRow(piece,index);
       meshRows.push(row);
+      if(row.hinges){
+        for(const target of row.mesh.children)if(!target.userData.triggerVolume&&target!==row.labels)pickTargets.push(target);
+      }else pickTargets.push(row.mesh);
+      if(row.diggablePiece)row.collider.diggableTerrainRow=row;
+      const mining=piece.model?.mining;
+      if(mining&&piece.solid){
+        const deposit={...mining,strikes:0,remaining:mining.reserve,nextStrike:0};
+        for(const collider of row.colliders??[row.collider])if(collider)collider.oreNode=deposit;
+      }
       if(piece.surfaceSound){
         for(const collider of row.colliders??[row.collider])collider.sound=piece.surfaceSound;
       }
@@ -677,7 +839,9 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
   document.querySelector('#map-load-url').onclick=()=>loadURL(url.value);
   document.querySelector('#map-export').onclick=save;
   document.querySelector('#map-reset').onclick=reset;
-  return {waterAt:(x,z,low,high)=>waterAt(waters,x,z,low,high,waterTime),
+  return {get hasWater(){return waters.length>0;},get hasPropWater(){return propWaters.length>0;},
+    propWaterAt:(x,z,low,high)=>waterAt(propWaters,x,z,low,high,waterTime),
+    waterAt:(x,z,low,high)=>waterAt(waters,x,z,low,high,waterTime),
     waterHeight:(volume,x,z)=>waterSurfaceHeight(volume,x,z,waterTime),
     updateWater(time){waterTime=time;for(const mesh of waveMeshes)mesh.material.uniforms.t.value=time;},
     didRender(){
@@ -687,7 +851,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
       loadProfile.rendered(status);
     },
     get loadMetrics(){return loadProfile.last;},
-    updateLights:(position,direction)=>mapLights.update(position,false,direction),get trafficCount(){return traffic.count;},get entities(){return map?.entities;},get soundZones(){return map?.soundZones;},get soundAssets(){return map?.soundAssets;},get boundary(){return map?.boundary??null;},updateFlights,checkTriggers,interactReaction,updateHinges,interactHinge,receiveHingeRequest,hingeSnapshot,receiveHinges,get worldLimits(){return worldLimits;},placedModels:()=>map?.pieces.filter(p=>p.model?.kind==='prop')??[],modelPieces:()=>map?.pieces.filter(p=>!p.terrain&&p.name!=='Sol')??[],refreshMaterials,load,loadURL,loadRoomMap,loadRoomCore,loadRoomImage,leaveRoomMap,roomMapSource,reset,blank,undo,save,edit,recenter,inform,
+    updateLights:(position,direction)=>mapLights.update(position,false,direction),get trafficCount(){return traffic.count;},get entities(){return map?.entities;},get soundZones(){return map?.soundZones;},get soundAssets(){return map?.soundAssets;},get boundary(){return map?.boundary??null;},updateFlights,checkTriggers,interactReaction,touchReaction,updateHinges,interactHinge,receiveHingeRequest,hingeSnapshot,receiveHinges,get worldLimits(){return worldLimits;},placedModels:()=>map?.pieces.filter(p=>p.model?.kind==='prop')??[],modelPieces:()=>map?.pieces.filter(p=>!p.terrain&&p.name!=='Sol')??[],refreshMaterials,queueTerrainImpact,updateDigging,load,loadURL,loadRoomMap,loadRoomCore,loadRoomImage,leaveRoomMap,roomMapSource,reset,blank,undo,save,edit,recenter,inform,
     mirrors:()=>mirrorRows,
     get usesBuiltInMirror(){return !map||map.arenaBase&&!map.editableArena&&!map.pieces.some(piece=>piece.sceneryId==='lab-mirror');},
     clearGhost(){ghost.visible=false;},get active(){return Boolean(map);},get builtIn(){return !map||map.arenaBase===true;},get assetLayer(){return map?.assetLayer===true;},

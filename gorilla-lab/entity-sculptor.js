@@ -1058,6 +1058,7 @@ export function openEntitySculptor({canvas,renderer,onClose}){
           source.onended=()=>{source.disconnect();gain.disconnect();};
         }catch{status('Le son ne peut pas être lu dans cet aperçu.');}
       }else if(action.type==='camera')status('Caméra · '+action.duration.toFixed(2)+' s');
+      else if(action.type==='message')status(action.text||'Message vide');
       else status('Impulsion · '+action.speed.toFixed(1)+' m/s');
     },action.at*1000));
   }});

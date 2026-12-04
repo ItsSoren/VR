@@ -2,6 +2,8 @@ import {copyFile,mkdir,readFile,writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {join,resolve} from 'node:path';
 import {build} from 'esbuild';
+import {createValidationCourse,VALIDATION_STATIONS} from '../gorilla-lab/validation-course.js';
+import {parseMap} from '../gorilla-lab/map-format.js';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const src=join(root,'gorilla-lab');
@@ -24,4 +26,15 @@ for(const [page,entry] of pages){
   await writeFile(join(out,page),versionedHtml);
 }
 await copyFile(join(src,'floor-plan.html'),join(out,'floor-plan.html'));
+await writeFile(join(out,'Aqueduc_90.gorilla.json'),JSON.stringify(parseMap(createValidationCourse())));
+const testCount=VALIDATION_STATIONS.reduce((sum,station)=>sum+station.tests.length,0);
+const checklist=['# Aqueduc 90', '',
+  testCount+' essais manuels. Coche une case après avoir observé le résultat attendu.',
+  '', 'Ouvre le parcours dans le jeu ou importe Aqueduc_90.gorilla.json dans lʼatelier de cartes.',
+  '', 'Les essais qui demandent un casque ou des manettes doivent être réalisés en VR.',
+  '', ...VALIDATION_STATIONS.flatMap(station=>[
+    '## '+station.id+' · '+station.title, '', station.location, '',
+    ...station.tests.map(test=>'- [ ] **'+test.id+'** '+test.action+' **Attendu.** '+test.expected), '',
+  ])];
+await writeFile(join(out,'Aqueduc_90_tests.md'),checklist.join('\n'));
 
