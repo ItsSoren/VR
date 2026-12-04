@@ -6,7 +6,7 @@ export function createSettings(mobileScreen){
     gravity:5, jump:5, weight:5,
     size:5, arms:5, bounce:4,
     throw:5, preciseHitboxes:true, movement:true,
-    collisions:true, objects:true, body:true,
+    collisions:true, objects:true, body:true,vrTravel:1,vrTravelSpeed:3,
     hands:true, stepAudio:true, stepVolume:5, ambienceAudio:true, ambienceVolume:7,
     // Diagnostic overlays are off in normal play.
     debugScene:true, debugObjects:true, debugMesh:false, debugRange:6, debugBudget:5,

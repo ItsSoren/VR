@@ -1,10 +1,10 @@
 // Les gestes de déplacement et de visée utilisent deux contacts indépendants sur écran tactile.
-export function createFlatControls({canvas,enabled,onLook,onAction,onMenu}){
+export function createFlatControls({canvas,enabled,onLook,onAction,onMenu,onStick,tapToInteract=true}){
   const movement={x:0,z:0};
   let left=null,right=null,mouse=false,jump=false;
-  const cap=v=>Math.min(1,Math.max(-1,v));
   function clear(){
     left=right=null;mouse=jump=false;movement.x=movement.z=0;
+    onStick?.(0,0);
   }
   canvas.onpointerdown=e=>{
     if(!enabled())return;
@@ -26,18 +26,19 @@ export function createFlatControls({canvas,enabled,onLook,onAction,onMenu}){
   };
   canvas.onpointermove=e=>{
     if(!enabled())return;
-    if(e.pointerId===left?.id){
-      movement.x=cap((e.clientX-left.x)/48);movement.z=cap((e.clientY-left.y)/48);
-    }else if(e.pointerId===right?.id){
+    if(left&&e.pointerId===left.id){
+      const {x,z}=touchStick(e.clientX-left.x,e.clientY-left.y,movement);
+      onStick?.(x,z);
+    }else if(right&&e.pointerId===right.id){
       const x=e.clientX-right.x,y=e.clientY-right.y;
       right.x=e.clientX;right.y=e.clientY;right.total+=Math.abs(x)+Math.abs(y);
-      onLook(x,y,.007);
+      onLook(x,y,.0058);
     }else if(mouse&&e.pointerType!=='touch')onLook(e.movementX,e.movementY,.004);
   };
   function end(e,activate){
-    if(e.pointerId===left?.id){movement.x=movement.z=0;left=null;}
-    if(e.pointerId===right?.id){
-      if(activate&&right.total<12&&enabled())onAction('interact');
+    if(left&&e.pointerId===left.id){movement.x=movement.z=0;left=null;onStick?.(0,0);}
+    if(right&&e.pointerId===right.id){
+      if(tapToInteract&&activate&&right.total<12&&enabled())onAction('interact');
       right=null;
     }
     if(e.pointerType!=='touch')mouse=false;
@@ -55,6 +56,14 @@ export function createFlatControls({canvas,enabled,onLook,onAction,onMenu}){
     };
   });
   return {movement,clear,consumeJump(){const value=jump;jump=false;return value;}};
+}
+
+export function touchStick(dx,dy,out){
+  const length=Math.hypot(dx,dy);
+  const magnitude=Math.max(0,Math.min(1,(length-6)/46));
+  out.x=length?dx/length*magnitude:0;
+  out.z=length?dy/length*magnitude:0;
+  return out;
 }
 
 
