@@ -89,12 +89,15 @@ test('idle blaster keeps its GPU buffers clean and hides effects after they expi
 });
 
 
-test('low mobile quality reduces pixel area without affecting the desktop budget',()=>{
-  const previousMobileRatio=1.75*(.53+2*.047);
-  const newMobileRatio=screenPixelRatio(2,3,true);
-  assert.ok(newMobileRatio**2<.30*previousMobileRatio**2);
-  assert.equal(screenPixelRatio(2,3,false),previousMobileRatio);
-  assert.ok(screenPixelRatio(10,3,true)<=1);
+test('mobile render density survives rotation while respecting the pixel budget',()=>{
+  const portrait=screenPixelRatio(2,3,true,390,844);
+  const landscape=screenPixelRatio(2,3,true,844,390);
+  assert.equal(landscape,portrait);
+  assert.equal(Math.floor(landscape*390),480);
+  assert.ok(screenPixelRatio(1,3,true,844,390)<landscape);
+  assert.ok(screenPixelRatio(10,3,true,1920,1080)**2*1920*1080<=1_400_000);
+  assert.ok(screenPixelRatio(2,1,true,844,390)<=1);
+  assert.equal(screenPixelRatio(2,3,false),1.75*(.53+2*.047));
 });
 
 

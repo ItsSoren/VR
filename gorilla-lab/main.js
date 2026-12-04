@@ -14,6 +14,7 @@ import {createHeldItems,itemScale,itemShape} from './held-items.js';
 import {createMapAudio} from './map-audio.js';
 import {createScreenBloom} from './hdr-bloom.js';
 import {readTurnAxis,consumeSnap} from './snap-turn.js';
+import {createTeleportGuide,createTeleportTrace,readMoveStick,teleportGesture,travelHelp,travelModes,travelSpeed,walkWithStick} from './vr-travel.js';
 import {createDiagnostics} from './diagnostics.js';
 import {createSphereBenchmark} from './sphere-benchmark.js';
 import {restoreObject,outsideObjectWorld} from './object-lifecycle.js';
@@ -25,6 +26,7 @@ import { addSpectator } from './cloud-view.js';
 import {normalizeTerrain} from './terrain-edit.js';
 import {texturePresets,seamlessTexture} from './seamless-texture.js';
 import {createFlatControls,createKeyboardState} from './flat-controls.js';
+import {createMobileGame} from './mobile-game.js';
 import {screenPixelRatio} from './screen-render.js';
 import { GorillaLocomotion, TRACKING_GAP_SECONDS, updateUnderSurfaceCrouch } from './locomotion.js';
 import { updateGroundHaptics,pulseHand } from './ground-haptics.js';
@@ -80,6 +82,11 @@ let lastShadowRender=-Infinity;
 renderer.toneMapping=T.ACESFilmicToneMapping;
 renderer.toneMappingExposure=1.15;
 const scene=new T.Scene();
+const teleportGuide=createTeleportGuide(scene),traceTeleport=createTeleportTrace();
+const teleportState={ready:false,aiming:false};
+const moveStick=new T.Vector2(),stickTarget=new T.Vector3(),teleportOrigin=new T.Vector3(),
+  teleportDirection=new T.Vector3(),teleportRotation=new T.Quaternion(),teleportFeet=new T.Vector3(),
+  trackedHeadOffset=new T.Vector3(),teleportShift=new T.Vector3(),teleportObstacles=[];
 const rig=new T.Group(), eye=new T.Group();
 const camera=new T.PerspectiveCamera(70,1,.035,210);
 rig.add(eye);eye.add(camera);scene.add(rig);
@@ -90,6 +97,11 @@ const vrFovMask=createVrFovMask();
 scene.add(vrFovMask);
 const updateRayProbe=addRayProbe(arena.probe);
 const settings=createSettings(mobileScreen);
+try {
+  const saved=JSON.parse(localStorage.getItem('gorilla-lab-vr-travel'));
+  if(Number.isInteger(saved?.mode)&&travelModes[saved.mode-1])settings.vrTravel=saved.mode;
+  if(Number.isInteger(saved?.speed)&&travelSpeed(saved.speed))settings.vrTravelSpeed=saved.speed;
+} catch {}
 const defaults={...settings};
 try{Object.assign(settings,readScreenRenderSettings(localStorage,mobileScreen));}catch{}
 try{
@@ -364,6 +376,7 @@ function resetObjects(){
 }
 function resetPlayer(){
   swimmingLast=false;for(const sample of swimSamples)sample.volume=null;
+  cancelTeleport();
   waterFx.reset();
   standingHeight=NaN;drop=0;underSurfaceCrouch=0;
   blaster.reset();
@@ -400,20 +413,24 @@ function applyVisual(){
   hudDirty=true;
   fixtures.redraw();
 }
-let renderWidth=0,renderHeight=0,renderScale=0;
+let renderWidth=0,renderHeight=0,renderScale=0,screenSizeDirty=true;
+function invalidateScreenSize(){screenSizeDirty=true;}
 function resize(){
   if(renderer.xr.isPresenting)return;
-  // Le buffer suit sa boîte CSS en portrait et en paysage, y compris autour des zones sûres.
-  const width=Math.max(1,gameCanvas.clientWidth||innerWidth),height=Math.max(1,gameCanvas.clientHeight||innerHeight);
-  const scale=screenPixelRatio(liveLevel,devicePixelRatio,mobileScreen);
-  if(scale!==renderScale){renderer.setPixelRatio(scale);renderScale=scale;}
-  if(width!==renderWidth||height!==renderHeight){
-    renderer.setSize(width,height,false);renderWidth=width;renderHeight=height;
+  const {clientWidth:width,clientHeight:height}=gameCanvas;
+  if(!width||!height)return;
+  screenSizeDirty=false;
+  const scale=screenPixelRatio(liveLevel,devicePixelRatio,mobileScreen,width,height);
+  if(width!==renderWidth||height!==renderHeight||scale!==renderScale){
+    renderer.setDrawingBufferSize(width,height,scale);
+    renderWidth=width;renderHeight=height;renderScale=scale;
   }
   camera.aspect=width/height;camera.fov=settings.viewFov;camera.updateProjectionMatrix();
 }
-addEventListener('resize',resize);
-globalThis.visualViewport?.addEventListener('resize',resize);
+addEventListener('resize',invalidateScreenSize);
+addEventListener('orientationchange',invalidateScreenSize);
+globalThis.visualViewport?.addEventListener('resize',invalidateScreenSize);
+if(typeof ResizeObserver==='function')new ResizeObserver(invalidateScreenSize).observe(gameCanvas);
 
 function usePreset(name){
   Object.assign(settings,{textures:true,contrast:5,saturation:5,exposure:5,warmth:5},visualPresets[name]);
@@ -424,7 +441,8 @@ function usePreset(name){
 
 const sections=[
   ['Locomotion',[
-    ['Appuis Gorilla','movement'],['Collisions','collisions'],['Grip','grip'],['Glissement','slide'],
+    ['Mode VR','vrTravel'],['Vitesse joystick','vrTravelSpeed'],['Appuis Gorilla','movement'],
+    ['Collisions','collisions'],['Grip','grip'],['Glissement','slide'],
     ['Gravité','gravity'],['Impulsion','jump'],['Poids','weight'],['Taille du joueur','size'],['Longueur des bras','arms'],
     ['Vibration des appuis','stepHaptics'],['Intensité vibrations','stepHapticStrength'],['Rotation avec menu','snapWithMenu'],['Retour au départ',resetPlayer],
   ]],
@@ -567,6 +585,14 @@ function persistScreenRendering(){
 }
 function change(key,step){
   diagnostics.record('setting',{key,step,previous:settings[key]});
+  if(key==='vrTravel'||key==='vrTravelSpeed'){
+    if(key==='vrTravel'){
+      settings.vrTravel=(settings.vrTravel-1+step+travelModes.length)%travelModes.length+1;
+      cancelTeleport();locomotion.reset();hasPreviousHead=false;velocity.set(0,0,0);
+      showGameHint(travelHelp[settings.vrTravel-1]);
+    }else settings.vrTravelSpeed=T.MathUtils.clamp(settings.vrTravelSpeed+step,1,5);
+    saveVrTravel();hudDirty=true;return;
+  }
   if(key==='mirrorQuality'){
     settings.mirrorQuality=T.MathUtils.clamp(settings.mirrorQuality+step,1,3);
     if(settings.mirrorQuality>1&&!settings.reflections){settings.reflections=true;applyVisual();}
@@ -651,7 +677,7 @@ function restore(){
   const rows=(page===2?renderGroups:page===4?mapGroups:null)?.flatMap(group=>group[1])??currentRows();
   for(const [,key] of rows) if(typeof key==='string') settings[key]=defaults[key];
   if(page===6){saveStepVolume();locomotion.reset();}
-  if(page===0) resetPlayer();
+  if(page===0){saveVrTravel();resetPlayer();}
   if(page===1){syncHitboxes();resetObjects();}
   if(page===3)clearSpawnBank();
   if(page===2){liveLevel=settings.quality;persistScreenRendering();}
@@ -663,6 +689,8 @@ function button(text,action){
 }
 function toggleLabel(key){return key==='preciseHitboxes'?(settings[key]?'High':'Low'):(settings[key]?'Actif':'Coupé');}
 function settingValue(key){
+  if(key==='vrTravel')return travelModes[settings.vrTravel-1];
+  if(key==='vrTravelSpeed')return travelSpeed(settings.vrTravelSpeed).toLocaleString('fr-FR')+' m/s';
   if(key==='mirrorQuality')return ['Coupé','Éco','Fin'][settings[key]-1];
   if(key==='debugRange')return (settings[key]*5)+' m';
   if(key==='debugBudget')return (settings[key]*1000)+' segments';
@@ -717,8 +745,14 @@ function desktopMenu(){
     legend.textContent='Cyan : prise · Vert : paume · Jaune : hitboxes · Rose : collisions invisibles · Orange : normales · Bleu : vitesse · Rouge : gravité · Crème : déplacement';
     desktop.append(legend);
   }
+  if(page===0){
+    const help=document.createElement('small');
+    help.textContent=travelHelp[settings.vrTravel-1];
+    desktop.append(help);
+  }
   for(const [name,key] of currentRows()){
     const row=document.createElement('div');row.className='setting';row.append(name);
+    if(key==='vrTravel'||key==='vrTravelSpeed')row.dataset.setting=key;
     const controls=document.createElement('span');
     if(typeof key==='function') controls.append(button(actionLabel(key),key));
     else if(typeof settings[key]==='boolean') controls.append(button(toggleLabel(key),()=>change(key,1)));
@@ -1458,6 +1492,7 @@ let vrHint='';
 function toggleSettings(force){
   const hidden=force??!settingsPanel.hidden;
   settingsPanel.hidden=hidden;openSettings.hidden=!hidden;
+  mobileGame?.synchronize();
   if(hidden)renderer.domElement.focus();
 }
 openSettings.onclick=()=>toggleSettings(false);
@@ -1469,25 +1504,34 @@ renderer.domElement.addEventListener('wheel',event=>{
   terminalWheel=Math.sign(event.deltaY);
 },{passive:false});
 const flat=createFlatControls({
-  canvas:renderer.domElement,enabled:()=>!renderer.xr.isPresenting,
+  canvas:renderer.domElement,enabled:()=>!renderer.xr.isPresenting&&(!mobileGame||mobileGame.playing),
+  onStick:(x,z)=>mobileGame?.stickMoved(x,z),tapToInteract:!mobileScreen,
   onLook:(x,y,factor)=>{yaw-=x*factor;pitch=T.MathUtils.clamp(pitch-y*factor,-1.42,1.42);},
   onAction:action=>{
-    const key={interact:'KeyE',tool:'KeyG',mode:'KeyT',spawn:'KeyF',camera:'KeyC'}[action];
+    if(action==='reset'){resetPlayer();return;}
+    const key={interact:'KeyE',tool:'KeyG',mode:'KeyT',spawn:'KeyF',camera:'KeyC',lamp:'KeyL',weapon:'KeyX'}[action];
     if(key)actions.add(key);
   },
   onMenu:()=>toggleSettings(),
 });
+const mobileGame=createMobileGame({enabled:mobileScreen,settingsPanel,openSettings,stopInput:()=>{
+  clearFlatInput();velocity.x=velocity.z=0;
+}});
+function clearFlatInput(){swimAscendHeld=false;keyboard.clear();flat.clear();blasterTrigger.clear();}
 addEventListener('keydown',e=>{
   if(e.target.closest?.('button,select,input,textarea'))return;
   if(!renderer.xr.isPresenting&&(e.code==='Tab'||e.code==='Escape')){
     e.preventDefault();if(!e.repeat)toggleSettings();return;
   }
+  if(mobileGame&&!mobileGame.playing&&!renderer.xr.isPresenting)return;
   if(e.code==='Space'){e.preventDefault();swimAscendHeld=true;}
   keyboard.down(e.code,e.repeat);
   if(e.code==='KeyR')resetPlayer();
 });
 addEventListener('keyup',e=>{if(e.code==='Space')swimAscendHeld=false;keyboard.up(e.code);});
-addEventListener('blur',()=>{swimAscendHeld=false;keyboard.clear();flat.clear();blasterTrigger.clear();});
+addEventListener('blur',()=>{if(mobileGame)mobileGame.clear();else clearFlatInput();});
+addEventListener('orientationchange',()=>mobileGame?.clear());
+document.addEventListener('visibilitychange',()=>{if(document.hidden)mobileGame?.clear();});
 function grabFlat(origin,direction){
   if(riddenVehicle){
     const body=riddenVehicle;riddenVehicle=null;driveSpeed=0;
@@ -1582,6 +1626,7 @@ enter.onclick=async()=>{
 };
 renderer.xr.addEventListener('sessionend',()=>{
   vrStartup=null;
+  cancelTeleport();
   heldItems.stop();
   cancelSphereBenchmark('session VR terminée');
   if(lastVR&&!capturedVRThisSession)saveReport('VR',true);
@@ -1790,8 +1835,66 @@ function confine(position,speed,headroom,margin){
   const top=boundary.ceiling-headroom;
   if(position.y>top){position.y=top;speed.y=Math.min(0,speed.y);}
 }
+function saveVrTravel(){
+  try{localStorage.setItem('gorilla-lab-vr-travel',JSON.stringify({mode:settings.vrTravel,speed:settings.vrTravelSpeed}));}catch{}
+}
+function cancelTeleport(){
+  teleportGesture(teleportState,0,false);
+  teleportGuide.hide();
+}
+function canLandAt(point){
+  teleportFeet.copy(point);teleportFeet.x-=trackedHeadOffset.x;teleportFeet.z-=trackedHeadOffset.z;
+  const boundary=maps.boundary,limits=maps.worldLimits;
+  const headroom=Math.max(head.y,standingEyeHeight(settings.size,true))+.14;
+  if(boundary&&(Math.max(Math.hypot(point.x,point.z),Math.hypot(teleportFeet.x,teleportFeet.z))>boundary.diameter/2-.28||
+      point.y+headroom>boundary.ceiling))return false;
+  if(maps.active){
+    if(outsideObjectWorld(teleportFeet,limits??true)||outsideObjectWorld(point,limits??true))return false;
+  }else if(point.y<-8||Math.abs(point.x)>32.7||point.z<-56.7||point.z>12.7||
+    Math.abs(teleportFeet.x)>32.7||teleportFeet.z<-56.7||teleportFeet.z>12.7)return false;
+  return !maps.waterAt(point.x,point.z,point.y+.10);
+}
+function updateTeleport(frame,space,source,blockers){
+  const axes=source?.gamepad?.axes,i=axes?.length>=4?3:1;
+  const pose=source?.targetRaySpace&&frame.getPose(source.targetRaySpace,space);
+  const enabled=settings.vrTravel===3&&!menu&&!settings.mapEdit&&pose&&Number.isFinite(axes?.[i])&&Number.isFinite(axes?.[i-1]);
+  const gesture=teleportGesture(teleportState,axes?.[i]??0,enabled,axes?.[i-1]??0);
+  if(!gesture){teleportGuide.hide();return;}
+  const {position:p,orientation:q}=pose.transform;
+  teleportOrigin.set(p.x,p.y-drop,p.z).applyAxisAngle(up,yaw).add(rig.position);
+  teleportDirection.set(0,0,-1).applyQuaternion(teleportRotation.set(q.x,q.y,q.z,q.w)).applyAxisAngle(up,yaw);
+  trackedHeadOffset.copy(head).applyAxisAngle(up,yaw);
+  teleportObstacles.length=0;
+  if(settings.objects)for(const body of blockers)if(body.handCollider&&!body.owner)teleportObstacles.push(body.handCollider);
+  const headroom=Math.max(head.y,standingEyeHeight(settings.size,true));
+  const result=traceTeleport(teleportOrigin,teleportDirection,arena.boxes,headroom,canLandAt,teleportObstacles);
+  if(gesture==='aim'){teleportGuide.show(result);return;}
+  teleportGuide.hide();
+  if(!result.valid)return;
+  teleportShift.copy(rig.position).negate();
+  rig.position.copy(result.landing);
+  rig.position.x-=trackedHeadOffset.x;rig.position.z-=trackedHeadOffset.z;
+  teleportShift.add(rig.position);
+  for(const hand of hands){
+    const body=hand.held;
+    if(!body)continue;
+    body.mesh.position.add(teleportShift);
+    body.beforePhysics?.add(teleportShift);
+    body.velocity.set(0,0,0);
+    body.angular.set(0,0,0);
+  }
+  velocity.set(0,0,0);grounded=false;walkingSupport.normal.set(0,0,0);walkingSupport.surface=null;
+  locomotion.reset();hasPreviousHead=false;
+  waterFx.reset();
+  for(const hand of hands)waterHandPoints.delete(hand);
+  diagnostics.record('vr-teleport',{landing:result.landing.toArray()});
+  const hand=hands.find(hand=>hand.side==='left');
+  if(hand?.valid)pulseHand(hand,.16,25);
+}
 function character(frame,space,pose,dt,inputDt=dt){
   const inVR=Boolean(pose);
+  const blockers=spectator.guestActive?replicaBlockers():objects;
+  let leftInput;
   if(riddenVehicle&&(inVR||spectator.role||!objects.includes(riddenVehicle)||riddenVehicle.owner))riddenVehicle=null;
   const targetEye=standingEyeHeight(settings.size,inVR);
   if(inVR){
@@ -1800,7 +1903,11 @@ function character(frame,space,pose,dt,inputDt=dt){
     drop=T.MathUtils.clamp(standingHeight-targetEye,-.65,1.7)+underSurfaceCrouch;
     eye.position.y=-drop;
     head.set(p.x,p.y-drop,p.z);
-    const source=[...frame.session.inputSources].find(s=>s.handedness==='right');
+    let source;
+    for(const input of frame.session.inputSources){
+      if(input.handedness==='left'&&input.gamepad)leftInput=input;
+      if(input.handedness==='right'&&input.gamepad)source=input;
+    }
     const x=readTurnAxis(source?.gamepad);
     const turn=consumeSnap(snapState,x,{menu,allowMenu:settings.snapWithMenu});
     if(turn){
@@ -1811,6 +1918,7 @@ function character(frame,space,pose,dt,inputDt=dt){
       rig.position.add(point.sub(rotated));
       locomotion.reset();hasPreviousHead=false;
     }
+    if(settings.vrTravel===3)updateTeleport(frame,space,leftInput,blockers);
   }else{
     eye.position.y=0;head.set(0,targetEye,0);camera.position.copy(head);camera.rotation.set(pitch,0,0,'YXZ');
   }
@@ -1836,14 +1944,13 @@ function character(frame,space,pose,dt,inputDt=dt){
   }
   swimmingLast=swimming;
   priorPlayer.copy(rig.position);
-  const blockers=spectator.guestActive?replicaBlockers():objects;
   if(inVR){
     trackHands(frame,space,inputDt);
     updateTorso(true,inputDt);
     if(hands.some(h=>h.valid))trackedFrames++;
-    handBoxes.length=0;
-    for(const box of activeBoxes)handBoxes.push(box);
-    if(settings.collisions&&settings.objects)for(const body of blockers)if(body.handCollider&&!body.owner)handBoxes.push(body.handCollider);
+    const useGorilla=settings.vrTravel===1;
+    if(!menu&&!settings.mapEdit&&settings.vrTravel===2)readMoveStick(leftInput?.gamepad,moveStick);
+    else moveStick.set(0,0);
     if(swimming){
       for(const [i,h] of hands.entries()){
         const sample=swimSamples[i];
@@ -1860,12 +1967,24 @@ function character(frame,space,pose,dt,inputDt=dt){
         sample.volume=wet;
         if(h.valid){h.locomotionTarget.copy(h.target);h.surface=null;h.groundContact=false;}
       }
+      if(settings.vrTravel===2){
+        stickTarget.set(moveStick.x,0,moveStick.y).applyAxisAngle(up,bodyYaw);
+        velocity.addScaledVector(stickTarget,volume.config.propulsion*5*dt);
+      }
       applyWaterMotion(velocity,volume,immersion,dt,gravity);
       velocity.clampLength(0,6+volume.config.propulsion*1.5);
       delta.copy(velocity).multiplyScalar(dt);
     }else{
       for(const sample of swimSamples)sample.volume=null;
-      locomotion.move({head:worldHead,dt,inputDt,gravity,settings,boxes:handBoxes,velocity,movement:delta,reach:armSegmentLength()*2+.16});
+      if(useGorilla){
+        handBoxes.length=0;
+        for(const box of activeBoxes)handBoxes.push(box);
+        if(settings.collisions&&settings.objects)for(const body of blockers)if(body.handCollider&&!body.owner)handBoxes.push(body.handCollider);
+        locomotion.move({head:worldHead,dt,inputDt,gravity,settings,boxes:handBoxes,velocity,movement:delta,reach:armSegmentLength()*2+.16});
+      }else{
+        for(const h of hands)if(h.valid){h.locomotionTarget.copy(h.target);h.surface=null;h.groundContact=false;}
+        walkWithStick(moveStick,bodyYaw,travelSpeed(settings.vrTravelSpeed),dt,gravity,grounded,walkingSupport,velocity,delta,stickTarget);
+      }
     }
     for(const hand of hands)updateGroundHaptics(hand,settings.stepHaptics,inputDt,.08+settings.stepHapticStrength*.04,40);
   }else{
@@ -1894,9 +2013,9 @@ function character(frame,space,pose,dt,inputDt=dt){
       const thrust=volume.config.propulsion*5;
       velocity.addScaledVector(scratch,thrust*dt);
       const tapped=flat.consumeJump();
-      const ascend=swimAscendHeld||tapped;
-      const descend=keys.has('ControlLeft')||keys.has('ControlRight');
-      velocity.y+=(Number(ascend)-Number(descend))*thrust*1.35*dt+(tapped?.7:0);
+      const ascend=swimAscendHeld||mobileGame?.ascending||tapped;
+      const descend=keys.has('ControlLeft')||keys.has('ControlRight')||mobileGame?.diving;
+      velocity.y+=(Number(Boolean(ascend))-Number(Boolean(descend)))*thrust*1.35*dt+(tapped?.7:0);
       applyWaterMotion(velocity,volume,immersion,dt,gravity);
       velocity.clampLength(0,6+volume.config.propulsion*1.5);
       delta.copy(velocity).multiplyScalar(dt);
@@ -1980,8 +2099,8 @@ function character(frame,space,pose,dt,inputDt=dt){
   steps.update({dt:inputDt,inVR,hands,grounded,travel:Math.hypot(appliedMove.x,appliedMove.z),
     volume:settings.stepVolume,enabled:settings.stepAudio&&!landedWithSound&&!swimming,surface:walkingSupport.surface??floor,
     position:rig.position,playSurface:mapAudio.playSurface});
-  if(inVR){
-    // L’impulsion utilise le déplacement réalisé, une fois les collisions du corps résolues.
+  if(inVR&&settings.vrTravel===1){
+    // L'impulsion utilise le déplacement réalisé, une fois les collisions du corps résolues.
     const bracedUnderSurface=locomotion.hands.some(({hand,normal})=>hand.surface&&normal.y<-.55);
     const previousCrouch=underSurfaceCrouch;
     let nextCrouch=updateUnderSurfaceCrouch(previousCrouch,locomotion.planned.y,appliedMove.y,bracedUnderSurface,head.y,inputDt);
@@ -2033,7 +2152,7 @@ function updateFps(dt,inVR){
   readings.textContent=fps+' FPS · qualité '+liveLevel+'/10 · '+(settings.auto?'auto':'manuel');
   if(!settings.auto||qualityTimer<5)return;
   qualityTimer=0;
-  const target=inVR?Math.min(90,renderer.xr.getSession()?.frameRate||refreshRate):60;
+  const target=inVR?Math.min(90,renderer.xr.getSession()?.frameRate||refreshRate):mobileScreen?45:60;
   if(inVR)fpsGoal=target;
   lowCount=fps<target-4?lowCount+1:0;
   highCount=fps>=target-1?highCount+1:0;
@@ -2215,6 +2334,7 @@ renderer.setAnimationLoop((time,frame)=>{
   const dt=inputDt*speed;
   const inVR=renderer.xr.isPresenting;
   const space=renderer.xr.getReferenceSpace(), pose=frame&&space&&frame.getViewerPose(space);
+  if(!inVR&&screenSizeDirty)resize();
   if(inVR&&pose&&vrStartup){
     const {started,...stages}=vrStartup;
     diagnostics.record('xr-startup',{...stages,firstTrackedFrameMs:performance.now()-started});
@@ -2224,7 +2344,7 @@ renderer.setAnimationLoop((time,frame)=>{
   if(inVR&&(!pose||actual>TRACKING_GAP_SECONDS)){
     locomotion.reset();
     hasPreviousHead=false;
-    if(!pose)return;
+    if(!pose){cancelTeleport();return;}
   }
   const guestActive=spectator.guestActive;
   if(guestActive&&!wasGuestActive)releaseAll();
@@ -2385,7 +2505,7 @@ renderer.setAnimationLoop((time,frame)=>{
   else if(inVR&&mapLook)aimMap(frame,space,mapLook);
   else if(inVR&&toolLook)aimTool(frame,space,toolLook);
   else if(inVR&&fixtureAim)aimFixture(frame,space,fixtureAim.source,fixtureAim.click);
-  else if(!inVR&&!spectating){
+  else if(!inVR&&!spectating&&(!mobileGame||mobileGame.playing)){
     camera.getWorldPosition(raySource);camera.getWorldDirection(forward);
     if(actions.delete('KeyX'))change('blasterActive',1);
     if(actions.delete('KeyG')){change('toolActive',1);if(settings.toolActive)showGameHint('Outil · '+toolModes[settings.toolMode-1]);}
@@ -2424,11 +2544,11 @@ renderer.setAnimationLoop((time,frame)=>{
     if(wrist.mesh.visible){
       const c=wrist.ctx;c.clearRect(0,0,416,84);c.fillStyle='#182632';c.fillRect(0,0,416,84);
       c.fillStyle='#fff0cf';c.font='bold 25px system-ui';c.fillText(fps+' FPS     Q '+liveLevel+'/10',17,32);
-      c.font='20px system-ui';c.fillText(settings.mapEdit?'Édition : '+mapToolNames[settings.mapMode-1]:settings.blasterActive?'Pistolet : maintenir la gâchette':settings.toolActive?'Tool Gun : '+toolModes[settings.toolMode-1]:'B/Y : réglages   ·   A : Tool Gun',17,66);wrist.texture.needsUpdate=true;
+      c.font='20px system-ui';c.fillText(settings.mapEdit?'Édition : '+mapToolNames[settings.mapMode-1]:settings.blasterActive?'Pistolet : maintenir la gâchette':settings.toolActive?'Tool Gun : '+toolModes[settings.toolMode-1]:settings.vrTravel===3?'Stick gauche ↑ : viser · relâcher':settings.vrTravel===2?'Stick gauche : déplacement':'B/Y : réglages   ·   A : Tool Gun',17,66);wrist.texture.needsUpdate=true;
     }
   }
   blaster.update({frame,space,inVR,remoteWorld,dt,yaw,drop,rightHand:hands[1],
-    enabled:settings.blasterActive&&!spectating&&!menu&&!settings.mapEdit&&(!inVR||!['flashlight','radio'].includes(hands[1].held?.spec.id??objectSpecs[spectator.replica(hands[1].remoteHeld)?.userData.netType]?.id)),
+    enabled:settings.blasterActive&&!spectating&&!menu&&!settings.mapEdit&&(inVR||!mobileGame||mobileGame.playing)&&(!inVR||!['flashlight','radio'].includes(hands[1].held?.spec.id??objectSpecs[spectator.replica(hands[1].remoteHeld)?.userData.netType]?.id)),
     flatFiring:blasterTrigger.held||keys.has('KeyJ'),
   });
   if(authority&&activeEntityDefinitions?.length){
@@ -2562,7 +2682,8 @@ renderer.setAnimationLoop((time,frame)=>{
       if(pcAvatar)pcAvatar.bones.head.visible=false;
     }
     try{
-      if(inVR||!settings.bloom||!screenBloom.render(scene,camera,arena.bloomProfile))renderer.render(scene,camera);
+      const useScreenBloom=settings.bloom&&(!mobileScreen||!settings.auto||liveLevel>=4);
+      if(inVR||!useScreenBloom||!screenBloom.render(scene,camera,arena.bloomProfile))renderer.render(scene,camera);
     }finally{
       vrFovMask.visible=false;monkey.visible=bodyVisible;
       if(pcAvatar){pcAvatar.root.visible=rigVisible;pcAvatar.bones.head.visible=true;}
@@ -2574,6 +2695,9 @@ renderer.setAnimationLoop((time,frame)=>{
   }
   renderSubmissionCpuMs=performance.now()-renderStart;
   maps.didRender();
+  if(mobileGame&&!inVR)mobileGame.update({time,name:maps.name,fps,quality:liveLevel,auto:settings.auto,
+    swimming:swimmingLast,holding:Boolean(desktopActor.held||desktopActor.remoteHeld),driving:Boolean(riddenVehicle),
+    torch:desktopLampOn,hasTool:settings.toolActive,toolMode:toolModes[settings.toolMode-1],hasWeapon:settings.blasterActive,spectating});
   const frameDiagnostics={mode:inVR?'VR':'PC',frameMs:actual*1000,physicsCpuMs,debugCpuMs,mirrorCpuMs,renderSubmissionCpuMs,objects:remoteWorld?spectator.replicaCount:objects.length,
     moving:remoteWorld?null:objects.filter(o=>!o.owner&&!o.frozen&&!o.sleeping&&o.velocity.lengthSq()>.0001).length,
     physicsSubsteps:simulatesObjects?objectPhysicsStats.substeps:null,
