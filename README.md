@@ -1,5 +1,12 @@
 # Gorilla Lab
 
+![Statut : Laboratoire WebXR en développement](https://img.shields.io/badge/Statut-Laboratoire%20WebXR%20en%20d%C3%A9veloppement-596780)
+![Contribution : à préciser](https://img.shields.io/badge/Contribution-%C3%A0%20pr%C3%A9ciser-a78bfa)
+
+Des sources structurées, un atelier de cartes et de modèles, de la physique et une documentation de reprise. Les tests de logique et une compilation ne valident pas le confort ou les performances au casque.
+
+[Contribution humaine et assistance IA](AI_USAGE.md) · [Portfolio](https://itssoren.github.io/)
+
 [Guide de reprise et exercices](./gorilla-lab/docs/README.md) · [Feuille de route V2](./gorilla-lab/docs/roadmap.md) · [Jouer en ligne](https://itssoren.github.io/VR/)
 
 `npm install`, puis `npm run build` et `npm test` à la racine du dépôt.
