@@ -15,6 +15,7 @@ import {createMapAudio} from './map-audio.js';
 import {createScreenBloom} from './hdr-bloom.js';
 import {readTurnAxis,consumeSnap} from './snap-turn.js';
 import {createTeleportGuide,createTeleportTrace,readMoveStick,teleportGesture,travelHelp,travelModes,travelSpeed,walkWithStick} from './vr-travel.js';
+import {drawQuickSettings,panelButtonAt} from './vr-settings-panel.js';
 import {createDiagnostics} from './diagnostics.js';
 import {createSphereBenchmark} from './sphere-benchmark.js';
 import {restoreObject,outsideObjectWorld} from './object-lifecycle.js';
@@ -772,8 +773,14 @@ function display(w,h,width,height,parent){
   const mesh=new T.Mesh(new T.PlaneGeometry(width,height),new T.MeshBasicMaterial({map:texture,transparent:true,depthWrite:false,toneMapped:false}));
   parent.add(mesh);mesh.renderOrder=5;return {ctx,texture,mesh,w,h};
 }
-const panel=display(640,652,.84,.86,scene);
+const panel=display(640,652,.98,.98*652/640,scene);
 panel.mesh.visible=false;
+panel.mesh.material.depthTest=false;
+panel.mesh.renderOrder=12;
+const panelHover=new T.Mesh(new T.PlaneGeometry(1,1),
+  new T.MeshBasicMaterial({color:'#c6ffed',transparent:true,opacity:.22,depthTest:false,depthWrite:false,toneMapped:false}));
+panelHover.position.z=.002;panelHover.renderOrder=13;panelHover.visible=false;
+panel.mesh.add(panelHover);
 const wrist=display(416,84,.32,.065,scene);
 wrist.mesh.visible=false;
 const reflectionView=new T.PerspectiveCamera(75,1,.07,20);
@@ -1352,19 +1359,37 @@ function aimFixture(frame,space,input,activate){
 }
 const cursor=shape(scene,new T.MeshBasicMaterial({color:'#f5dfa0'}),0,0,0,.009,.009,.009);
 cursor.visible=false;
-let hitAreas=[], pendingAim=null;
+let hitAreas=[], pendingAim=null,vrQuickOpen=true;
 function drawPanel(){
   const c=panel.ctx;hitAreas=[];
-  c.clearRect(0,0,640,652);c.fillStyle='#182632';c.fillRect(0,0,640,652);
-  c.font='bold 30px system-ui';c.fillStyle='#fff0cf';c.fillText('GORILLA LAB '+labRelease,25,42);
-  c.font='20px system-ui';c.fillText(fps+' FPS   ·   Q '+liveLevel+'/10   ·   '+(settings.auto?'AUTO':'MANUEL'),390,40);
-  function item(x,y,w,h,label,action,color='#344b59'){
-    c.fillStyle=color;c.fillRect(x,y,w,h);c.fillStyle='#fff4dc';c.font='21px system-ui';
+  c.clearRect(0,0,640,652);c.fillStyle='#101e27';c.fillRect(0,0,640,652);
+  c.fillStyle='#8de4c8';c.fillRect(0,0,640,4);
+  c.font='bold 26px system-ui';c.fillStyle='#eff9f3';c.fillText('Gorilla Lab '+labRelease,25,39,208);
+  c.font='18px system-ui';c.fillText(fps+' FPS · Q'+liveLevel+(settings.auto?' auto':''),250,39,182);
+  function item(x,y,w,h,label,action,color='#294856'){
+    c.beginPath();c.roundRect(x,y,w,h,7);c.fillStyle=color;c.fill();
+    c.strokeStyle='#7faea86b';c.stroke();c.fillStyle='#eff9f3';c.font='600 20px system-ui';
     c.textAlign='center';c.fillText(label,x+w/2,y+h/2+7,w-8);c.textAlign='left';
     hitAreas.push({x,y,w,h,action,label});
   }
+  item(451,10,162,43,'Accès rapide',()=>{vrQuickOpen=true;vrRoomDraft=null;},vrQuickOpen?'#356f5f':'#294856');
   const tabWidth=Math.floor(587/sections.length);
-  sections.forEach(([name],i)=>item(25+i*tabWidth,61,tabWidth-4,44,name,()=>selectPage(i),page===i?'#586d53':'#334b58'));
+  sections.forEach(([name],i)=>item(25+i*tabWidth,61,tabWidth-4,44,name,()=>{
+    vrQuickOpen=false;selectPage(i);
+  },!vrQuickOpen&&page===i?'#356f5f':'#294856'));
+  if(vrQuickOpen){
+    drawQuickSettings(c,item,{
+      travel:settings.vrTravel,speed:settingValue('vrTravelSpeed'),stepVolume:settingValue('stepVolume'),
+      turnWithPanel:settings.snapWithMenu,preset:settingValue('preset'),quality:fps+' FPS · Qualité '+liveLevel+'/10',
+      hint:vrHint||travelHelp[settings.vrTravel-1],
+    },{
+      travel:value=>{if(value!==settings.vrTravel)change('vrTravel',value-settings.vrTravel);},speed:step=>change('vrTravelSpeed',step),
+      volume:step=>change('stepVolume',step),preset:step=>change('preset',step),turn:()=>change('snapWithMenu',1),
+      recenter:positionVrPanel,close:()=>{menu=false;},
+    });
+    panel.texture.needsUpdate=true;
+    return;
+  }
   if(page===5&&vrRoomDraft!==null){
     c.fillStyle='#e9e5ce';c.font='22px system-ui';c.fillText('Code du salon privé',25,139,587);
     c.font='bold 30px monospace';c.fillText(vrRoomDraft||'—',25,188,587);
@@ -1426,18 +1451,18 @@ function drawPanel(){
     const width=Math.min(144,Math.floor(586/menuGroups().length)-4);
     item(25+i*(width+4),114,width,38,name,()=>selectGroup(i),selected?'#546947':'#263d49');
   });
-  const rows=currentRows(),perPage=grouped?9:10,pages=Math.max(1,Math.ceil(rows.length/perPage));
+  const rows=currentRows(),perPage=grouped?7:8,pages=Math.max(1,Math.ceil(rows.length/perPage));
   vrRowsPage=Math.max(0,Math.min(vrRowsPage,pages-1));
   rows.slice(vrRowsPage*perPage,(vrRowsPage+1)*perPage).forEach(([name,key],i)=>{
-    const y=(grouped?166:113)+i*40;
-    if(i%2===0){c.fillStyle='#20323e';c.fillRect(25,y,587,36);}
-    c.fillStyle='#e9e5ce';c.font='22px system-ui';c.fillText(name,37,y+26);
-    if(typeof key==='function') item(406,y,206,36,actionLabel(key),key);
-    else if(typeof settings[key]==='boolean') item(406,y,206,36,toggleLabel(key),()=>change(key,1),settings[key]?'#415c4c':'#344b59');
+    const y=(grouped?166:113)+i*50;
+    if(i%2===0){c.fillStyle='#20323e';c.fillRect(25,y,587,44);}
+    c.fillStyle='#e9e5ce';c.font='22px system-ui';c.fillText(name,37,y+29,286);
+    if(typeof key==='function') item(406,y,206,44,actionLabel(key),key);
+    else if(typeof settings[key]==='boolean') item(406,y,206,44,toggleLabel(key),()=>change(key,1),settings[key]?'#356f5f':'#294856');
     else {
-      item(359,y,44,36,'−',()=>change(key,-1));
-      c.font='20px system-ui';c.textAlign='center';c.fillText(String(settingValue(key)),508,y+25,156);c.textAlign='left';
-      item(568,y,44,36,'+',()=>change(key,1));
+      item(350,y,52,44,'−',()=>change(key,-1));
+      c.font='20px system-ui';c.textAlign='center';c.fillText(String(settingValue(key)),482,y+29,145);c.textAlign='left';
+      item(560,y,52,44,'+',()=>change(key,1));
     }
   });
   if(pages>1){
@@ -1454,13 +1479,18 @@ function setMenu(side){
   menu=!menu;
   if(menu){
     panelHand=side;
-    panelFacing.set(0,0,-1).applyAxisAngle(up,bodyYaw);
-    panel.mesh.position.copy(worldHead).addScaledVector(panelFacing,1.25);
-    panel.mesh.position.y+=.08;
-    panel.mesh.lookAt(worldHead);
-    panel.mesh.updateMatrixWorld(true);
+    vrQuickOpen=true;vrRoomDraft=null;
+    positionVrPanel();
   }
   hudDirty=true;
+}
+function positionVrPanel(){
+  panelFacing.set(0,0,-1).applyAxisAngle(up,bodyYaw);
+  panel.mesh.position.copy(worldHead).addScaledVector(panelFacing,1.25);
+  panel.mesh.position.y+=.08;
+  panel.mesh.lookAt(worldHead);
+  panel.mesh.updateMatrixWorld(true);
+  panelHover.visible=false;
 }
 function aim(frame,space,input,trig){
   const pose=frame.getPose(input.targetRaySpace,space);
@@ -1470,12 +1500,22 @@ function aim(frame,space,input,trig){
   spin.set(q.x,q.y,q.z,q.w);
   forward.set(0,0,-1).applyQuaternion(spin).applyAxisAngle(up,yaw);
   ray.set(raySource,forward);
-  const hit=ray.intersectObject(panel.mesh)[0];
+  const hit=ray.intersectObject(panel.mesh,false)[0];
   if(!hit) return;
   cursor.visible=true;cursor.position.copy(hit.point).addScaledVector(forward,-.012);
-  if(trig){
-    const x=hit.uv.x*panel.w,y=(1-hit.uv.y)*panel.h;
-    hitAreas.find(b=>x>=b.x&&x<=b.x+b.w&&y>=b.y&&y<=b.y+b.h)?.action();
+  cursor.material.depthTest=false;cursor.renderOrder=14;
+  const target=panelButtonAt(hitAreas,hit.uv.x*panel.w,(1-hit.uv.y)*panel.h);
+  if(target){
+    const {width,height}=panel.mesh.geometry.parameters;
+    panelHover.position.x=((target.x+target.w/2)/panel.w-.5)*width;
+    panelHover.position.y=(.5-(target.y+target.h/2)/panel.h)*height;
+    panelHover.scale.set(target.w/panel.w*width,target.h/panel.h*height,1);
+    panelHover.visible=true;
+  }
+  if(trig&&target){
+    target.action();
+    const hand=hands.find(candidate=>candidate.side===input.handedness);
+    if(hand?.valid)pulseHand(hand,.16,24);
     hudDirty=true;
   }
 }
@@ -2401,7 +2441,7 @@ renderer.setAnimationLoop((time,frame)=>{
   maps.updateFlights(time*.001);
   maps.updateHinges(dt,!spectator.role||spectator.role==='vr',spectator.role==='player'||spectator.role==='pc');
   if(hintUntil&&time>hintUntil){hint.hidden=true;hintUntil=0;vrHint='';}
-  cursor.visible=false;toolVisual.hide();toolState.mode=0;
+  cursor.visible=false;cursor.material.depthTest=true;cursor.renderOrder=0;panelHover.visible=false;toolVisual.hide();toolState.mode=0;
   activeBoxes=settings.collisions?arena.boxes:blocked;
   pendingAim=null;fixtureAim=null;toolLook=null;mapLook=null;
   maps.clearGhost();
