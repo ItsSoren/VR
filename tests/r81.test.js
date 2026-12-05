@@ -96,7 +96,7 @@ test('pursuit routes around a U beneath the sight line and accepts a separately 
 
 test('animated immersion agrees with the actual triangles on a bent rotated surface',()=>{
   const piece={x:3,y:1,z:4,w:6,h:2,d:5,yaw:37,
-    water:normalizeWater({waves:.66,waveHeight:1.3,speed:2,wavelength:2.6,direction:61,bend:.42,detail:9})};
+    water:normalizeWater({waves:.66,waveHeight:1.3,speed:2,wavelength:2.6,spread:0,diagonal:'alternating',direction:61,bend:.42,detail:9})};
   const volume=waterVolume(piece),mesh=makeWaterMesh(piece);
   const actual=new Mesh(mesh.geometry,mesh.material);
   actual.position.set(piece.x,piece.y,piece.z);actual.scale.set(piece.w,piece.h,piece.d);actual.rotation.y=piece.yaw*Math.PI/180;

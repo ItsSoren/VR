@@ -363,7 +363,6 @@
       </select></label>
       <button id="sidebar-toggle" title="Masquer ou afficher le panneau de propriétés">Propriétés</button>
       <button id="workspace-fullscreen" aria-pressed="false" title="Éditeur plein écran">⛶ Plein écran</button>
-      <button id="new-poolroom">Pool room</button>
       <button id="new-example">Arène de départ</button>
       <button id="blank-map">Nouvelle map</button>
       <label class="file">Importer JSON<input id="import-map" type="file" accept=".json,application/json"></label>
@@ -408,11 +407,21 @@
             <label class="compact">Accroche<select id="magnet-mode"><option value="face">Faces</option><option value="edge">Arêtes</option></select></label>
             <label class="compact">Portée<select id="magnet-distance"><option value=".04">Faible · 4 cm</option><option value=".10" selected>Moyenne · 10 cm</option><option value=".25">Forte · 25 cm</option></select></label>
             <button id="zoom-fit">Cadrer <kbd>F</kbd></button>
+            <button id="view-wire" aria-pressed="false" title="Afficher ou masquer les triangles (M)">Maillage</button>
             <button id="undo">Annuler <kbd>Ctrl Z</kbd></button>
             <label class="compact">Largeur 3D<input id="view-split" type="range" min="25" max="80" value="62" style="width:88px" title="Répartir les vues"></label>
           </div>
         </div>
         <p class="tool-help" id="tool-help"></p>
+        <div id="wall-trace-controls" hidden style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+          <label>Largeur (m) <input id="wall-width" type="number" min=".15" max="24" step=".1" value="1.5" style="width:64px"></label>
+          <label>Hauteur (m) <input id="wall-height" type="number" min=".1" max="128" step=".1" value="2.5" style="width:64px"></label>
+          <label>Base (m) <input id="wall-base" type="number" step=".1" value="0" style="width:64px"></label>
+          <label>Répétitions <input id="wall-repeat" type="number" min="1" max="24" value="1" style="width:58px"></label>
+          <label><input id="wall-alternate" type="checkbox"> Miroir alterné</label>
+          <input id="wall-color" type="color" value="#d7dce0" aria-label="Couleur du tracé">
+          <button id="wall-finish">Créer le tracé <kbd>Entrée</kbd></button><button id="wall-remove-point">Retirer le dernier point</button>
+        </div>
       </div>
       <div class="views" id="editor-views" data-layout="split">
         <section class="panel view view-3d" aria-labelledby="preview-title">

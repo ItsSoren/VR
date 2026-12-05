@@ -1,6 +1,7 @@
 import {normalizeWater,makeWaterMesh,waterVolume,waterAt,createWaterVision} from './water.js';
 import {ores,terrainDigSettings} from './mining.js';
 import {createExcavation,normalizeExcavation} from './excavation.js';
+import {traceWall} from './wall-trace.js';
 import {createWaterEditor} from './water-editor.js';
 import {poolRoom} from './pool-room.js';
 import {miningCourse} from './mining-course.js';
@@ -47,7 +48,7 @@ const uvFields=['uvScale','uvRotation','uvOffsetX','uvOffsetY'];
 const toolButtons = [...document.querySelectorAll('.tool')];
 const exercise=new URLSearchParams(location.search).get('exercise');
 const entityDemo=exercise==='entites';
-const draftKey=exercise==='lunar'?'gorilla-lab-lunar-draft':exercise==='validation'?'gorilla-lab-validation-r93-draft':exercise==='mining'?'gorilla-lab-mining-draft':exercise==='poolroom'?'gorilla-lab-poolroom-draft':exercise==='blackwater'?'gorilla-lab-blackwater-draft':entityDemo?'gorilla-lab-entity-exercise-draft':'gorilla-lab-editor-draft';
+let draftKey=exercise==='lunar'?'gorilla-lab-lunar-draft':exercise==='validation'?'gorilla-lab-validation-r93-draft':exercise==='mining'?'gorilla-lab-mining-draft':exercise==='poolroom'?'gorilla-lab-poolroom-draft':exercise==='blackwater'?'gorilla-lab-blackwater-draft':entityDemo?'gorilla-lab-entity-exercise-draft':'gorilla-lab-editor-draft';
 const modelPack = readModelPack(localStorage);
 const builtinModelLibrary=createBuiltinModelTemplates();
 const modelLibrary=[...new Map([...builtinModelLibrary,...modelPack.models.filter(model=>model.kind!=='avatar')].map(model=>[model.id,model])).values()].filter(model=>model.parts.length);
@@ -97,7 +98,7 @@ const toolHelp = {
   view: 'Glisse dans la vue 3D pour tourner. Utilise la molette ou pince à deux doigts pour zoomer.',
   block: 'Clique dans la vue 3D ou sur le plan pour poser un bloc. Échap revient à la sélection.',
   ramp: 'Clique dans la vue 3D ou sur le plan pour poser une rampe. Échap revient à la sélection.',
-  wall: 'Clique dans la vue 3D ou sur le plan pour poser un mur. Échap revient à la sélection.',
+  wall: 'Clique sur le plan ou dans la vue 3D pour tracer les angles du mur. Entrée pour créer le tracé, Échap pour annuler.',
   terrain:'Clique pour poser un terrain. Sélectionne-le pour régler le bruit ou la végétation.',
   sculpt:'Clique ou glisse sur un terrain. Le pinceau est réglable dans Relief et végétation.',
   preset:'Choisis une forme rapide et clique où la placer. Tu peux ensuite la modifier ou la remplacer par un modèle.',
@@ -634,6 +635,38 @@ const ghostMarker = new T.Mesh(spawn.geometry, new T.MeshBasicMaterial({
 }));
 ghostBox.visible = ghostMarker.visible = false;
 scene.add(ghostBox, ghostMarker);
+const wallPoints=[];
+const wallLine=new T.Line(new T.BufferGeometry(),new T.LineBasicMaterial({color:'#76dcf7',depthTest:false}));
+wallLine.renderOrder=12;wallLine.frustumCulled=false;scene.add(wallLine);
+function drawWallTrace(){
+  const elevation=Number($('wall-base').value)+Number($('wall-height').value);
+  wallLine.geometry.dispose();
+  wallLine.geometry=new T.BufferGeometry().setFromPoints(wallPoints.map(({x,z})=>new T.Vector3(x,elevation,z)));
+  $('wall-finish').disabled=wallPoints.length<2;
+  $('wall-remove-point').disabled=!wallPoints.length;
+  paintPlan();queueRender();
+}
+function clearWallTrace(){wallPoints.length=0;drawWallTrace();}
+function finishWallTrace(){
+  if(wallPoints.length<2)return;
+  try{
+    const number=(id,min,max)=>T.MathUtils.clamp(Number($(id).value),min,max);
+    const pieces=traceWall(wallPoints,{
+      width:number('wall-width',.15,24),height:number('wall-height',.1,128),base:number('wall-base',-maxWorldHeight,maxWorldHeight),
+      repeat:Math.round(number('wall-repeat',1,24)),alternate:$('wall-alternate').checked,
+      limit:(map.worldSize??240)/2,color:$('wall-color').value,
+    });
+    if(map.pieces.length+pieces.length>maxPieces)throw Error('Le tracé dépasse la limite de pièces.');
+    remember();
+    const first=map.pieces.length;
+    map.pieces.push(...pieces);
+    multiSelection.clear();
+    pieces.forEach((_,i)=>multiSelection.add(first+i));
+    selected=first;
+    setTool('move');sync();
+    notice(pieces.length+' sections créées et sélectionnées.');
+  }catch(error){notice(error.message);}
+}
 
 const raycaster = new T.Raycaster();
 const worldUp = new T.Vector3(0, 1, 0);
@@ -800,6 +833,15 @@ function paintPlan() {
   }
   drawMarker(map.spawn, false);
   for(const entity of map.entities??[])drawMarker(entity,false,true);
+  if(wallPoints.length){
+    context.beginPath();
+    for(const [index,{x,z}] of wallPoints.entries()){
+      const point=transform(x,z);
+      if(index===0)context.moveTo(...point);else context.lineTo(...point);
+    }
+    context.lineWidth=2;context.strokeStyle='#8ee7fc';context.stroke();
+    for(const point of wallPoints)drawMarker(point,true);
+  }
   if (ghost) {
     if (tool === 'spawn') drawMarker(ghost, true);
     else drawFootprint(ghost, '#8ee7fc', '#afefff', 2, .45);
@@ -1510,7 +1552,9 @@ function updateToolHelp(){
 }
 function setTool(next) {
   if(tool!==next)editorTrace('changement d’outil',{ancien:tool,nouveau:next,name:current()?.name});
+  if(tool==='wall'&&next!=='wall')clearWallTrace();
   tool = next;
+  $('wall-trace-controls').hidden=next!=='wall';
   controls.mouseButtons.LEFT=tool==='view'?T.MOUSE.ROTATE:null;
   attachGizmo();
   queueRender();
@@ -1569,6 +1613,7 @@ function fitViews() {
 // Remplace la carte courante en conservant une entrée d’annulation.
 function loadMap(next, message) {
   dryCamera=null;waterEditor.resetPreview();
+  $('debug-wire').checked=false;
   remember();
   map = next;
   heldSnap=null;rejectedSnaps.clear();
@@ -1729,6 +1774,14 @@ function showGhost(preview) {
 
 // Applique la pose calculée au clic, puis met à jour les vues.
 function commitPlacement(canvas, event) {
+  if(tool==='wall'){
+    setEventRay(canvas,event);
+    const point=canvas===plan?toWorld(event):rayPlane(Number($('wall-base').value));
+    if(!point)return;
+    const next={x:snapCoordinate(point.x),z:snapCoordinate(point.z)},last=wallPoints.at(-1);
+    if(last&&Math.hypot(next.x-last.x,next.z-last.z)<.1)return;
+    wallPoints.push(next);drawWallTrace();return;
+  }
   const placement = placementAt(canvas, event);
   if (!placement) {
     notice(tool === 'spawn' ? 'Choisis une surface solide pour placer le départ.' : 'Choisis un point dans la zone de construction.');
@@ -1837,7 +1890,7 @@ function moveGesture(canvas, event) {
   if(tool==='view'||transformModes.has(tool)||gizmo.dragging)return;
   if (!gesture) {
     if (tool === 'move') canvas.toggleAttribute('data-hit', Boolean(pointUnderPointer(canvas, event)));
-    else showGhost(placementAt(canvas, event));
+    else if(tool!=='wall')showGhost(placementAt(canvas, event));
     return;
   }
   if(tool==='sculpt'&&gesture.id===event.pointerId&&gesture.canvas===canvas){
@@ -2219,10 +2272,18 @@ $('rotate').onclick = rotatePiece;
 $('undo').onclick = undo;
 $('zoom-fit').onclick = fitViews;
 $('snap').onchange = () => showGhost(null);
-$('new-poolroom').onclick=()=>{loadMap(parseMap(poolRoom()),'Pool room ouverte.');choose(map.pieces.findIndex(piece=>piece.water));window.setInspectorTab('water');};
+$('wall-finish').onclick=finishWallTrace;
+$('wall-remove-point').onclick=()=>{wallPoints.pop();drawWallTrace();};
+for(const id of ['wall-base','wall-height'])$(id).onchange=drawWallTrace;
 $('new-example').onclick = () => loadMap(defaultMap(), 'Arène de départ ouverte.');
 $('blank-map').onclick = () => {
   const size=T.MathUtils.clamp(Number($('map-world-size').value)||240,24,2048);
+  if(draftKey!=='gorilla-lab-editor-draft'){
+    const url=new URL(location.href);
+    url.searchParams.delete('exercise');
+    history.replaceState(history.state,'',url);
+    draftKey='gorilla-lab-editor-draft';
+  }
   loadMap({
     format:'gorilla-lab-map',version:1,name:'Ma nouvelle map',worldSize:size,
     spawn:{x:0,y:.025,z:3,yaw:0},
@@ -2574,6 +2635,8 @@ const toolKeys = { v: 'move', c: 'view', g: 'translate', r: 'rotate', s: 'scale'
 document.addEventListener('keydown', event => {
   if (event.target.closest?.('input, select, textarea, [contenteditable]') || gesture||gizmo.dragging) return;
   const key = event.key.toLowerCase();
+  if(!event.ctrlKey&&!event.metaKey&&!event.altKey&&key==='enter'&&tool==='wall'){finishWallTrace();event.preventDefault();return;}
+  if(!event.ctrlKey&&!event.metaKey&&!event.altKey&&key==='m'){toggleWire();event.preventDefault();return;}
   if(key==='escape'&&entityEditor.cancelPlacement()){event.preventDefault();return;}
   if (event.ctrlKey || event.metaKey) {
     if (key === 'z') undo();
@@ -2629,11 +2692,23 @@ function updateDebugStats(){
   const count=map?.pieces?.length??0;
   $('debug-stats').textContent=count+' éléments · '+tris.toLocaleString('fr-FR')+' triangles au rendu · espace '+(map?.worldSize??240)+' m';
 }
+const wireMaterials=new Map();
 function refreshDiagnostics(){
   for(const box of [...diagnosticBoxes.children]){diagnosticBoxes.remove(box);box.geometry.dispose();box.material.dispose();}
   grid.visible=$('debug-grid').checked;
+  for(const [material,original] of wireMaterials)material.wireframe=original;
+  wireMaterials.clear();
+  const wire=$('debug-wire').checked;
+  $('view-wire').setAttribute('aria-pressed',String(wire));
+  $('view-wire').textContent=wire?'Quitter le maillage':'Maillage';
   for(const mesh of group.children){
-    if(mesh.material)for(const mat of Array.isArray(mesh.material)?mesh.material:[mesh.material])mat.wireframe=$('debug-wire').checked;
+    if(wire)mesh.traverse(node=>{
+      if(!node.isMesh)return;
+      for(const material of Array.isArray(node.material)?node.material:[node.material]){
+        if(!wireMaterials.has(material))wireMaterials.set(material,material.wireframe);
+        material.wireframe=true;
+      }
+    });
     if($('debug-hitboxes').checked){
       const index=group.children.indexOf(mesh),piece=map.pieces[index];
       if(piece?.model){
@@ -2661,6 +2736,11 @@ function refreshDiagnostics(){
   }
   queueRender();
 }
+function toggleWire(){
+  $('debug-wire').checked=!$('debug-wire').checked;
+  refreshDiagnostics();
+}
+$('view-wire').onclick=toggleWire;
 for(const id of ['debug-grid','debug-wire','debug-hitboxes'])$(id).onchange=refreshDiagnostics;
 $('debug-coords').onchange=()=>{if(!$('debug-coords').checked)updateDebugStats();};
 for(const canvas of [screen,plan])canvas.addEventListener('pointermove',event=>{

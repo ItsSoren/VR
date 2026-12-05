@@ -9,7 +9,7 @@ const sections=[
     ['color','Couleur de surface'],['deep','Couleur profonde'],['opacity','Opacité',.1,1,.01],
     ['waves','Force des vagues',0,1,.01],['waveHeight','Hauteur des vagues (m)',0,.55,.005],
     ['speed','Vitesse de l’animation',0,4,.05],['wavelength','Longueur d’onde (m)',.25,18,.05],
-    ['direction','Direction des vagues (°)',-360,360,1],['reflection','Intensité des reflets',0,1,.01],
+    ['direction','Direction dominante (°)',-360,360,1],['spread','Croisement des vagues',0,1,.05],['seed','Variante des vagues',0,999,1],['reflection','Intensité des reflets',0,1,.01],
     ['reflectionColor','Teinte des reflets'],['roughness','Flou des reflets',.05,1,.01],
     ['surfaceScale','Taille du motif (m)',.1,50,.05],['surfaceMix','Intensité du motif',0,1,.05],
   ]],
@@ -43,6 +43,13 @@ export function createWaterEditor({container,current,place,preview,remember,sync
   presets.append(new Option('Choisir un préréglage',''),new Option('Miroir calme','calme'),
     new Option('Rides légères','rides'),new Option('Eau agitée','agitée'));
   const presetLabel=make('label','Surface');presetLabel.append(presets);body.append(presetLabel);
+  const diagonal=make('select'),diagonalLabel=make('label','Disposition des triangles');
+  diagonal.append(new Option('Diagonales alternées','alternating'),new Option('Diagonales alignées','aligned'));
+  diagonalLabel.append(diagonal);
+  diagonal.onchange=()=>{
+    const piece=current();if(!piece?.water)return;
+    remember();piece.water.diagonal=diagonal.value;sync();
+  };
   const fields=new Map(),normalLimits=new Map();
   const advanced=make('input');advanced.type='checkbox';
   const advancedLabel=make('label','Plages avancées');advancedLabel.prepend(advanced);body.append(advancedLabel);
@@ -85,6 +92,7 @@ export function createWaterEditor({container,current,place,preview,remember,sync
       };
     }
     section.append(group);
+    if(i===0)section.append(diagonalLabel);
     if(i===1){
       const label=make('label',' Rehaut lumineux en intérieur');label.prepend(ceiling);section.append(label,textureLabel,removeTexture);
     }
@@ -155,7 +163,7 @@ export function createWaterEditor({container,current,place,preview,remember,sync
     advanced.checked=Boolean(water.advanced);removeTexture.disabled=!water.surfaceImage;
     props.checked=Boolean(water.affectProps);
     contactSound.value=water.contactSound??'pool';
-    ceiling.checked=water.ceiling;
+    ceiling.checked=water.ceiling;diagonal.value=water.diagonal;
     info.textContent=triangles()+' triangles pour cette surface. La profondeur délimite la zone de nage.';
   }
   return {refresh,resetPreview(){test.textContent='Plonger dans l’aperçu';}};

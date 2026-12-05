@@ -17,6 +17,8 @@ export function normalizeWater(raw){
     opacity:number(raw.opacity,.1,1,.76),clarity:number(raw.clarity,...advancedWaterLimits.clarity,16),
     waves:number(raw.waves,0,1,.35),waveHeight:number(raw.waveHeight,...advancedWaterLimits.waveHeight,.035),
     speed:number(raw.speed,...advancedWaterLimits.speed,.75),wavelength:number(raw.wavelength,...advancedWaterLimits.wavelength,2),
+    spread:number(raw.spread,0,1,.75),seed:Math.round(number(raw.seed,0,999,14)),
+    diagonal:raw.diagonal==='aligned'?'aligned':'alternating',
     direction:number(raw.direction,-360,360,0),reflection:number(raw.reflection,0,1,.57),
     reflectionColor:color(raw.reflectionColor,'#688b9e'),roughness:number(raw.roughness,.05,1,.35),
     bend:number(raw.bend,-.85,.85,0),detail:Math.round(number(raw.detail,...advancedWaterLimits.detail,0)),
@@ -39,26 +41,63 @@ const waveTau=6.283185307179586;
 function bendAt(z,bend){return bend*(z*z*4-.5);}
 const waveAmplitude=piece=>Math.min(piece.water.waveHeight*piece.water.waves,piece.h*.95);
 function waterGrid(piece){
-  const {w,d,water}=piece,span=Math.max(w,d),animated=waveAmplitude(piece)>0;
-  const resolution=water.detail||Math.min(96,Math.max(4,Math.ceil(Math.sqrt(span)*2),
-    animated?Math.ceil(span/water.wavelength*5):0));
-  return [animated?resolution:1,animated||water.bend?resolution:1];
+  const {w,d,water}=piece,animated=waveAmplitude(piece)>0;
+  const resolution=length=>water.detail||Math.min(96,Math.max(4,Math.ceil(Math.sqrt(length)*2),
+    animated?Math.ceil(length/water.wavelength*6):0));
+  return [animated?resolution(w):1,animated||water.bend?resolution(d):1];
 }
+// Independent crossing waves. Keep these coefficients shared by CPU and GPU.
+const crossWaves=[
+  [.94,.342,1.31,1.21,.37,1.17],
+  [-.57,.822,.76,.82,.23,2.38],
+  [.22,-.976,1.74,1.62,.16,3.54],
+];
+function waveTerms(headingX,headingZ,config,wavelength){
+  const k=waveTau/wavelength;
+  return [[headingX*k,headingZ*k,config.speed,1-.76*config.spread,0],
+    ...crossWaves.map(([s,c,frequency,pace,weight,phase])=>[
+      (headingX*c+headingZ*s)*k*frequency,(headingZ*c-headingX*s)*k*frequency,
+      config.speed*pace,weight*config.spread,phase+config.seed*.193*frequency,
+    ])];
+}
+const waveShader=`
+  uniform float t;
+  uniform vec4 waveTerms[4];
+  uniform vec4 waveOffsets;
+  vec3 swellAt(vec2 point) {
+    vec3 wave=vec3(0.);
+    for(int i=0;i<4;i++){
+      vec4 term=waveTerms[i];
+      float phase=dot(point,term.xy)-t*term.z+waveOffsets[i];
+      wave+=term.w*vec3(sin(phase),cos(phase)*term.xy);
+    }
+    return wave;
+  }
+`;
 function waterCell(z,rows,bend){
   const index=Math.max(0,Math.min(rows-1,Math.floor((z+.5)*rows)));
   const z0=index/rows-.5,z1=(index+1)/rows-.5;
   const v=(z-z0)*rows,b0=bendAt(z0,bend),b1=bendAt(z1,bend);
-  return {z0,z1,v,b0,b1,offset:b0+(b1-b0)*v};
+  return {index,z0,z1,v,b0,b1,offset:b0+(b1-b0)*v};
 }
 
 function waveSurface(volume,localX,localZ,time,cell){
-  const {top,amplitude,columns,piece,phaseX,phaseZ,config}=volume;
+  const {top,amplitude,columns,piece,terms,config}=volume;
   if(!amplitude)return top;
   // Match PlaneGeometry's two triangles in each cell, including the bent row positions.
   const {z0,z1,v,b0,b1,offset}=cell;
   const x=localX-offset,index=Math.max(0,Math.min(columns-1,Math.floor((x+.5)*columns)));
   const x0=index/columns-.5,x1=(index+1)/columns-.5,u=T.MathUtils.clamp((x-x0)*columns,0,1);
-  const wave=(x,z)=>Math.sin(x*piece.w*phaseX+z*piece.d*phaseZ-time*config.speed)*amplitude;
+  const wave=(x,z)=>{
+    let sum=0;
+    for(const [kx,kz,speed,weight,offset] of terms)sum+=weight*Math.sin(x*piece.w*kx+z*piece.d*kz-time*speed+offset);
+    return sum*amplitude;
+  };
+  if(config.diagonal==='alternating'&&(index+cell.index)%2){
+    const a=wave(x0+b0,z0),c=wave(x1+b1,z1);
+    return top+(u<=v?(1-v)*a+(v-u)*wave(x0+b1,z1)+u*c:
+      (1-u)*a+(u-v)*wave(x1+b0,z0)+v*c);
+  }
   const b=wave(x0+b1,z1),d=wave(x1+b0,z0);
   if(u+v<=1)return top+(1-u-v)*wave(x0+b0,z0)+v*b+u*d;
   return top+(1-u)*b+(1-v)*d+(u+v-1)*wave(x1+b1,z1);
@@ -74,9 +113,12 @@ export function waterVolume(piece){
   const angle=piece.yaw*Math.PI/180;
   const localHeading=piece.water.direction*Math.PI/180;
   const heading=angle+(piece.water.currentDirection??piece.water.direction)*Math.PI/180;
-  const [columns,rows]=waterGrid(piece),scale=waveTau/piece.water.wavelength;
+  const [columns,rows]=waterGrid(piece);
+  const wavelength=piece.water.spread>0?Math.max(piece.water.wavelength,5*Math.max(piece.w/columns,piece.d/rows)):piece.water.wavelength;
+  const scale=waveTau/wavelength;
+  const terms=waveTerms(Math.sin(localHeading),Math.cos(localHeading),piece.water,wavelength);
   return {piece,config:piece.water,top:piece.y+piece.h*.5,bottom:piece.y-piece.h*.5,
-    amplitude:waveAmplitude(piece),columns,rows,phaseX:Math.sin(localHeading)*scale,phaseZ:Math.cos(localHeading)*scale,
+    amplitude:waveAmplitude(piece),columns,rows,terms,phaseX:Math.sin(localHeading)*scale,phaseZ:Math.cos(localHeading)*scale,
     cos:Math.cos(angle),sin:Math.sin(angle),flowX:Math.sin(heading),flowZ:Math.cos(heading)};
 }
 
@@ -119,7 +161,16 @@ export function applyPropWater(body,volume,seconds,gravity,surface){
 
 export function makeWaterMesh(piece,textures){
   const {water:w}=piece,amplitude=waveAmplitude(piece);
-  const geometry=new T.PlaneGeometry(1,1,...waterGrid(piece));
+  const {columns,rows,terms}=waterVolume(piece);
+  const geometry=new T.PlaneGeometry(1,1,columns,rows);
+  if(w.diagonal==='alternating'){
+    const indices=geometry.index.array;
+    for(let z=0;z<rows;z++)for(let x=0;x<columns;x++){
+      if((x+z)%2===0)continue;
+      const i=(z*columns+x)*6,[a,b,d,,c]=indices.subarray(i,i+6);
+      indices.set([a,b,c,a,c,d],i);
+    }
+  }
   geometry.rotateX(-Math.PI/2);
   const positions=geometry.attributes.position;
   for(let i=0;i<positions.count;i++){
@@ -132,7 +183,8 @@ export function makeWaterMesh(piece,textures){
   const material=new T.ShaderMaterial({
     side:T.DoubleSide,transparent:w.opacity<1,depthWrite:w.opacity>=1,fog:true,
     uniforms:{...T.UniformsUtils.clone(T.UniformsLib.fog),
-      t:{value:0},size:{value:new T.Vector2(piece.w,piece.d)},heading:{value:new T.Vector2(Math.sin(theta),Math.cos(theta))},
+      t:{value:0},waveTerms:{value:terms.map(term=>new T.Vector4(...term.slice(0,4)))},
+      waveOffsets:{value:new T.Vector4(...terms.map(term=>term[4]))},size:{value:new T.Vector2(piece.w,piece.d)},heading:{value:new T.Vector2(Math.sin(theta),Math.cos(theta))},
       tint:{value:new T.Color(w.color)},deep:{value:new T.Color(w.deep)},amount:{value:w.waves},height:{value:amplitude/piece.h},
       surfaceImage:{value:null},surfaceScale:{value:w.surfaceScale},surfaceMix:{value:0},
       pace:{value:w.speed},wavelength:{value:w.wavelength},opacity:{value:w.opacity},reflection:{value:w.reflection},
@@ -145,14 +197,16 @@ export function makeWaterMesh(piece,textures){
       #include <fog_pars_vertex>
       varying vec2 surfacePoint;
       varying vec3 worldPoint;
+      varying float surfaceLevel;
       varying vec3 worldAxisX, worldAxisZ;
-      uniform float t, pace, height, wavelength;
-      uniform vec2 size, heading;
+      ${waveShader}
+      uniform float height;
+      uniform vec2 size;
       void main(){
         vec3 point=position;
         surfacePoint=position.xz*size;
-        float phase=dot(surfacePoint,heading)*6.283185307179586/wavelength-t*pace;
-        point.y+=sin(phase)*height;
+        surfaceLevel=modelMatrix[3].y+modelMatrix[1].y*.5;
+        point.y+=swellAt(surfacePoint).x*height;
         vec4 mvPosition=modelViewMatrix*vec4(point,1.);
         worldPoint=(modelMatrix*vec4(point,1.)).xyz;
         worldAxisX=normalize(modelMatrix[0].xyz);
@@ -164,8 +218,10 @@ export function makeWaterMesh(piece,textures){
       #include <fog_pars_fragment>
       varying vec2 surfacePoint;
       varying vec3 worldPoint;
+      varying float surfaceLevel;
       varying vec3 worldAxisX, worldAxisZ;
-      uniform float t, pace, amount, wavelength, opacity, reflection, ceiling, waveMeters, roughness;
+      ${waveShader}
+      uniform float pace, amount, wavelength, opacity, reflection, ceiling, waveMeters, roughness;
       uniform vec2 heading;
       uniform vec3 tint, deep, reflectionTint;
       uniform sampler2D surfaceImage;
@@ -184,14 +240,13 @@ export function makeWaterMesh(piece,textures){
       void main(){
         float a=dot(surfacePoint,heading)*6.28318/wavelength-t*pace;
         float b=dot(surfacePoint,vec2(-heading.y,heading.x))*8.7/wavelength+t*pace*.63;
-        vec2 crossHeading=vec2(-heading.y,heading.x);
-        vec2 slope=heading*clamp(cos(a)*waveMeters*6.28318/wavelength,-1.3,1.3)
-          +crossHeading*cos(b)*amount*.055;
+        vec3 waves=swellAt(surfacePoint);
+        vec2 slope=clamp(waves.yz*waveMeters,vec2(-.9),vec2(.9));
         vec3 normal=normalize(vec3(0.,1.,0.)-worldAxisX*slope.x-worldAxisZ*slope.y);
         vec3 view=normalize(cameraPosition-worldPoint);
         float grazing=1.-clamp(abs(dot(view,normal)),0.,1.);
         float fresnel=.10+.90*pow(grazing,5.);
-        float swell=sin(a*.67+b)*cos(b*.65-a*.3);
+        float swell=waves.x;
         vec2 drift=vec2(sin(b*.53),cos(a*.31))*.12;
         vec2 grainUv=surfacePoint/surfaceScale+drift;
         float ripples=sin(dot(surfacePoint,vec2(11.13,-8.7))+a*.54)*cos(dot(surfacePoint,vec2(29.35,21.6))-b*.69);
@@ -208,19 +263,21 @@ export function makeWaterMesh(piece,textures){
           vec3 sky=textureCubeUV(waterEnvironment,reflectedDirection,roughness).rgb;
           reflected=mix(reflected,sky*(.42+.58*reflectionTint),mix(.68,.22,ceiling));
         }
-        float highlight=pow(max(0.,dot(reflectedDirection,normalize(vec3(.42,.85,.25)))),mix(90.,12.,roughness));
-        float panelGlow=ceiling*pow(max(0.,sin(surfacePoint.x*.85+reflectedDirection.x*4.)),12.)
+        float highlight=pow(max(0.,dot(reflectedDirection,normalize(vec3(.42,.85,.25)))),mix(140.,28.,roughness));
+        float panelGlow=ceiling*max(0.,reflectedDirection.y)*.32
           *smoothstep(.15,.55,reflectedDirection.y)*(.24+.12*swell);
         if(gl_FrontFacing&&sceneReflectionMix>0.){
-          vec4 projected=sceneReflectionMatrix*vec4(worldPoint,1.);
+          vec4 projected=sceneReflectionMatrix*vec4(worldPoint.x,surfaceLevel,worldPoint.z,1.);
           if(projected.w>0.){
-            vec2 uv=projected.xy/projected.w+slope*.023+vec2(ripples,swell)*amount*.005;
+            vec2 uv=projected.xy/projected.w+slope*.013+vec2(ripples,swell)*amount*.0025;
             vec2 interior=smoothstep(vec2(.015),vec2(.09),uv)*(1.-smoothstep(vec2(.91),vec2(.985),uv));
-            reflected=mix(reflected,texture2D(sceneReflection,clamp(uv,vec2(0.),vec2(1.))).rgb,
+            reflected=mix(reflected,mix(texture2D(sceneReflection,uv).rgb,
+                .5*(texture2D(sceneReflection,uv+vec2(.005,.003)*roughness).rgb+
+                    texture2D(sceneReflection,uv-vec2(.005,.003)*roughness).rgb),roughness),
               sceneReflectionMix*interior.x*interior.y);
           }
         }
-        float mirrorWeight=reflection*(.20+.80*fresnel);
+        float mirrorWeight=reflection*(.11+.89*fresnel);
         if(!gl_FrontFacing){
           base=mix(base,deep,.53);
           mirrorWeight=max(mirrorWeight,reflection*smoothstep(.22,.62,grazing));
