@@ -85,3 +85,9 @@ test('menu authoring validates known presets, signal channels and internal desti
     {label:'Retour',action:'portal',value:'exercise:validation'},
   ]);
 });
+
+test('AZERTY reads from left to right when facing the terminal',()=>{
+  const console=createBuiltinModelTemplates().find(model=>model.assetId==='workshop-console-r93');
+  const row=console.parts.filter(part=>/^[AZERTYUIOP]$/.test(part.name)&&Math.abs(part.position[2]+.396)<.0001);
+  assert.equal(row.sort((a,b)=>b.position[0]-a.position[0]).map(part=>part.name).join(''),'AZERTYUIOP');
+});

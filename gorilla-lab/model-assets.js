@@ -97,7 +97,7 @@ function serviceComputer(){
   const screen='service-computer-screen';
   const box=(name,position,scale,color,finish='matte')=>({name,shape:'box',position,scale,color,finish});
   const key=(value,x,z,width=.043,color='#41494d')=>{
-    return {...box(value,[x,-.207,z],[width,.021,.039],color,'satin'),zone:'pass',
+    return {...box(value,[-x,-.207,z],[width,.021,.039],color,'satin'),zone:'pass',
       reaction:{phase:'use',mode:'key',terminal:screen,key:value,cooldown:.12,sound:'click'}};
   };
   return {...template('workshop-console-r93','Poste informatique de service','structure'),partCollisions:true,parts:[
@@ -118,7 +118,7 @@ function serviceComputer(){
     ...[-.414,-.382,-.35,-.318].map(x=>box('Aération',[x,.073,-.095],[.013,.09,.014],'#172323')),
     {...box('Marche / Arrêt de l’unité centrale',[-.372,-.113,-.114],[.067,.057,.020],'#4c8075','satin'),zone:'pass',
       reaction:{phase:'use',mode:'power',terminal:screen,cooldown:.35,sound:'click'}},
-    box('Clavier mécanique',[.055,-.232,-.439],[.704,.032,.257],'#1b2428','satin'),
+    box('Clavier mécanique',[-.055,-.232,-.439],[.704,.032,.257],'#1b2428','satin'),
     ...['1234567890','AZERTYUIOP','QSDFGHJKLM','WXCVBN'].flatMap((row,line)=>
       Array.from(row,(value,index)=>key(value,-.258+.049*index+.009*line,-.347-line*.049))),
     key('Backspace',.260,-.347,.064,'#586365'),
@@ -126,7 +126,7 @@ function serviceComputer(){
     key('ArrowUp',.347,-.445,.041,'#586365'),
     key('ArrowDown',.347,-.494,.041,'#586365'),
     key('Space',-.024,-.544,.264,'#586365'),
-    {name:'Molette',shape:'cylinder',position:[.345,-.197,-.350],scale:[.059,.043,.059],
+    {name:'Molette',shape:'cylinder',position:[-.345,-.197,-.350],scale:[.059,.043,.059],
       zone:'pass',color:'#a28055',finish:'satin',
       reaction:{phase:'use',mode:'dial',terminal:screen,cooldown:.15,sound:'click'}},
   ]};
