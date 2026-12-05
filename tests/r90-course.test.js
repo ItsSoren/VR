@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parseMap} from '../gorilla-lab/map-format.js';
-import {createValidationCourse,VALIDATION_STATIONS} from '../gorilla-lab/validation-course.js';
+import {createValidationCourse,VALIDATION_STATIONS,LUNAR_STATIONS} from '../gorilla-lab/validation-course.js';
+import {createLunarCourse} from '../gorilla-lab/lunar-course.js';
 
 const map=parseMap(createValidationCourse());
 const tolerance=1e-8;
@@ -86,12 +87,29 @@ test('all hands-on stations survive map normalization',()=>{
   const pits=map.pieces.filter(p=>p.terrain?.diggable).map(p=>p.terrain);
   assert.deepEqual(pits.map(p=>p.digResetSeconds),[12,0]);
   assert.deepEqual(pits.map(p=>p.ore),['copper','quartz']);
-  const console=byName('Bureau de contrôle R90');
-  assert.ok(console.model.parts.filter(p=>p.reaction?.mode==='key').length>=26);
+  const console=byName('Bureau de contrôle');
+  assert.equal(console.model.parts.filter(p=>p.reaction?.mode==='key').length,3);
+  assert.ok(console.model.parts.some(p=>p.reaction?.mode==='power'));
   assert.ok(console.model.parts.some(p=>p.reaction?.mode==='dial'));
   const signaled=map.entities[0].sculpt.reactions.find(r=>r.type==='signal').channel;
-  assert.equal(byName('Bouton orange auxiliaire').model.parts[1].reaction.signal,signaled);
-  assert.ok(console.model.parts.some(p=>p.reaction?.signal===signaled));
+  assert.equal(map.pieces.find(p=>p.name.startsWith('Interphone orange')).model.parts[1].reaction.signal,signaled);
+  const options=console.model.parts.find(p=>p.reaction?.mode==='terminal').reaction.options;
+  assert.ok(options.some(option=>option.action==='signal'&&option.value===signaled));
+  assert.ok(options.some(option=>option.action==='quality'&&option.value==='Vitrine'));
+  assert.ok(options.some(option=>option.action==='portal'&&option.value==='exercise:lunar'));
   assert.equal(map.entities[0].sculpt.reactions.find(r=>r.type==='use').direction,'front');
   assert.equal(map.entities[1].sculpt.reactions.find(r=>r.type==='enter').actions[1].at,.35);
+});
+
+test('the lunar field course round-trips with excavatable volumes, gravity tracks and a return portal',()=>{
+  const lunar=parseMap(createLunarCourse());
+  assert.equal(lunar.exercise,'lunar');
+  const volumes=lunar.pieces.filter(piece=>piece.excavation);
+  assert.equal(volumes.length,2);
+  assert.ok(volumes[0].excavation.hardness<volumes[1].excavation.hardness);
+  assert.ok(lunar.pieces.some(piece=>piece.terrain&&piece.gravity<.5));
+  assert.ok(lunar.pieces.some(piece=>piece.model?.parts.some(part=>part.portal==='exercise:validation')));
+  const scenarios=[...VALIDATION_STATIONS,...LUNAR_STATIONS].flatMap(station=>station.tests);
+  assert.equal(new Set(scenarios.map(test=>test.id)).size,scenarios.length);
+  assert.deepEqual(parseMap(JSON.stringify(lunar)),lunar);
 });

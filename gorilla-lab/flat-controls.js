@@ -67,7 +67,7 @@ export function touchStick(dx,dy,out){
 }
 
 
-const oneShotKeys=new Set(['KeyC','KeyE','KeyF','KeyG','KeyL','KeyT','KeyX','Space']);
+const oneShotKeys=new Set(['KeyC','KeyE','KeyF','KeyG','KeyL','KeyT','KeyV','KeyX','Space']);
 
 // Une action brève survit jusqu’à la prochaine image, même si la touche est déjà relâchée.
 export function createKeyboardState(){

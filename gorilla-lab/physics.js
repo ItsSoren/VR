@@ -434,13 +434,13 @@ export function placeObject(body,boxes,onTerrainImpact,linear,angular){
     let moved=false;
     for(const box of boxes){
       if(!nearBox(body.mesh.position,body.radius,box))continue;
-      const depth=shapeContact(body,box,normal,onTerrainImpact&&box.oreNode?contact:undefined);
+      const depth=shapeContact(body,box,normal,onTerrainImpact&&(box.oreNode||box.excavation)?contact:undefined);
       if(depth<=1e-6)continue;
-      if(onTerrainImpact&&(box.heightfield||box.oreNode)){
+      if(onTerrainImpact&&(box.heightfield||box.oreNode||box.excavation)){
         kinematicContactLever.subVectors(contact,body.mesh.position);
         kinematicContactVelocity.crossVectors(angular,kinematicContactLever).add(linear);
         const speed=-normal.dot(kinematicContactVelocity);
-        if(speed>2)onTerrainImpact(body,box,contact,speed);
+        if(speed>2)onTerrainImpact(body,box,contact,speed,normal);
       }
       body.mesh.position.addScaledVector(normal,depth);
       moved=true;
@@ -605,7 +605,7 @@ function resolveContact(a,b,box,depth,rebound,onImpact,onTerrainImpact){
   const inwardSpeed=relativeVelocity.dot(normal);
   let changed=false;
   if(inwardSpeed<-1e-5){
-    if((box?.heightfield||box?.oreNode)&&inwardSpeed<-2)onTerrainImpact?.(body,box,contact,-inwardSpeed);
+    if((box?.heightfield||box?.oreNode||box?.excavation)&&inwardSpeed<-2)onTerrainImpact?.(body,box,contact,-inwardSpeed,normal);
     if(box?.sound&&-inwardSpeed>=box.sound.minImpact)onImpact?.(body,box.sound,contact,-inwardSpeed);
     const bounce=inwardSpeed<-.8?T.MathUtils.clamp(rebound*(box?.bounce??1)*(body.spec?.physics?.bounce??1)*(other?.spec?.physics?.bounce??1),0,.98):0;
     const impulse=-inwardSpeed*(1+bounce)/(impulseResponse(a,leverA,normal)+impulseResponse(b,leverB,normal));

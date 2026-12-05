@@ -452,7 +452,7 @@ function stopHingePreview(){
   cancelAnimationFrame(hingeFrame);hingeFrame=0;$('hinge-preview').value=0;
   $('hinge-play').textContent='Lire';
 }
-const reactionFields=['phase','mode','terminal','key','pages','signal','cooldown','messageOn','messageOff','door','doorState','doorDelay','receiver','light','lightState','lightColor','sound','soundVolume'];
+const reactionFields=['phase','mode','terminal','key','pages','options','signal','cooldown','messageOn','messageOff','door','doorState','doorDelay','receiver','light','lightState','lightColor','sound','soundVolume'];
 function updateReactionInspector(){
   const model=currentModel(),part=currentPart();
   const eligible=part&&model.kind==='structure'&&(part.zone!=='trigger'||model.partCollisions&&model.properties.collidable);
@@ -471,11 +471,13 @@ function updateReactionInspector(){
   options('door',value=>Boolean(value.hinge));
   options('light',value=>value.zone!=='trigger');
   options('terminal',value=>value.zone!=='trigger'&&value.reaction?.mode==='terminal');
-  $('reaction-terminal-label').hidden=!['key','dial'].includes(reaction.mode);
+  $('reaction-terminal-label').hidden=!['key','dial','power'].includes(reaction.mode);
   $('reaction-key-label').hidden=reaction.mode!=='key';
   $('reaction-pages-label').hidden=reaction.mode!=='terminal';
+  $('reaction-options-label').hidden=reaction.mode!=='terminal';
   $('reaction-key').value=reaction.key??'';
   $('reaction-pages').value=reaction.pages?.join('\n')??'';
+  $('reaction-options').value=reaction.options?.map(option=>[option.label,option.action,option.value].join(' | ')).join('\n')??'';
   setOptions($('reaction-sound'),[['','Aucun'],...Object.entries(actionSounds)],reaction.sound??'');
   $('reaction-doorState').querySelector('[value=hold]').hidden=part.zone!=='trigger';
   $('reaction-doorState').value=reaction.doorState??'open';

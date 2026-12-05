@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {normalizeOre} from './mining.js';
+import {normalizeOre,terrainDigSettings} from './mining.js';
 import {normalizeModelPack,createModelUnitGeometry,createModelMaterial,disposeModelMaterial,modelDimensions} from './model-pack.js';
 
 export const maxTerrainDetail=512;
@@ -94,10 +94,12 @@ function readTerrainRules(value,area){
 export function normalizeTerrain(value = {},area=1) {
   const detail=terrainDetail(value?.detail);
   const heights = value?.heights,ore=normalizeOre(value?.ore);
+  const dig=value?.diggable===true?terrainDigSettings(value):null;
   return {
     detail,
-    ...(value?.diggable===true&&ore?{ore,oreYield:Math.round(bounded(value.oreYield,1,24,6))}:{}),
-    ...(value?.diggable===true?{diggable:true,digResetSeconds:Math.round(bounded(value.digResetSeconds,0,3600,60))}:{}),
+    ...(dig&&ore?{ore,oreYield:Math.round(bounded(value.oreYield,1,24,6))}:{}),
+    ...(dig?{diggable:true,digResetSeconds:Math.round(bounded(value.digResetSeconds,0,3600,60)),
+      digHardness:dig.hardness,digRadius:dig.radius,digDepth:dig.depth}:{}),
     ...(['varied','irregular','staggered'].includes(value?.triangulation)?{triangulation:value.triangulation}:{}),
     ...(value?.thickness>0?{thickness:bounded(value.thickness,0,100,0)}:{}),
     seed: Math.round(bounded(value?.seed, 0, 2147483647, 1)),
@@ -109,7 +111,7 @@ export function normalizeTerrain(value = {},area=1) {
     edgeFade:bounded(value?.edgeFade,0,1,0),
     ...(value?.reliefArea?{reliefArea:normalizeReliefArea(value.reliefArea)}:{}),
     rules:readTerrainRules(value??{},area),
-    ...(['triplanar','regolith'].includes(value?.projection)?{projection:value.projection}:{}),
+    ...(['triplanar','regolith'].includes(value?.projection)||dig&&value?.projection==='flat'?{projection:value.projection}:dig?{projection:'triplanar'}:{}),
     textureDensity:bounded(value?.textureDensity,.0001,maxTextureDensity,defaultTerrainTextureDensity),
     grassTexture:typeof value?.grassTexture==='string'&&value.grassTexture.length<500000&&texturePattern.test(value.grassTexture)?value.grassTexture:null,
     heights: Array.isArray(heights) && heights.length === (detail + 1) ** 2
@@ -353,7 +355,8 @@ function neighborHeight(grid, col, row) {
   return total / count;
 }
 
-export function sculptTerrain(piece, x, z, { mode, radius, strength, target, reuseOffsets=false, changedVertices } = {}) {
+export function sculptTerrain(piece, x, z, { mode, radius, strength, target, reuseOffsets=false, changedVertices,
+  excavationDepth, originalOffsets } = {}) {
   if (!piece?.terrain || !['raise', 'lower', 'smooth', 'flatten'].includes(mode) ||
       ![x, z, radius, strength].every(Number.isFinite) || radius <= 0 || strength <= 0) return false;
 
@@ -371,6 +374,7 @@ export function sculptTerrain(piece, x, z, { mode, radius, strength, target, reu
   const stride = detail + 1;
   const reuse=reuseOffsets&&grid.heights&&(mode==='raise'||mode==='lower');
   const offsets = (reuse?grid.heights:grid.heights?.slice()) ?? new Array(stride ** 2).fill(0);
+  const limitExcavation=mode==='lower'&&Number.isFinite(excavationDepth)&&excavationDepth>0;
   let touched = false, changed = false;
 
   function stamp(col, row, weight) {
@@ -380,6 +384,7 @@ export function sculptTerrain(piece, x, z, { mode, radius, strength, target, reu
     let offset;
     if (mode === 'raise' || mode === 'lower') {
       offset = previous + (mode === 'raise' ? 1 : -1) * strength * weight;
+      if(limitExcavation)offset=Math.max(offset,(originalOffsets?.[i]??0)-excavationDepth);
     } else {
       const wanted = mode === 'flatten' ? flat : neighborHeight(grid, col, row);
       offset = lerp(surface[i], wanted, Math.min(1, strength) * weight) - procedural[i];

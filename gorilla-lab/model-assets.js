@@ -23,7 +23,8 @@ function ensureRegistry(){
   const specs=createArenaObjectSpecs();
   const ids=spawnAssetIds;
   registry=new Map(specs.flatMap((spec,index)=>[[ids[index],{geometry:spec.geo,material:spec.material,mass:spec.mass,properties:spec.properties??{}}]]));
-  registry.set('spawn-pickaxe',{geometry:new T.BoxGeometry(.045,.65,.045),material:new T.MeshStandardMaterial({color:'#94663f'})});
+  registry.set('spawn-pickaxe',{geometry:new T.CapsuleGeometry(.0225,.605,4,10),
+    material:new T.MeshStandardMaterial({color:'#9b6940',roughness:.88})});
   for(const [id,ore] of Object.entries(ores)){
     for(const [key,radius] of [[oreDropAsset(id),.15],['vein-'+id,.48]]){
       const geometry=new T.IcosahedronGeometry(radius,0).scale(1,.7,.84);
@@ -33,6 +34,7 @@ function ensureRegistry(){
   registry.set('workshop-button',{geometry:new T.BoxGeometry(.24,.24,.08),material:new T.MeshStandardMaterial({color:'#34434a'})});
   registry.set('workshop-terminal',{geometry:new T.BoxGeometry(.65,.48,.21),material:new T.MeshStandardMaterial({color:'#303840'})});
   registry.set('workshop-console',registry.get('workshop-terminal'));
+  registry.set('workshop-console-r93',registry.get('workshop-terminal'));
   registry.set('chrome-sphere',{
     geometry:new T.IcosahedronGeometry(.54,2),
     material:new T.MeshStandardMaterial({color:'#c8e6ed',metalness:1,roughness:.16}),
@@ -81,6 +83,40 @@ function deskTerminal(){
       reaction:{phase:'use',mode:'dial',terminal:screen,cooldown:.15,sound:'click'}},
   ]};
 }
+function serviceComputer(){
+  const screen='service-computer-screen';
+  const box=(name,position,scale,color,finish='matte')=>({name,shape:'box',position,scale,color,finish});
+  const key=(name,value,x,z,color,width=.09)=>{
+    return {...box(name,[x,-.184,z],[width,.038,.09],color,'satin'),zone:'pass',
+      reaction:{phase:'use',mode:'key',terminal:screen,key:value,cooldown:.14,sound:'click'}};
+  };
+  return {...template('workshop-console-r93','Poste informatique de service','structure'),partCollisions:true,parts:[
+    box('Plateau stratifié',[0,-.27,-.23],[1.14,.065,.75],'#303f43','satin'),
+    box('Chant du plateau',[0,-.268,-.603],[1.14,.05,.016],'#b28751','satin'),
+    ...[-.48,.48].flatMap(x=>[-.52,.045].map(z=>
+      box('Pied métallique',[x,-.66,z],[.06,.72,.06],'#303f43','metal'))),
+    box('Pied de moniteur',[.14,-.21,.012],[.34,.04,.235],'#263a3f','satin'),
+    box('Colonne de moniteur',[.14,-.119,.041],[.10,.17,.10],'#263a3f','satin'),
+    box('Cadre de moniteur',[.14,.109,.032],[.62,.35,.135],'#263a3f','satin'),
+    {...box('Écran',[.14,.12,-.04],[.55,.278,.027],'#0e2426'),zone:'pass',actionId:screen,
+      reaction:{phase:'use',mode:'terminal',messageOn:'Poste de service prêt',messageOff:'Poste éteint',
+        options:[{label:'Qualité fluide',action:'quality',value:'Fluide'},
+          {label:'Qualité vitrine',action:'quality',value:'Vitrine'},
+          {label:'Appeler la Vigie',action:'signal',value:'terminal-valider'}]}},
+    box('Unité centrale',[-.372,-.045,.032],[.194,.377,.241],'#3e4b46','satin'),
+    box('Bandeau unité centrale',[-.372,-.122,-.096],[.167,.167,.022],'#202e30','satin'),
+    ...[-.414,-.382,-.35,-.318].map(x=>box('Aération',[x,.073,-.095],[.013,.09,.014],'#172323')),
+    {...box('Marche / Arrêt',[-.371,-.18,-.21],[.111,.036,.10],'#34796b','satin'),zone:'pass',
+      reaction:{phase:'use',mode:'power',terminal:screen,cooldown:.35,sound:'click'}},
+    box('Pupitre de navigation',[.14,-.216,-.404],[.58,.052,.28],'#273a3e','satin'),
+    key('Précédent','ArrowUp',.282,-.376,'#456f73'),
+    key('Suivant','ArrowDown',.282,-.489,'#456f73'),
+    key('Valider','Enter',.087,-.43,'#438a75',.18),
+    {name:'Molette',shape:'cylinder',position:[-.097,-.162,-.43],scale:[.107,.067,.107],
+      zone:'pass',color:'#94744c',finish:'satin',
+      reaction:{phase:'use',mode:'dial',terminal:screen,cooldown:.15,sound:'click'}},
+  ]};
+}
 export function createBuiltinModelTemplates(){
   const templates=[
     ...[
@@ -93,8 +129,16 @@ export function createBuiltinModelTemplates(){
     ].map(([id,name])=>template(id,name)),
     {...template('spawn-pickaxe','Pioche'),parts:[
       part('Manche','spawn-pickaxe'),
-      {name:'Tête',shape:'box',position:[0,.31,0],scale:[.33,.06,.055],rotation:[0,0,0],color:'#75858e',surface:'plain'},
-      {name:'Pointe',shape:'box',position:[.17,.29,0],scale:[.12,.035,.044],rotation:[0,0,-.35],color:'#a7b3b9',surface:'plain'},
+      {name:'Tête en acier forgé',shape:'custom',position:[.025,.294,0],scale:[.39,.14,.12],
+        profile:{mode:'extrude',symmetric:false,depth:.43,bevel:.018,points:[
+          [-.49,-.31],[-.42,-.05],[-.3,.17],[-.16,.30],[0,.32],[.16,.26],
+          [.31,.08],[.43,-.15],[.5,-.35],[.36,-.23],[.21,-.087],[.09,.003],
+          [-.08,.005],[-.24,-.042],[-.38,-.16],
+        ]},rotation:[0,0,0],color:'#899ba0',finish:'metal',surface:'plain'},
+      {name:'Collier de fixation',shape:'cylinder',position:[0,.275,0],scale:[.059,.063,.058],
+        rotation:[0,0,0],color:'#40515b',finish:'metal',surface:'plain'},
+      {name:'Poignée gainée',shape:'cylinder',position:[0,-.241,0],scale:[.049,.142,.049],
+        rotation:[0,0,0],color:'#54352b',finish:'matte',surface:'wood'},
     ]},
     ...Object.entries(ores).flatMap(([id,ore])=>[
       template(oreDropAsset(id),'Éclat de '+ore.name.toLowerCase()),
@@ -118,6 +162,7 @@ export function createBuiltinModelTemplates(){
       {name:'Clavier',shape:'box',position:[0,-.19,-.17],scale:[.47,.07,.17],color:'#47525b'},
     ]},
     deskTerminal(),
+    serviceComputer(),
     template('chrome-sphere','Sphère chrome','prop',{frozen:true}),
   ];
   return templates;

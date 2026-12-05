@@ -7,7 +7,8 @@ export function createMobileGame({enabled,settingsPanel,openSettings,stopInput})
   const action=node('touch-interact'),jump=node('touch-jump'),dive=node('touch-dive'),fire=node('touch-fire');
   const [lamp,tool,mode,weapon]=['lamp','tool','mode','weapon'].map(key=>kit.querySelector('[data-flat-action="'+key+'"]'));
   const camera=kit.querySelector('[data-flat-action="camera"]');
-  const playerTools=Array.from(kit.querySelectorAll('button')).filter(button=>button!==camera&&button!==mode);
+  const mine=kit.querySelector('[data-flat-action="mine"]');
+  const playerTools=Array.from(kit.querySelectorAll('button')).filter(button=>button!==camera&&button!==mode&&button!==mine);
   let started=false,firstFrame=false,ascending=false,diving=false,nextUpdate=0;
   document.body.classList.add('mobile-game','mobile-blocked');
   settingsPanel.hidden=true;openSettings.hidden=true;
@@ -43,7 +44,7 @@ export function createMobileGame({enabled,settingsPanel,openSettings,stopInput})
     stick.style.setProperty('--stick-x',(x*31).toFixed(1)+'px');
     stick.style.setProperty('--stick-y',(z*31).toFixed(1)+'px');
   }
-  function update({time, name, fps, quality, auto, swimming, holding, driving, torch, hasTool, toolMode, hasWeapon, spectating}){
+  function update({time, name, fps, quality, auto, swimming, holding, driving, torch, hasTool, toolMode, hasWeapon, spectating,canMine}){
     if(time<nextUpdate)return;
     nextUpdate=time+85;
     if(!firstFrame){
@@ -59,6 +60,7 @@ export function createMobileGame({enabled,settingsPanel,openSettings,stopInput})
     for(const button of playerTools)button.hidden=spectating;
     camera.hidden=!spectating;
     mode.hidden=!hasTool||spectating;
+    mine.hidden=!canMine||hasTool||hasWeapon||spectating;
     if(hasTool)write(mode,toolMode);
     pressed(lamp,torch);pressed(tool,hasTool);pressed(weapon,hasWeapon);
     if(!swimming)diving=false;

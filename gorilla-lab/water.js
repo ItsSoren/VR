@@ -18,6 +18,7 @@ export function normalizeWater(raw){
     waves:number(raw.waves,0,1,.35),waveHeight:number(raw.waveHeight,...advancedWaterLimits.waveHeight,.035),
     speed:number(raw.speed,...advancedWaterLimits.speed,.75),wavelength:number(raw.wavelength,...advancedWaterLimits.wavelength,2),
     direction:number(raw.direction,-360,360,0),reflection:number(raw.reflection,0,1,.57),
+    reflectionColor:color(raw.reflectionColor,'#688b9e'),roughness:number(raw.roughness,.05,1,.35),
     bend:number(raw.bend,-.85,.85,0),detail:Math.round(number(raw.detail,...advancedWaterLimits.detail,0)),
     density:number(raw.density,...advancedWaterLimits.density,1),drag:number(raw.drag,...advancedWaterLimits.drag,2.8),
     propulsion:number(raw.propulsion,...advancedWaterLimits.propulsion,1),current:number(raw.current,...advancedWaterLimits.current,0),
@@ -135,13 +136,15 @@ export function makeWaterMesh(piece,textures){
       tint:{value:new T.Color(w.color)},deep:{value:new T.Color(w.deep)},amount:{value:w.waves},height:{value:amplitude/piece.h},
       surfaceImage:{value:null},surfaceScale:{value:w.surfaceScale},surfaceMix:{value:0},
       pace:{value:w.speed},wavelength:{value:w.wavelength},opacity:{value:w.opacity},reflection:{value:w.reflection},
+      waveMeters:{value:amplitude},reflectionTint:{value:new T.Color(w.reflectionColor??'#688b9e')},roughness:{value:w.roughness??.35},
       ceiling:{value:Number(w.ceiling)},
     },
     vertexShader:`
       #include <fog_pars_vertex>
       varying vec2 surfacePoint;
       varying vec3 worldPoint;
-      uniform float t, pace, height, amount, wavelength;
+      varying vec3 worldAxisX, worldAxisZ;
+      uniform float t, pace, height, wavelength;
       uniform vec2 size, heading;
       void main(){
         vec3 point=position;
@@ -150,6 +153,8 @@ export function makeWaterMesh(piece,textures){
         point.y+=sin(phase)*height;
         vec4 mvPosition=modelViewMatrix*vec4(point,1.);
         worldPoint=(modelMatrix*vec4(point,1.)).xyz;
+        worldAxisX=normalize(modelMatrix[0].xyz);
+        worldAxisZ=normalize(modelMatrix[2].xyz);
         gl_Position=projectionMatrix*mvPosition;
         #include <fog_vertex>
       }`,
@@ -157,17 +162,21 @@ export function makeWaterMesh(piece,textures){
       #include <fog_pars_fragment>
       varying vec2 surfacePoint;
       varying vec3 worldPoint;
-      uniform float t, pace, amount, wavelength, opacity, reflection, ceiling;
+      varying vec3 worldAxisX, worldAxisZ;
+      uniform float t, pace, amount, wavelength, opacity, reflection, ceiling, waveMeters, roughness;
       uniform vec2 heading;
-      uniform vec3 tint, deep;
+      uniform vec3 tint, deep, reflectionTint;
       uniform sampler2D surfaceImage;
       uniform float surfaceScale, surfaceMix;
       void main(){
         float a=dot(surfacePoint,heading)*6.28318/wavelength-t*pace;
         float b=dot(surfacePoint,vec2(-heading.y,heading.x))*8.7/wavelength+t*pace*.63;
-        vec3 normal=normalize(vec3(cos(a)*amount*.19+sin(b)*amount*.075,1.,cos(b)*amount*.12));
+        vec2 crossHeading=vec2(-heading.y,heading.x);
+        vec2 slope=heading*clamp(cos(a)*waveMeters*6.28318/wavelength,-1.3,1.3)
+          +crossHeading*cos(b)*amount*.055;
+        vec3 normal=normalize(vec3(0.,1.,0.)-worldAxisX*slope.x-worldAxisZ*slope.y);
         vec3 view=normalize(cameraPosition-worldPoint);
-        float fresnel=pow(1.-abs(dot(view,normal)),3.);
+        float fresnel=.025+.975*pow(1.-clamp(abs(dot(view,normal)),0.,1.),5.);
         float swell=sin(a*.67+b)*cos(b*.65-a*.3);
         vec2 drift=vec2(sin(b*.53),cos(a*.31))*.12;
         vec2 grainUv=surfacePoint/surfaceScale+drift;
@@ -178,11 +187,12 @@ export function makeWaterMesh(piece,textures){
           vec3 fine=texture2D(surfaceImage,mat2(.8,.6,-.6,.8)*grainUv*2.7-heading*t*.018*pace).rgb;
           base=mix(base,base*(.55+mix(big,fine,.34)),surfaceMix);
         }
-        vec2 tiles=abs(fract(worldPoint.xz/vec2(3.,3.8)+normal.xz*.8)-.5);
-        float panels=(1.-smoothstep(.16,.245,tiles.x))*(1.-smoothstep(.16,.245,tiles.y));
-        vec3 reflected=vec3(.58,.77,.93)+panels*ceiling*.65;
-        float spark=pow(max(0.,dot(reflect(-view,normal),normalize(vec3(.42,.85,.25)))),42.);
-        vec3 result=mix(base,reflected,clamp(reflection*(.12+fresnel*.77),0.,1.))+spark*reflection*.28;
+        vec3 reflectedDirection=reflect(-view,normal);
+        float horizon=1.-clamp(reflectedDirection.y,0.,1.);
+        vec3 reflected=mix(reflectionTint*.76,reflectionTint*.34,horizon);
+        float highlight=pow(max(0.,dot(reflectedDirection,normalize(vec3(.42,.85,.25)))),mix(90.,12.,roughness));
+        float panelGlow=ceiling*.06;
+        vec3 result=mix(base,reflected,reflection*fresnel)+reflectionTint*highlight*reflection*(.24*(1.-roughness)+panelGlow);
         if(!gl_FrontFacing)result=mix(result,tint,.38);
         gl_FragColor=vec4(result,clamp(opacity+fresnel*.15,0.,1.));
         #include <tonemapping_fragment>

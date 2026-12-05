@@ -16,9 +16,27 @@ export function normalizeDeposit(value){
 
 export const oreDropAsset=ore=>'ore-'+ore;
 
-export function mineableImpact(assetId,speed){
-  if(!Number.isFinite(speed))return false;
-  return speed>=(assetId==='spawn-pickaxe'?2.2:5.5);
+const range=(value,min,max,fallback)=>Number.isFinite(value)?Math.min(max,Math.max(min,value)):fallback;
+
+export function terrainDigSettings(terrain){
+  return {
+    hardness:range(terrain?.digHardness,1,10,4),
+    radius:range(terrain?.digRadius,.15,8,.85),
+    depth:range(terrain?.digDepth,.15,30,2),
+  };
+}
+
+function strikeThreshold(hardness){
+  return 4+range(hardness,1,10,4)*.75;
+}
+
+export function mineableImpact(assetId,speed,hardness){
+  return assetId==='spawn-pickaxe'&&Number.isFinite(speed)&&speed>=strikeThreshold(hardness);
+}
+
+export function digImpactStrength(speed,hardness){
+  const excess=speed-strikeThreshold(hardness);
+  return Number.isFinite(excess)&&excess>=0?Math.min(.36,.09+excess*.026):0;
 }
 
 export function recordOreStrike(state,ore){

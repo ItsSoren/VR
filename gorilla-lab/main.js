@@ -1,6 +1,8 @@
 import {oreDropAsset} from './mining.js';
 import {miningCourse} from './mining-course.js';
 import {createValidationCourse} from './validation-course.js';
+import {createLunarCourse} from './lunar-course.js';
+import {createPlayerStep} from './player-step.js';
 import {createWaterContactFx} from './water-contact-fx.js';
 import {applyWaterMotion,applyPropWater,createWaterVision} from './water.js';
 import {poolRoom} from './pool-room.js';
@@ -83,6 +85,7 @@ let lastShadowRender=-Infinity;
 renderer.toneMapping=T.ACESFilmicToneMapping;
 renderer.toneMappingExposure=1.15;
 const scene=new T.Scene();
+const tryPlayerStep=createPlayerStep();
 const teleportGuide=createTeleportGuide(scene),traceTeleport=createTeleportTrace();
 const teleportState={ready:false,aiming:false};
 const moveStick=new T.Vector2(),stickTarget=new T.Vector3(),teleportOrigin=new T.Vector3(),
@@ -903,7 +906,10 @@ const creatureSimulation=createEntitySimulation((player,entity)=>{if(player.id==
   id:entity.id,x:entity.x,y:entity.y,z:entity.z,yaw:entity.yaw,reactionRule:entity.reactionRule,
 };});
 const localCreaturePlayer={id:0,x:0,y:0,z:0};
-maps=connectMaps({scene,arena,boot,isImmersive:()=>renderer.xr.isPresenting,onReset:angle=>{
+  maps=connectMaps({scene,arena,boot,isImmersive:()=>renderer.xr.isPresenting,
+    textureAnisotropy:()=>Math.min(renderer.capabilities.getMaxAnisotropy(),
+      renderer.xr.isPresenting||mobileScreen?liveLevel>=7?4:2:liveLevel>=8?16:liveLevel>=4?8:4),
+    onReset:angle=>{
   cancelSphereBenchmark('carte changée');
   sphereBenchPair=[];
   clearObjects();spectator.clearMapReplicas();
@@ -1549,7 +1555,7 @@ const flat=createFlatControls({
   onLook:(x,y,factor)=>{yaw-=x*factor;pitch=T.MathUtils.clamp(pitch-y*factor,-1.42,1.42);},
   onAction:action=>{
     if(action==='reset'){resetPlayer();return;}
-    const key={interact:'KeyE',tool:'KeyG',mode:'KeyT',spawn:'KeyF',camera:'KeyC',lamp:'KeyL',weapon:'KeyX'}[action];
+    const key={interact:'KeyE',tool:'KeyG',mode:'KeyT',spawn:'KeyF',camera:'KeyC',lamp:'KeyL',weapon:'KeyX',mine:'KeyV'}[action];
     if(key)actions.add(key);
   },
   onMenu:()=>toggleSettings(),
@@ -1607,6 +1613,21 @@ function grabFlat(origin,direction){
     manipulateBody(body,1,desktopActor,Math.max(.75,hit.distance));
   }
   return true;
+}
+const pickaxeEnd=new T.Vector3(),pickaxePoint=new T.Vector3(),pickaxeNormal=new T.Vector3();
+let nextPickaxeSwing=0;
+function strikeWithPickaxe(origin,direction){
+  if(spectator.role||settings.toolActive||settings.blasterActive)return;
+  const body=desktopActor.held;
+  if(body?.spec.assetId!=='spawn-pickaxe')return;
+  const now=performance.now();
+  if(now<nextPickaxeSwing)return;
+  nextPickaxeSwing=now+290;
+  pickaxeEnd.copy(origin).addScaledVector(direction,2.2);
+  const contact=handContact(origin,pickaxeEnd,.04,arena.boxes,pickaxePoint,pickaxeNormal);
+  if(!contact||!maps.queueTerrainImpact(body,contact,pickaxePoint.addScaledVector(pickaxeNormal,-.04),14,pickaxeNormal)){
+    showGameHint('Vise une roche ou un sol creusable à portée de pioche.');
+  }else steps.playCue('click',.38,0,0);
 }
 const remoteBlockers=[];
 function replicaBlockers(){
@@ -2091,6 +2112,12 @@ function character(frame,space,pose,dt,inputDt=dt){
       removeInwardVelocity(velocity,playerNormal);
     }
   }
+  if(settings.collisions&&!riddenVehicle&&(!inVR||settings.vrTravel===2)&&
+      (swimming?((!inVR&&(swimAscendHeld||mobileGame?.ascending))||velocity.y>.06):grounded)){
+    const minFeet=swimming?maps.waterHeight(volume,worldHead.x,worldHead.z)-.48:-Infinity;
+    if(tryPlayerStep({position:worldHead,feetY:rig.position.y,headHeight:head.y,movement:delta,boxes:activeBoxes,swimming,minFeet}))
+      velocity.y=Math.max(0,velocity.y);
+  }
   if(settings.collisions&&delta.y<0){
     const x=worldHead.x+delta.x,z=worldHead.z+delta.z;
     for(const field of activeBoxes){
@@ -2250,6 +2277,7 @@ async function restoreStartingMap(){
     else if(mapQuery.get('exercise')==='poolroom')maps.load(poolRoom());
     else if(mapQuery.get('exercise')==='mining')maps.load(miningCourse());
   else if(mapQuery.get('exercise')==='validation')maps.load(createValidationCourse());
+  else if(mapQuery.get('exercise')==='lunar')maps.load(createLunarCourse());
     else if(mapQuery.get('exercise')==='entites')maps.load(entityExercise());
     else if(mapQuery.get('exercise')==='appuis')maps.load(thinSurfaceCourse());
     else if(mapQuery.get('exercise')==='boules')maps.load(sphereTestCourse());
@@ -2340,6 +2368,15 @@ function updateHeldInteractions(enabled,time){
 const cueOffset=new T.Vector3(),cueRight=new T.Vector3(),cueRotation=new T.Quaternion();
 function notifyMapTrigger(event){
   if(event.signal&&!spectator.role)creatureSimulation.signal(event.signal,0);
+  const option=event.terminalOption;
+  if(option?.action==='quality'){
+    settings.preset=Object.keys(visualPresets).indexOf(option.value)+1;
+    usePreset(option.value);persistScreenRendering();showGameHint('Qualité · '+option.value);
+  }else if(option?.action==='signal'){
+    if(!spectator.role)creatureSimulation.signal(option.value,0);
+    showGameHint(option.label);
+  }
+  if(event.portal||option?.action==='portal')useMapPortal(event.portal??option.value);
   diagnostics.record('map-trigger',event);
   window.dispatchEvent(new CustomEvent('gorilla-model-trigger',{detail:event}));
   const cue=event.cue;
@@ -2349,6 +2386,18 @@ function notifyMapTrigger(event){
   cueOffset.fromArray(cue.at).sub(worldHead);
   const distance=cueOffset.length();
   steps.playCue(cue.name,cue.volume,distance,cueOffset.dot(cueRight)/Math.max(.001,distance));
+}
+function useMapPortal(destination){
+  if(spectator.role||portalInProgress||performance.now()<portalCooldown)return;
+  portalInProgress=true;
+  Promise.resolve().then(()=>{
+    if(destination==='arena'){maps.reset();return true;}
+    if(destination==='exercise:lunar'){maps.load(createLunarCourse());return true;}
+    if(destination==='exercise:validation'){maps.load(createValidationCourse());return true;}
+    return maps.loadURL(destination);
+  }).then(success=>showGameHint(success?'Carte chargée.':'Impossible de charger la carte du portail.'))
+    .catch(()=>showGameHint('Impossible de charger la carte du portail.'))
+    .finally(()=>{portalInProgress=false;portalCooldown=performance.now()+1000;});
 }
 function contactWater(source,x,y,z,speed,time){
   const volume=maps.waterAt(x,z,y);
@@ -2461,16 +2510,6 @@ renderer.setAnimationLoop((time,frame)=>{
   if(!spectating)for(const event of maps.checkTriggers(worldHead,ownsReactionDoors)){
     notifyMapTrigger(event);
     if(event.message||event.phase==='enter')showGameHint(event.message??'Déclencheur · '+event.part);
-    if(event.portal&&!spectator.role&&!portalInProgress&&time>=portalCooldown){
-      portalInProgress=true;
-      const destination=event.portal;
-      Promise.resolve().then(async()=>{
-        if(destination==='arena'){maps.reset();return true;}
-        return maps.loadURL(destination);
-      }).then(success=>{
-        showGameHint(success?'Carte chargée.':'Impossible de charger la carte du portail.');
-      }).finally(()=>{portalInProgress=false;portalCooldown=performance.now()+1000;});
-    }
   }
   // En spectateur ou joueur invité, les objets reçus sont dessinés comme répliques du monde VR.
   const remoteWorld=spectating||spectator.guestActive;
@@ -2550,6 +2589,7 @@ renderer.setAnimationLoop((time,frame)=>{
     if(actions.delete('KeyX'))change('blasterActive',1);
     if(actions.delete('KeyG')){change('toolActive',1);if(settings.toolActive)showGameHint('Outil · '+toolModes[settings.toolMode-1]);}
     if(actions.delete('KeyT'))change('toolMode',1);
+    if(actions.delete('KeyV'))strikeWithPickaxe(raySource,forward);
     const interact=actions.delete('KeyE');
     if(terminalWheel){
       if(!settings.toolActive)useDecorReaction(raySource,forward,desktopActor,ownsReactionDoors,terminalWheel);
@@ -2737,7 +2777,8 @@ renderer.setAnimationLoop((time,frame)=>{
   maps.didRender();
   if(mobileGame&&!inVR)mobileGame.update({time,name:maps.name,fps,quality:liveLevel,auto:settings.auto,
     swimming:swimmingLast,holding:Boolean(desktopActor.held||desktopActor.remoteHeld),driving:Boolean(riddenVehicle),
-    torch:desktopLampOn,hasTool:settings.toolActive,toolMode:toolModes[settings.toolMode-1],hasWeapon:settings.blasterActive,spectating});
+    torch:desktopLampOn,hasTool:settings.toolActive,toolMode:toolModes[settings.toolMode-1],hasWeapon:settings.blasterActive,spectating,
+    canMine:!spectator.role&&desktopActor.held?.spec.assetId==='spawn-pickaxe'});
   const frameDiagnostics={mode:inVR?'VR':'PC',frameMs:actual*1000,physicsCpuMs,debugCpuMs,mirrorCpuMs,renderSubmissionCpuMs,objects:remoteWorld?spectator.replicaCount:objects.length,
     moving:remoteWorld?null:objects.filter(o=>!o.owner&&!o.frozen&&!o.sleeping&&o.velocity.lengthSq()>.0001).length,
     physicsSubsteps:simulatesObjects?objectPhysicsStats.substeps:null,

@@ -2,7 +2,8 @@ import {copyFile,mkdir,readFile,writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {join,resolve} from 'node:path';
 import {build} from 'esbuild';
-import {createValidationCourse,VALIDATION_STATIONS} from '../gorilla-lab/validation-course.js';
+import {createValidationCourse,VALIDATION_STATIONS,LUNAR_STATIONS} from '../gorilla-lab/validation-course.js';
+import {createLunarCourse} from '../gorilla-lab/lunar-course.js';
 import {parseMap} from '../gorilla-lab/map-format.js';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
@@ -26,15 +27,18 @@ for(const [page,entry] of pages){
   await writeFile(join(out,page),versionedHtml);
 }
 await copyFile(join(src,'floor-plan.html'),join(out,'floor-plan.html'));
-await writeFile(join(out,'Aqueduc_90.gorilla.json'),JSON.stringify(parseMap(createValidationCourse())));
-const testCount=VALIDATION_STATIONS.reduce((sum,station)=>sum+station.tests.length,0);
-const checklist=['# Aqueduc 90', '',
+await writeFile(join(out,'Aqueduc_93.gorilla.json'),JSON.stringify(parseMap(createValidationCourse())));
+await writeFile(join(out,'Lune_93.gorilla.json'),JSON.stringify(parseMap(createLunarCourse())));
+const stations=[...VALIDATION_STATIONS,...LUNAR_STATIONS];
+const testCount=stations.reduce((sum,station)=>sum+station.tests.length,0);
+const checklist=['# Aqueduc et Lune R93', '',
   testCount+' essais manuels. Coche une case après avoir observé le résultat attendu.',
-  '', 'Ouvre le parcours dans le jeu ou importe Aqueduc_90.gorilla.json dans lʼatelier de cartes.',
+  '', 'Ouvre Aqueduc dans le jeu. Au secteur 04, allume le terminal, puis choisis Transfert lunaire et valide. Tu peux aussi passer par le sas au belvédère.',
+  '', 'Pour modifier les parcours, ouvre Aqueduc ou Lune dans lʼatelier, ou importe le fichier JSON correspondant.',
   '', 'Les essais qui demandent un casque ou des manettes doivent être réalisés en VR.',
-  '', ...VALIDATION_STATIONS.flatMap(station=>[
+  '', ...stations.flatMap(station=>[
     '## '+station.id+' · '+station.title, '', station.location, '',
     ...station.tests.map(test=>'- [ ] **'+test.id+'** '+test.action+' **Attendu.** '+test.expected), '',
   ])];
-await writeFile(join(out,'Aqueduc_90_tests.md'),checklist.join('\n'));
+await writeFile(join(out,'Aqueduc_Lune_R93_essais.md'),checklist.join('\n'));
 

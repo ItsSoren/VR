@@ -470,7 +470,7 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
               <div id="trigger-notice" hidden>
                 <h3>Message du déclencheur</h3>
                 <label>Moment<select id="trigger-notice-phase"><option value="enter">À l’entrée</option><option value="exit">À la sortie</option></select></label>
-                <label>Texte<input id="trigger-notice-text" maxlength="48" placeholder="Ex. Bienvenue dans la grotte"></label>
+                <label>Texte<input id="trigger-notice-text" maxlength="120" placeholder="Ex. Bienvenue dans la grotte"></label>
                 <h3>Portail vers une carte</h3>
                 <label>Destination en solo<input id="trigger-portal" maxlength="700" placeholder="URL HTTPS ou arena"></label>
               </div>
@@ -558,10 +558,11 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
             <p class="hint" id="reaction-note"></p>
             <div id="reaction-fields" hidden>
               <label>Déclencheur <select id="reaction-phase"></select></label>
-              <label>Interface <select id="reaction-mode"><option value="">Standard</option><option value="button">Bouton</option><option value="terminal">Écran d’ordinateur</option><option value="key">Touche de clavier</option><option value="dial">Molette</option></select></label>
+              <label>Interface <select id="reaction-mode"><option value="">Standard</option><option value="button">Bouton</option><option value="terminal">Écran d'ordinateur</option><option value="power">Bouton Marche / Arrêt</option><option value="key">Touche de clavier</option><option value="dial">Molette</option></select></label>
               <label id="reaction-terminal-label" hidden>Écran commandé <select id="reaction-terminal"></select></label>
               <label id="reaction-key-label" hidden>Touche <input id="reaction-key" maxlength="12" placeholder="A, 1, Enter…"><small class="hint">Un caractère ou Enter, Space, Backspace, Clear, ArrowUp, ArrowDown.</small></label>
               <label id="reaction-pages-label" hidden>Pages de l’écran <textarea id="reaction-pages" rows="3" maxlength="295" placeholder="Accueil&#10;Diagnostic&#10;Journal"></textarea><small class="hint">Un titre par ligne, jusqu’à 8 pages.</small></label>
+              <label id="reaction-options-label" hidden>Options sélectionnées avec Entrée <textarea id="reaction-options" rows="4" maxlength="6200" placeholder="Mode fluide | quality | Fluide&#10;Appeler la Vigie | signal | terminal-valider&#10;Surface lunaire | portal | exercise:lunar"></textarea><small class="hint">Une option par ligne, sous la forme Libellé | action | cible. Actions : quality (Fluide, Équilibré, Vitrine, Benchmark), signal (canal) ou portal (exercise:lunar, exercise:validation, arena, adresse HTTPS).</small></label>
               <label>Canal envoyé <input id="reaction-signal" maxlength="32" placeholder="ex. sas-a"></label>
               <label>Réarmement (s) <input id="reaction-cooldown" type="number" min=".1" max="10" step=".05" value=".35"></label>
               <label>Message d’activation <input id="reaction-messageOn" maxlength="100"></label>

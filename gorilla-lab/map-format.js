@@ -1,4 +1,5 @@
 import {normalizeWater} from './water.js';
+import {normalizeExcavation} from './excavation.js';
 import {normalizeSoundAssets,normalizeSoundZones,normalizeSurfaceSound} from './map-audio-format.js';
 import {roomMapImportBytes} from './room-map-link.js';
 import {normalizeTraffic} from './traffic-format.js';
@@ -53,7 +54,7 @@ export function parseMap(input){
   return {
     format:'gorilla-lab-map',version:1,...(input.arenaBase===true?{arenaBase:true}:{}),...(input.assetLayer===true?{assetLayer:true}:{}),...(input.editableArena===true?{editableArena:true}:{}),name:text(input.name,56,'Ma map'),
     worldSize:number(input.worldSize,24,2048,240),
-    ...(['boules','mining','validation'].includes(input.exercise)?{exercise:input.exercise}:{}),
+    ...(['boules','mining','validation','lunar'].includes(input.exercise)?{exercise:input.exercise}:{}),
     ...(environment?{environment}:{}),
     ...(traffic.length?{traffic}:{}),...(entities.length?{entities}:{}),
     ...(soundZones.length?{soundZones}:{}),...(soundAssets.length?{soundAssets}:{}),
@@ -68,14 +69,17 @@ export function parseMap(input){
       const surfaceSound=normalizeSurfaceSound(p.surfaceSound),lamp=water?null:normalizeLamp(p);
       const terrain=!water&&p.terrain&&typeof p.terrain==='object'?normalizeTerrain(p.terrain,w*d):null;
       const model=!water&&p.model ? normalizeModelPack({version:1,models:[p.model]}).models[0] : null;
+      const excavation=!water&&!terrain&&!model&&!lamp&&!flight&&p.solid!==false&&(!p.primitive||p.primitive==='box')
+        ?normalizeExcavation(p.excavation):null;
       if(model && !model.parts.length)throw Error('Le modèle doit contenir au moins une forme.');
       return {
         name:text(p.name,36,'Pièce '+(i+1)),
         ...(typeof p.sceneryId==='string'&&/^[a-z0-9-]{1,48}$/i.test(p.sceneryId)?{sceneryId:p.sceneryId}:{}),
         x:number(p.x,-maxWorldReach,maxWorldReach,0),y:number(p.y,-maxWorldHeight,maxWorldHeight,0),z:number(p.z,-maxWorldReach,maxWorldReach,0),
         w,h:number(p.h,.01,256,.5),d,
-        pitch:terrain||water?0:number(p.pitch,-180,180,0),yaw:terrain?terrainQuarterYaw(number(p.yaw,-360,360,0)):number(p.yaw,-360,360,0),roll:terrain||water?0:number(p.roll,-180,180,0),
+        pitch:terrain||water||excavation?0:number(p.pitch,-180,180,0),yaw:terrain?terrainQuarterYaw(number(p.yaw,-360,360,0)):number(p.yaw,-360,360,0),roll:terrain||water||excavation?0:number(p.roll,-180,180,0),
         ...(terrain?{terrain}:{}),
+        ...(excavation?{excavation}:{}),
         ...(water?{water}:{}),
         ...(!water&&!model&&!lamp&&typeof p.normalMap==='string'&&p.normalMap.length<=1_000_000&&
           /^data:image\/(?:png|jpeg|webp);base64,[a-z0-9+/=\r\n]+$/i.test(p.normalMap)?

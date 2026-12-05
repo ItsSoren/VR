@@ -1,7 +1,7 @@
 import * as T from 'three';
 
 // Keep one texture per source and spread the first GPU uploads across frames.
-export function createMapTextureCache({onReady,maxSize=Infinity,onOversize,eager=false,parallel=()=>8}={}){
+export function createMapTextureCache({onReady,maxSize=Infinity,onOversize,eager=false,parallel=()=>8,anisotropy=()=>1}={}){
   const loader=new T.ImageLoader(),entries=new Map(),pending=[],decoded=[];
   let active=0,frame=0;
   function schedule(){
@@ -56,6 +56,7 @@ export function createMapTextureCache({onReady,maxSize=Infinity,onOversize,eager
         const texture=new T.Texture();
         texture.colorSpace=channel==='normalMap'?T.NoColorSpace:T.SRGBColorSpace;
         texture.wrapS=texture.wrapT=T.RepeatWrapping;
+        texture.anisotropy=anisotropy();
         entry={source,key,channel,texture,materials:new Set(),failed:false};
         entries.set(key,entry);pending.push(entry);
         if(eager)queueMicrotask(pump);else schedule();
@@ -73,6 +74,14 @@ export function createMapTextureCache({onReady,maxSize=Infinity,onOversize,eager
         else if(!entry.ready)pending++;
       }
       return {images,pending,failed};
+    },
+    refreshFiltering(){
+      const level=anisotropy();
+      for(const {texture,ready} of entries.values()){
+        if(texture.anisotropy===level)continue;
+        texture.anisotropy=level;
+        if(ready)texture.needsUpdate=true;
+      }
     },
     prune(){
       for(const [source,entry] of entries){

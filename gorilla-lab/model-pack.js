@@ -12,6 +12,28 @@ import {getBuiltinAsset,isBuiltinAsset,isRetiredArenaAsset,isRetiredArenaModel} 
 const actionIdPattern=/^[a-z0-9-]{1,40}$/i;
 const terminalKeys=['Enter','Backspace','Clear','Space','ArrowUp','ArrowDown'];
 export const actionSounds={chime:'Carillon',alert:'Alerte',click:'Déclic'};
+const terminalQualityPresets=['Fluide','Équilibré','Vitrine','Benchmark'];
+
+export function normalizeTerminalOptions(value){
+  if(typeof value==='string')value=value.split(/\r?\n/).map(line=>{
+    const [label,action,target]=line.split('|').map(field=>field.trim());
+    return {label,action,value:target};
+  });
+  if(!Array.isArray(value))return [];
+  return value.slice(0,8).flatMap(option=>{
+    const label=typeof option?.label==='string'?option.label.trim().slice(0,38):'';
+    const raw=typeof option?.value==='string'?option.value.trim():'';
+    const action=option?.action;
+    let target;
+    if(action==='quality'){
+      const fold=text=>text.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase();
+      target=terminalQualityPresets.find(preset=>fold(preset)===fold(raw));
+    }
+    if(action==='signal')target=normalizeInteractionChannel(raw);
+    if(action==='portal')target=portalDestination(raw);
+    return label&&target?[{label,action,value:target}]:[];
+  });
+}
 export function normalizePartReaction(value,zone){
   if(!value)return null;
   const phase=zone==='trigger'?(value.phase==='exit'?'exit':'enter'):value.phase==='use'?'use':null;
@@ -20,7 +42,7 @@ export function normalizePartReaction(value,zone){
   const light=typeof value.light==='string'&&actionIdPattern.test(value.light)?value.light:null;
   const sound=Object.hasOwn(actionSounds,value.sound)?value.sound:null;
   const receiver=phase==='use'&&identifier.test(value.receiver??'')?value.receiver:null;
-  const mode=phase==='use'&&['button','terminal','key','dial'].includes(value.mode)?value.mode:null;
+  const mode=phase==='use'&&['button','terminal','key','dial','power'].includes(value.mode)?value.mode:null;
   const signal=normalizeInteractionChannel(value.signal);
   const label=text=>typeof text==='string'?text.trim().slice(0,100):'';
   const terminal=typeof value.terminal==='string'&&actionIdPattern.test(value.terminal)?value.terminal:null;
@@ -29,11 +51,13 @@ export function normalizePartReaction(value,zone){
     (/^[\p{L}\p{N}\p{P}\p{S}]$/u.test(rawKey)?rawKey:'');
   const pages=mode==='terminal'&&(Array.isArray(value.pages)?value.pages:
     typeof value.pages==='string'?value.pages.split(/\r?\n/):[]).slice(0,8).map(page=>label(page).slice(0,36)).filter(Boolean);
+  const options=mode==='terminal'?normalizeTerminalOptions(value.options):[];
   if(!(door||light||sound||receiver||mode||signal))return null;
   return {phase,...(mode?{mode,cooldown:number(value.cooldown,.1,10,.35),
     messageOn:label(value.messageOn),messageOff:label(value.messageOff)}:{}),
-    ...((mode==='key'||mode==='dial')&&terminal?{terminal}:{}),
+    ...(['key','dial','power'].includes(mode)&&terminal?{terminal}:{}),
     ...(mode==='key'&&key?{key}:{}),...(pages?.length?{pages}:{}),
+    ...(options.length?{options}:{}),
     ...(signal?{signal}:{}),...(receiver?{receiver}:{}),...(door?{door,doorState:['open','close','toggle'].includes(value.doorState)||zone==='trigger'&&value.doorState==='hold'?value.doorState:'open'}:{}),
     ...(door&&zone==='trigger'&&value.doorState==='hold'?{doorDelay:number(value.doorDelay,.25,10,1.25)}:{}),
     ...(light?{light,lightState:['on','off','toggle'].includes(value.lightState)?value.lightState:'on',
@@ -71,15 +95,15 @@ export const defaultModelProperties = Object.freeze({ grabbable: true, frozen: f
 const identifier = /^custom-model-[a-z0-9][a-z0-9-]{0,47}$/;
 const colorPattern = /^#[a-f\d]{6}$/i;
 
-function label(value, fallback) {
-  return typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 48) || fallback : fallback;
+function label(value, fallback, length=48) {
+  return typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0,length).trimEnd() || fallback : fallback;
 }
 
 function vector(value, fallback, min, max) {
   return [0, 1, 2].map(index => Number.isFinite(value?.[index]) ? T.MathUtils.clamp(value[index], min, max) : fallback);
 }
 function portalDestination(value){
-  if(value==='arena')return value;
+  if(['arena','exercise:validation','exercise:lunar'].includes(value))return value;
   if(typeof value!=='string'||value.length>700)return null;
   try{
     const url=new URL(value);
@@ -145,7 +169,7 @@ export function normalizeModelPack(input) {
         color: typeof part?.color === 'string' && colorPattern.test(part.color) ? part.color : '#51bdd2',
         ...(Object.hasOwn(modelPartZones,part?.zone)?{zone:part.zone}:{}),
         ...(part?.zone==='trigger'&&typeof part?.notice?.text==='string'&&part.notice.text.trim()
-          ?{notice:{text:label(part.notice.text,'Message'),phase:part.notice.phase==='exit'?'exit':'enter'}}:{}),
+          ?{notice:{text:label(part.notice.text,'Message',120),phase:part.notice.phase==='exit'?'exit':'enter'}}:{}),
         ...(Object.hasOwn(modelFinishes,part?.finish)?{finish:part.finish}:{}),
         ...(part?.zone==='trigger'&&portalDestination(part.portal)?{portal:portalDestination(part.portal)}:{}),
         ...(part?.uv?{uv:modelPartUv(part)}:{}),

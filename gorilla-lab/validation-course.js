@@ -1,9 +1,10 @@
-import {Vector3} from 'three';
+import {BoxGeometry,CylinderGeometry,Vector3} from 'three';
 import {blackwaterTextures as tile} from './blackwater-textures.js';
 import {makePiece,surfacePresets} from './map-format.js';
 import {createBuiltinModelTemplates} from './model-assets.js';
 import {modelBounds,normalizeModelPack} from './model-pack.js';
-import {sculptGeometry,sculptVertices} from './sculpt-rig.js';
+import {sculptPose} from './sculpt-format.js';
+import {courseTrigger} from './lunar-course.js';
 
 const station=(id,title,location,tests)=>({id,title,location,tests:tests.map(([action,expected],index)=>({
   id:id+'.'+String(index+1).padStart(2,'0'),action,expected,
@@ -49,22 +50,22 @@ export const VALIDATION_STATIONS=[
     ['Couper les deux effets du bassin sud dans l’atelier de cartes, puis relancer cet exemplaire.','Le contact avec le bassin sud devient silencieux et sans particules.'],
   ]),
   station('04','Console et pupitre','Bureau en face du mur de séparation central',[
-    ['Viser l’écran et l’allumer avec E sur PC ou la gâchette en VR.','L’écran affiche son état actif et le son de la touche est audible.'],
-    ['Utiliser deux touches physiques différentes du clavier.','L’écran distingue les caractères ou fonctions de chacune.'],
-    ['Utiliser la touche d’effacement après plusieurs caractères.','Le dernier caractère saisi disparaît.'],
-    ['Manœuvrer la molette ou utiliser la molette PC sur la commande.','La page affichée change à chaque pas pris en compte.'],
-    ['Valider depuis la touche Entrée.','La Vigie du secteur 05 réagit au canal terminal-valider.'],
+    ['Viser le bouton Marche avec E sur PC ou la gâchette en VR.','Le moniteur affiche son démarrage puis les options.'],
+    ['Viser les deux flèches du clavier.','Le curseur se déplace dans les deux sens et les légendes sont lisibles.'],
+    ['Sélectionner un préréglage graphique puis utiliser Entrée.','Le préréglage change dans les paramètres du jeu.'],
+    ['Tourner la molette du terminal.','La sélection change d’une ligne.'],
+    ['Sélectionner Appeler la Vigie puis Entrée.','La Vigie du secteur 05 confirme la liaison.'],
     ['Actionner le bouton orange séparé.','Le bouton envoie le signal au même destinataire sans modifier la saisie de la console.'],
     ['Couper puis réactiver l’écran.','L’état hors ligne et l’écran actif sont visuellement distincts.'],
     ['En VR, actionner une touche avec chaque main en vérifiant les retours.','La touche ciblée réagit. La main utilisée reçoit une impulsion si le contrôleur la prend en charge.'],
-    ['Ouvrir le préréglage de console dans l’atelier de modèles.','L’écran, les touches, la molette et le canal du bouton sont des pièces réglables du modèle.'],
+    ['Ouvrir le préréglage de console dans l’atelier de modèles.','L’écran, les touches, les options et leurs actions sont éditables.'],
   ]),
   station('05','Vigie et réactions','Aire clôturée au sud-est',[
-    ['Approcher la Vigie par l’avant et viser le torse avant d’utiliser E ou la gâchette.','Un message de diagnostic se déclenche.'],
+    ['Debout sur le repère vert, viser le torse du robot avec E ou la gâchette.','La Vigie salue et indique le rôle de la zone orange.'],
     ['Essayer la même interaction depuis l’arrière.','La réaction directionnelle de face ne se déclenche pas.'],
     ['Essayer depuis le sas, hors de portée.','Aucune réaction directe de la Vigie.'],
     ['Viser la Vigie à travers le panneau opaque de contrôle.','Le panneau bloque l’interaction directe.'],
-    ['Entrer sur le repère ambre de l’automate et observer son délai.','Le son suit le message, puis la séquence se termine.'],
+    ['Entrer sur le repère orange, face au robot de droite.','Le détecteur d’accès réagit à l’entrée et annonce la fonction de sa zone.'],
     ['Sortir du repère, attendre deux secondes puis rentrer.','La séquence peut jouer de nouveau.'],
     ['Ouvrir les réactions de la Vigie dans l’atelier et modifier son message.','Le type Interaction directe, la direction et le texte sont exposés dans l’atelier.'],
   ]),
@@ -77,16 +78,72 @@ export const VALIDATION_STATIONS=[
     ['Désactiver Vibration des appuis et recommencer.','Le retour d’appui cesse. Les contacts physiques continuent.'],
     ['Dans Debug, lancer séparément les tests gauche et droit en VR.','Le retour correspond à la commande choisie ou le diagnostic indique un contrôleur non compatible.'],
   ]),
-  station('07','Belvédère et contrôle visuel','Escalier au nord du couloir central',[
-    ['Monter les dix marches du couloir central et passer la dernière.','La dernière marche rejoint de niveau un palier assez profond pour avancer.'],
+  station('07','Belvédère et sas lunaire','Escalier au nord du couloir central',[
+    ['Courir sur les dix marches du couloir central sans sauter.','L’escalier se monte d’une traite et débouche sur le palier.'],
     ['Parcourir la galerie jusqu’aux trois garde-corps.','Les garde-corps arrêtent le déplacement à chaque bord de la galerie.'],
     ['Redescendre par les marches puis remonter par la rampe adjacente.','Les deux accès débouchent sur le même palier et sur la circulation sèche.'],
-    ['Balayer le palier texturé à la lampe torche PC.','Le faisceau révèle les détails à la surface et les joints fermés.'],
-    ['Comparer tôle, béton, carrelage et caoutchouc en avançant puis en reculant.','Les motifs restent lisibles sans étirement abrupt le long des grandes faces.'],
+    ['Avancer dans le sas aux balises cyan.','La carte Lune 93 se charge et on peut revenir à Aqueduc par son sas.'],
+    ['Progresser sur les deux pistes de gravité, puis visiter le cratère.','Le saut, les objets lancés et les pentes se ressentent différemment.'],
     ['Réimporter le JSON dans l’atelier de cartes et en modifier un panneau.','La carte reste éditable avec ses zones, textures, entités et objets placés.'],
     ['Entrer et sortir de la VR deux fois depuis le sas.','Le jeu reprend le suivi des deux mains et du casque sans gel à chaque retour.'],
   ]),
 ];
+
+export const LUNAR_STATIONS=[
+  station('08','Gravité et trajectoires','Deux pistes bleues à gauche de l’arrivée',[
+    ['Sauter au même repère sur les deux pistes.','Le saut lunaire dure plus longtemps.'],
+    ['Lancer les deux boules à la même vitesse.','La boule de la piste lunaire décrit un arc plus long.'],
+    ['Modifier la gravité d’une piste dans l’atelier et relancer.','Le nouveau réglage affecte la chute après rechargement.'],
+  ]),
+  station('09','Cratère et adhérence','Cratère au nord-ouest, pistes violettes sur le chemin',[
+    ['Descendre au fond du cratère puis remonter par son versant.','La caméra et les contacts suivent le relief.'],
+    ['Comparer le freinage et le rebond des deux pistes violettes.','La glace et le caoutchouc réagissent différemment.'],
+    ['Viser successivement le versant, le sol plat et le bord en mode téléportation VR.','Le repère distingue les surfaces accessibles et les pentes trop fortes.'],
+  ]),
+  station('10','Excavation traversante','Deux massifs balisés ambre et brun à droite',[
+    ['Ramasser la pioche puis laisser tomber le manche ou un minerai près du massif.','Aucune excavation ne commence.'],
+    ['PC : viser une paroi et frapper avec V. VR : donner un coup de pioche.','La roche s’enlève localement, avec un plafond intact au-dessus.'],
+    ['Creuser de part en part sous le plafond et ressortir de l’autre côté.','Le passage sert de vraie galerie et les deux faces communiquent.'],
+    ['Comparer les massifs de gauche et de droite, puis régler dureté, rayon et taille des cellules dans l’atelier.','Le second massif est plus dur. Les nouvelles dimensions se conservent après export.'],
+  ]),
+];
+
+function robotSculpt(color,reactions,acknowledge=false){
+  const vertices=[],indices=[];
+  function part(geometry,x,y,z){
+    const points=geometry.attributes.position,start=vertices.length/3;
+    for(let i=0;i<points.count;i++){
+      vertices.push(Math.round(1000*(points.getX(i)+x)),Math.round(1000*(points.getY(i)+y)),
+        Math.round(1000*(points.getZ(i)+z)));
+    }
+    for(const index of geometry.index.array)indices.push(start+index);
+    geometry.dispose();
+  }
+  const block=(x,y,z,w,h,d)=>part(new BoxGeometry(w,h,d),x,y,z);
+  block(0,.70,0,.49,.43,.27);
+  block(0,1.10,0,.34,.29,.28);
+  block(0,1.10,-.17,.30,.095,.07);
+  block(0,.86,-.136,.20,.10,.045);
+  if(acknowledge)part(new CylinderGeometry(.025,.025,.18,8),.12,1.315,.03);
+  for(const s of [-1,1]){
+    block(s*.31,.89,0,.13,.18,.16);block(s*.39,.65,0,.12,.27,.15);
+    block(s*.41,.48,-.012,.11,.08,.15);block(s*.15,.38,0,.13,.31,.16);
+    block(s*.16,.115,-.04,.18,.14,.27);
+    part(new CylinderGeometry(.07,.07,.07,10).rotateZ(Math.PI/2),s*.32,.94,0);
+  }
+  const rest=sculptPose(),wave=sculptPose(),answer=sculptPose();
+  wave[1][1]=acknowledge?15:-18;
+  const arm=acknowledge?11:2;
+  wave[arm][2]=acknowledge?-55:42;wave[arm+1][0]=-42;
+  answer[1][0]=15;
+  answer[arm][2]=acknowledge?-30:22;answer[arm+1][0]=-64;
+  return {base:'cube',vertices,indices,color,finish:'satin',skinBlend:0.03,reactions,
+    surfaceStamps:[[-.085,1.11,-.205,0,0,-1,.048,0,1,1,0,1,acknowledge?0x88f8d7:0xffa442],
+      [.085,1.11,-.205,0,0,-1,.048,0,1,1,0,1,acknowledge?0x88f8d7:0xffa442]],
+    clips:[[{duration:.85,pose:rest}],[],[],[
+      {duration:.27,pose:wave},{duration:.30,pose:answer},{duration:.31,pose:rest},
+    ]],hitbox:{radius:.43,height:1.39,base:0}};
+}
 
 export function createValidationCourse(){
   const templates=new Map(createBuiltinModelTemplates().map(model=>[model.assetId,model]));
@@ -146,17 +203,19 @@ export function createValidationCourse(){
   }
 
   for(const w of [
-    ['Jupe bassin calme ouest',5.9,-1,.20,6],['Jupe bassin calme est',16.1,-1,.20,6],
-    ['Jupe bassin calme nord',11,-4.1,10.4,.20],['Jupe bassin calme sud',11,2.1,10.4,.20],
-    ['Jupe bassin agité ouest',5.9,-9.5,.20,7],['Jupe bassin agité est',16.1,-9.5,.20,7],
-    ['Jupe bassin agité nord',11,-13.1,10.4,.20],['Jupe bassin agité sud',11,-5.9,10.4,.20],
-  ])wall(...w,-2.20,-.001,{texture:tile[0]});
+    ['Jupe bassin calme ouest',5.892,-1,.20,6],['Jupe bassin calme est',16.108,-1,.20,6],
+    ['Jupe bassin calme nord',11,-4.108,10.38,.20],['Jupe bassin calme sud',11,2.108,10.38,.20],
+    ['Jupe bassin agité ouest',5.892,-9.5,.20,7],['Jupe bassin agité est',16.108,-9.5,.20,7],
+    ['Jupe bassin agité nord',11,-13.108,10.38,.20],['Jupe bassin agité sud',11,-5.892,10.38,.20],
+  ])wall(...w,-2.20,-.034,{texture:tile[0],uvScale:.68});
   box('Eau calme',11,-.84,-1,10,1.42,6,8,{solid:false,water:{
-    color:'#468f9e',deep:'#164c5c',filter:'#387987',waves:0,waveHeight:0,clarity:13,
+    color:'#316673',deep:'#102f39',filter:'#305e70',waves:0,waveHeight:0,clarity:9,
+    reflectionColor:'#689aab',roughness:.38,reflection:.50,opacity:.58,
     affectProps:true,contactSound:'pool',contactVolume:.55,contactParticles:.65,
   }});
   box('Eau agitée',11,-1.27,-9.5,10,1.88,7,8,{solid:false,water:{
-    color:'#4295a8',deep:'#0e3c58',filter:'#295a72',waves:.95,waveHeight:.27,wavelength:3.1,
+    color:'#286a86',deep:'#092c46',filter:'#264b66',waves:.72,waveHeight:.21,wavelength:3.1,
+    reflectionColor:'#5888a7',roughness:.27,reflection:.62,opacity:.70,
     direction:62,speed:1.65,current:1.23,currentDirection:180,verticalCurrent:.14,affectProps:true,
     contactSound:'heavy',contactVolume:.9,contactParticles:1.65,surfaceImage:waterDetail,surfaceMix:.28,surfaceScale:5,
   }});
@@ -177,10 +236,10 @@ export function createValidationCourse(){
   marker('Repère section calme',11,3.10,'#64bdd2');
   marker('Repère section agitée',6.9,-5,'#64bdd2');
 
-  for(const [name,z,depth,reset,ore] of [['Fosse sud : retour après 12 s',-4,4,12,'copper'],
-    ['Fosse nord : retour au rechargement',-10.5,5,0,'quartz']]){
+  for(const [name,z,depth,reset,ore,digHardness] of [['Fosse sud : retour après 12 s',-4,4,12,'copper',1.0],
+    ['Fosse nord : retour au rechargement',-10.5,5,0,'quartz',1.4]]){
     box(name,-11.1,0,z,10.2,.10,depth,3,{texture:tile[7],terrain:{
-      detail:40,diggable:true,digResetSeconds:reset,ore,oreYield:5,thickness:.20,
+      detail:40,diggable:true,digResetSeconds:reset,ore,oreYield:5,thickness:.20,digHardness,digRadius:.56,digDepth:1.55,
     }});
   }
   model('spawn-pickaxe','Pioche du banc',-5.3,.24,-3.15,.22,.62,.11,{roll:75,solid:false});
@@ -188,8 +247,8 @@ export function createValidationCourse(){
   copper.model.mining.reserve=3;
   const quartz=model('vein-quartz','Filon quartz · réserve 4',-13.6,.39,-9.6,1.07,.78,.86);
   quartz.model.mining.reserve=4;
-  marker('Repère de creusement sud',-9,-3,'#b6a36b');
-  marker('Repère de creusement nord',-8.5,-8.8,'#b6a36b');
+  marker('Accès au creusement sud',-5.06,-3,'#b6a36b');
+  marker('Accès au creusement nord',-5.06,-9.2,'#b6a36b');
 
   const physicsProp=(asset,name,x,y,z,size,extra={})=>model(asset,name,x,y,z,...size,{solid:false,...extra});
   const pads=[
@@ -216,18 +275,28 @@ export function createValidationCourse(){
   physicsProp('spawn-ball','Boule pour les bassins',8,.20,3.15,[.32,.32,.32]);
   physicsProp('spawn-flashlight','Torche de service',-.8,.17,10.2,[.33,.22,.22],{sceneryId:'blackwater-pickup'});
 
-  const consoleModel=templates.get('workshop-console');
+  const consoleModel=templates.get('workshop-console-r93')??templates.get('workshop-console');
   const [normalizedConsole]=normalizeModelPack({version:1,models:[consoleModel]}).models;
   const consoleSize=modelBounds(normalizedConsole).getSize(new Vector3());
   const consoleHeight=consoleSize.y*.70;
-  model(consoleModel.assetId,'Bureau de contrôle R90',.4,consoleHeight/2,4.45,consoleSize.x,consoleHeight,consoleSize.z,{yaw:180});
-  const button=model('workshop-button','Bouton orange auxiliaire',2.30,1.17,4.5,.30,.30,.10,{yaw:180});
+  const controlDesk=model(consoleModel.assetId,'Bureau de contrôle',.4,consoleHeight/2,4.45,consoleSize.x,consoleHeight,consoleSize.z,{yaw:180});
+  controlDesk.model.parts.find(part=>part.reaction?.mode==='terminal').reaction.options.push(
+    {label:'Transfert lunaire',action:'portal',value:'exercise:lunar'}
+  );
+  const button=model('workshop-button','Interphone orange · Appeler la Vigie',2.30,1.17,4.5,.30,.30,.10,{yaw:180});
   button.model.parts[1].reaction.signal='terminal-valider';
+  button.model.parts[1].reaction.messageOn='Interphone • Appel envoyé à la Vigie du secteur 05.';
   box('Socle du bouton auxiliaire',2.30,.53,4.47,.35,1.06,.36,9,{texture:tile[6]});
   marker('Repère d’interaction console',.4,5.86,'#72bfb0');
   box('Balise de console',2.30,1.48,4.47,.14,.12,.15,4,{
     solid:false,lamp:{color:'#ff9d55',power:3,range:2,permanent:true},
   });
+  pieces.push(courseTrigger('aqueduc-console','Consigne terminal',.75,1,6.42,3.8,2,1.25,{
+    notice:'TERMINAL • Marche, flèches, puis Entrée.',
+  }));
+  pieces.push(courseTrigger('aqueduc-interphone','Consigne interphone orange',2.43,1,5.25,.84,2,1.1,{
+    notice:'INTERPHONE • Active le bouton pour la Vigie.',
+  }));
 
   wall('Cloison du poste Vigie',11.4,6.15,10.8,.20,0,2.4);
   rail('Limite ouest du poste Vigie',7.4,9.3,.18,3.8);
@@ -236,6 +305,9 @@ export function createValidationCourse(){
   rect('Estrade de la Vigie',9.4,12.6,7.15,9.64,.1,9,{texture:tile[6]});
   marker('Interaction face de la Vigie',11,9.85,'#73deae');
   marker('Zone de déclenchement ambre',14.2,12.55,'#e0a45f');
+  pieces.push(courseTrigger('aqueduc-vigie','Consigne Vigie',11,1,10.7,3.7,2,1.25,{
+    notice:'TEST DE LA VIGIE • Debout sur le repère vert, vise le robot et interagis. Repère orange : détecteur séparé.',
+  }));
 
   stairs('Marche du belvédère',-3.20,-.40,-3,-7,0,2,10);
   box('Massif du palier',-1.10,1,-10,5.1,2,6,9,{texture:tile[3]});
@@ -250,11 +322,21 @@ export function createValidationCourse(){
     box('Main courante sur escalier',x,1.88,-5,.08,.08,4.47,6,{pitch:26.56,texture:tile[1]});
     for(const i of [1,4,7,9])box('Potelet d’escalier',x,.50+i*.2,-3.2-i*.4,.10,1,.10,6,{texture:tile[1]});
   }
-  box('Socle de l’échantillon',-.76,2.31,-11.35,.72,.62,.70,9,{texture:tile[6]});
-  model('chrome-sphere','Échantillon de chrome',-.76,2.91,-11.35,.57,.57,.57,{solid:false});
-  for(const [x,material,texture] of [[-2.85,9,2],[-1.95,8,0],[-1.05,6,1],[-.15,13,4]]){
-    box('Échantillon de surface',x,3.45,-12.64,.68,.78,.04,material,{texture:tile[texture]});
+  box('Socle témoin chrome',-2.62,2.31,-10.77,.67,.62,.70,9,{texture:tile[6]});
+  model('chrome-sphere','Témoin chrome du sas',-2.62,2.91,-10.77,.51,.51,.51,{solid:false});
+  for(const x of [-1.76,.10]){
+    box('Arche lunaire · montant',x,3.12,-11.56,.23,2.24,.33,6,{color:'#435772',texture:tile[1]});
+    box('Arche lunaire · balise',x,4.24,-11.56,.22,.11,.25,6,{solid:false,
+      lamp:{color:'#7aedd4',power:7,range:3,permanent:true}});
   }
+  box('Arche lunaire · linteau',-.83,4.26,-11.56,2.08,.22,.33,6,{color:'#435772',texture:tile[1]});
+  box('Repère cyan du sas lunaire',-.83,2.021,-11.30,1.3,.018,.80,6,{solid:false,color:'#54dcd4'});
+  pieces.push(courseTrigger('aqueduc-moon','Départ vers la Lune',-.83,3.02,-11.45,1.42,2.04,.90,{
+    portal:'exercise:lunar',notice:'SAS CYAN • Départ vers la Lune 93',
+  }));
+  pieces.push(courseTrigger('aqueduc-sas-guide','Consigne sas lunaire',-.83,3,-8.70,2.6,2,1.7,{
+    notice:'BELVÉDÈRE • Passe sous les balises cyan pour rejoindre la Lune. Le terminal propose aussi le trajet.',
+  }));
 
   plaque('00',0,13.7,0,180);
   plaque('01',-11.1,9.4,0);
@@ -263,13 +345,11 @@ export function createValidationCourse(){
   plaque('04',.35,4.02,0);
   plaque('05',11.4,6.34,0);
   plaque('06',-12.1,2.0,0);
-  plaque('07',1.85,-5.8,0);
+  plaque('07',2.75,-2.65,0);
 
-  const mesh=sculptGeometry('sphere');
-  const vertices=sculptVertices(mesh);
-  mesh.dispose();
   const entity=(name,x,y,z,yaw,reactions,extra={})=>({
-    name,x,y,z,yaw,fixed:true,passive:true,...extra,sculpt:{base:'sphere',vertices,reactions},
+    name,x,y,z,yaw,fixed:true,passive:true,look:'vigie',
+    sculpt:robotSculpt(extra.color,reactions,extra.acknowledge),
   });
   return {format:'gorilla-lab-map',version:1,exercise:'validation',name:'AQUEDUC 90 — Centre d’essais',worldSize:44,
     spawn:{x:0,y:.04,z:11.85,yaw:0},
@@ -281,19 +361,20 @@ export function createValidationCourse(){
       {name:'Pompes de l’aqueduc',x:11,y:.25,z:-8,w:11,h:4,d:10,clip:'reactor',mode:'loop',volume:.10,fadeDistance:1.8},
     ],pieces,
     entities:[
-      entity('Vigie de consignation',11,.10,8.35,180,[
+      entity('Vigie · Identification face',11,.10,8.35,180,[
         {name:'Identification de face',type:'use',direction:'front',radius:2.5,height:2.5,center:[0,1.15,0],cooldown:1.5,
-          actions:[{type:'message',text:'VIGIE — Diagnostic local reçu.',duration:2},{type:'animation',slot:3,duration:.72}]},
+          actions:[{type:'message',text:'VIGIE • Identification validée. La zone orange teste le détecteur automatique.',duration:3.3},
+            {type:'animation',slot:3,duration:.88}]},
         {name:'Signal de la console',type:'signal',channel:'terminal-valider',cooldown:.50,actions:[
-          {type:'message',text:'VIGIE — Relais du secteur 05 confirmé.',duration:2.3},
-          {type:'animation',slot:3,at:.1,duration:.90},{type:'scream',at:.25,sound:'growl',volume:.28},
+          {type:'message',text:'VIGIE • Relais du secteur 05 confirmé. Contrôle le salut depuis le repère vert.',duration:3},
+          {type:'animation',slot:3,at:.10,duration:.90},
         ]},
-      ],{look:'vigie',fur:'#57796e'}),
-      entity('Automate du siphon',14.2,0,13.14,180,[
+      ],{color:'#557b70',acknowledge:true}),
+      entity('Automate · Détection de zone',14.2,0,13.14,180,[
         {name:'Entrée sur le repère ambre',type:'enter',direction:'any',radius:.83,height:2.55,center:[0,1,0],cooldown:1.6,
-          actions:[{type:'message',text:'SIPHON — Présence détectée.',duration:1.75},
-            {type:'scream',at:.35,sound:'growl',volume:.24}]},
-      ],{look:'larry',fur:'#826956'}),
+          actions:[{type:'message',text:'DÉTECTEUR • Zone orange franchie. Ressors puis reviens pour le réarmer.',duration:2.7},
+            {type:'animation',slot:3,at:.35,duration:.9},{type:'scream',at:.42,sound:'growl',volume:.16}]},
+      ],{color:'#b68045'}),
     ],
   };
 }

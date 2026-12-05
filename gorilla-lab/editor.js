@@ -1,9 +1,11 @@
 import {normalizeWater,makeWaterMesh,waterVolume,waterAt,createWaterVision} from './water.js';
-import {ores} from './mining.js';
+import {ores,terrainDigSettings} from './mining.js';
+import {normalizeExcavation} from './excavation.js';
 import {createWaterEditor} from './water-editor.js';
 import {poolRoom} from './pool-room.js';
 import {miningCourse} from './mining-course.js';
 import {createValidationCourse} from './validation-course.js';
+import {createLunarCourse} from './lunar-course.js';
 import {surfaceNormalImage} from './surface-normal-map.js';
 import {createMapTextureCache} from './map-textures.js';
 import {blackwaterLab} from './blackwater-lab.js';
@@ -37,11 +39,15 @@ import {
 
 const $ = id => document.getElementById(id);
 const fields = ['name', 'x', 'y', 'z', 'w', 'h', 'd', 'pitch', 'yaw', 'roll', 'material', 'color', 'grip', 'gravity', 'bounce', 'solid'];
+const excavationFields=['cellSize','radius','hardness'];
+const terrainDigFields={hardness:'digHardness',radius:'digRadius',depth:'digDepth'};
+const canExcavate=piece=>Boolean(piece&&!piece.water&&!piece.model&&!piece.terrain&&!piece.lamp&&!piece.flight&&
+  (!piece.primitive||piece.primitive==='box'));
 const uvFields=['uvScale','uvRotation','uvOffsetX','uvOffsetY'];
 const toolButtons = [...document.querySelectorAll('.tool')];
 const exercise=new URLSearchParams(location.search).get('exercise');
 const entityDemo=exercise==='entites';
-const draftKey=exercise==='validation'?'gorilla-lab-validation-draft':exercise==='mining'?'gorilla-lab-mining-draft':exercise==='poolroom'?'gorilla-lab-poolroom-draft':exercise==='blackwater'?'gorilla-lab-blackwater-draft':entityDemo?'gorilla-lab-entity-exercise-draft':'gorilla-lab-editor-draft';
+const draftKey=exercise==='lunar'?'gorilla-lab-lunar-draft':exercise==='validation'?'gorilla-lab-validation-r93-draft':exercise==='mining'?'gorilla-lab-mining-draft':exercise==='poolroom'?'gorilla-lab-poolroom-draft':exercise==='blackwater'?'gorilla-lab-blackwater-draft':entityDemo?'gorilla-lab-entity-exercise-draft':'gorilla-lab-editor-draft';
 const modelPack = readModelPack(localStorage);
 const builtinModelLibrary=createBuiltinModelTemplates();
 const modelLibrary=[...new Map([...builtinModelLibrary,...modelPack.models.filter(model=>model.kind!=='avatar')].map(model=>[model.id,model])).values()].filter(model=>model.parts.length);
@@ -334,7 +340,7 @@ function buildWorkspaceShell(){
   surfaceControls.id='surface-controls';
   const collision=make('section');collision.id='collision-options';
   collision.append(make('h3','','Collisions de la pièce'));
-  collision.append(objectSection.querySelector('#p-solid').closest('label'),$('debug-controls'));
+  collision.append(objectSection.querySelector('#p-solid').closest('label'),$('excavation-controls'),$('debug-controls'));
   const behavior=make('section');behavior.id='behavior-options';
   const fieldset=make('div','fields');
   for(const id of ['surface','p-grip','p-gravity','p-bounce']){
@@ -1186,6 +1192,12 @@ function updateInspector() {
     if (key === 'solid') input.checked = piece?.solid ?? false;
     else input.value = piece?.[key] ?? (key === 'color' ? '#ffffff' : '');
   }
+  const excavation=canExcavate(piece)&&piece.excavation;
+  $('excavation-controls').hidden=!canExcavate(piece);
+  $('excavation-enabled').checked=Boolean(excavation);
+  $('excavation-fields').hidden=!excavation;
+  const excavationValues=excavation||normalizeExcavation({});
+  for(const key of excavationFields)$('excavation-'+key).value=excavationValues[key];
   for (const id of ['rotate', 'duplicate', 'texture-file', 'surface', 'spawn-here']) $(id).disabled = !piece;
   $('delete').disabled = !piece;
   $('delete').title=piece?.model
@@ -1210,6 +1222,11 @@ function updateInspector() {
   $('texture-scale-label').hidden=Boolean(terrain);
   if(terrain){
     $('terrain-diggable').checked=Boolean(terrain.diggable);
+    const dig=terrainDigSettings(terrain);
+    for(const key of Object.keys(terrainDigFields)){
+      const input=$('terrain-dig-'+key);
+      input.disabled=!terrain.diggable;input.value=dig[key];
+    }
     $('terrain-dig-reset').disabled=!terrain.diggable;
     $('terrain-dig-reset').value=terrain.digResetSeconds??60;
     $('terrain-ore').disabled=!terrain.diggable;
@@ -2102,6 +2119,17 @@ for (const key of fields) {
     sync();
   });
 }
+for(const id of ['excavation-enabled',...excavationFields.map(key=>'excavation-'+key)])$(id).onchange=()=>{
+  const piece=current();
+  if(!canExcavate(piece))return;
+  remember();
+  if($('excavation-enabled').checked){
+    piece.solid=true;
+    piece.excavation=normalizeExcavation(Object.fromEntries(excavationFields.map(key=>[key,$('excavation-'+key).valueAsNumber])));
+  }else delete piece.excavation;
+  map=parseMap(map);
+  sync();
+};
 
 const flightDefaults={x:0,z:0,seconds:90,phase:0,rise:0};
 for(const key of Object.keys(flightDefaults))$('flight-'+key).onchange=()=>{
@@ -2474,13 +2502,16 @@ for(const key of ['x','z','radius','blend'])$('terrain-relief-'+key).onchange=ev
   if(piece?.terrain?.reliefArea&&Number.isFinite(value))changeReliefArea({...piece.terrain.reliefArea,[key]:value});
 };
 $('terrain-ore').append(...Object.entries(ores).map(([id,ore])=>new Option(ore.name,id)));
-for(const id of ['terrain-diggable','terrain-dig-reset','terrain-ore','terrain-ore-yield'])$(id).onchange=()=>{
+for(const id of ['terrain-diggable','terrain-dig-reset','terrain-ore','terrain-ore-yield',
+  ...Object.keys(terrainDigFields).map(key=>'terrain-dig-'+key)])$(id).onchange=()=>{
   const piece=current();
   if(!piece?.terrain)return;
   remember();
   piece.terrain=normalizeTerrain({...piece.terrain,diggable:$('terrain-diggable').checked,
     digResetSeconds:$('terrain-dig-reset').valueAsNumber,ore:$('terrain-ore').value,
-    oreYield:$('terrain-ore-yield').valueAsNumber},piece.w*piece.d);
+    oreYield:$('terrain-ore-yield').valueAsNumber,
+    ...Object.fromEntries(Object.entries(terrainDigFields).map(([field,key])=>[key,$('terrain-dig-'+field).valueAsNumber])),
+  },piece.w*piece.d);
   sync();
 };
 $('terrain-reset').onclick=()=>{
@@ -2630,6 +2661,7 @@ if(exercise==='blackwater')map=parseMap(blackwaterLab());
 if(exercise==='poolroom')map=parseMap(poolRoom());
 if(exercise==='mining')map=parseMap(miningCourse());
 if(exercise==='validation')map=parseMap(createValidationCourse());
+if(exercise==='lunar')map=parseMap(createLunarCourse());
 if(entityDemo)map=parseMap(entityExercise());
 try {
   const draft = await readLocalMap(draftKey);

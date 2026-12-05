@@ -1,7 +1,18 @@
 import * as T from 'three';
 
-export function terminalInput(state, key, pageCount, direction = 1) {
-  if (!state.active) return false;
+export function toggleTerminalPower(state,now=performance.now()){
+  state.active=!state.active;
+  state.bootUntil=state.active?now+650:0;
+  if(state.active){
+    state.page=0;
+    state.line='';
+    state.submitted='';
+  }
+  return state.active;
+}
+
+export function terminalInput(state, key, pageCount, direction = 1, now=performance.now()) {
+  if (!state.active||state.bootUntil>now||typeof key!=='string'||!key) return false;
   if (key === 'Enter') {
     state.submitted = state.line;
     state.line = '';
@@ -34,7 +45,7 @@ export function createTerminalScreen(mesh) {
   face.rotation.y = Math.PI;
   mesh.add(face);
 
-  function draw(state, config) {
+  function draw(state, config, now=performance.now()) {
     const pages = config.pages?.length ? config.pages : ['Accueil'];
     ctx.fillStyle = '#081a1d';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -43,8 +54,33 @@ export function createTerminalScreen(mesh) {
     ctx.textBaseline = 'middle';
     ctx.font = 'bold 24px monospace';
     ctx.fillStyle = '#91f5d2';
-    ctx.fillText(state.active ? 'LIAISON  /  EN LIGNE' : 'LIAISON  /  EN VEILLE', 24, 26, 460);
-    if (state.active) {
+    ctx.fillText(state.active ? 'POSTE DE SERVICE  /  SYSTÈME' : 'POSTE HORS TENSION', 24, 26, 460);
+    if(state.active&&state.bootUntil>now){
+      ctx.font='bold 30px monospace';
+      ctx.fillText('Vérification du poste',24,110,464);
+      ctx.font='20px monospace';
+      ctx.fillStyle='#a4beb7';
+      ctx.fillText('Écran  •  Clavier  •  Relais',24,151,464);
+      ctx.fillStyle='#366b60';
+      ctx.fillRect(26,184,460,7);
+    }else if(state.active&&config.options?.length){
+      const options=config.options;
+      const first=Math.max(0,Math.min(state.page-2,options.length-5));
+      for(const [index,option] of options.slice(first,first+5).entries()){
+        const selected=first+index===state.page;
+        const y=70+index*29;
+        if(selected){
+          ctx.fillStyle='#245c50';
+          ctx.fillRect(17,y-13,478,26);
+        }
+        ctx.font=selected?'bold 20px monospace':'20px monospace';
+        ctx.fillStyle=selected?'#dafbe9':'#a4beb7';
+        ctx.fillText((selected?'› ':'  ')+option.label,25,y,459);
+      }
+      ctx.font='18px monospace';
+      ctx.fillStyle='#c1e4d7';
+      ctx.fillText('▲ ▼ Sélection   OK Valider',24,231,465);
+    }else if (state.active) {
       ctx.font = 'bold 34px monospace';
       ctx.fillText(pages[state.page], 24, 93, 410);
       ctx.font = '22px monospace';
@@ -55,12 +91,18 @@ export function createTerminalScreen(mesh) {
       ctx.fillText('> ' + state.line + '_', 24, 224, 464);
     } else {
       ctx.fillStyle = '#a4beb7';
-      ctx.fillText('Toucher l’écran pour démarrer', 24, 136, 464);
+      ctx.fillText(config.options?.length?'Appuyer sur Marche / Arrêt':'Toucher l’écran pour démarrer',24,136,464);
     }
     texture.needsUpdate = true;
   }
 
-  return {draw, dispose() {
+  function update(state,config,now=performance.now()){
+    if(!state.bootUntil||now<state.bootUntil)return;
+    state.bootUntil=0;
+    draw(state,config,now);
+  }
+
+  return {draw,update,dispose() {
     mesh.remove(face);
     face.geometry.dispose();
     face.material.dispose();
@@ -68,7 +110,11 @@ export function createTerminalScreen(mesh) {
   }};
 }
 
-const keyNames = {Enter:'↵', Backspace:'⌫', Clear:'C', Space:'ESPACE', ArrowUp:'▲', ArrowDown:'▼', Dial:'↻'};
+const keyNames = {Enter:'OK', Backspace:'⌫', Clear:'C', Space:'ESP', ArrowUp:'▲', ArrowDown:'▼', Dial:'↻', Power:'I/O'};
+
+export function labelQuadUvs(u,v,u2,v2){
+  return [u2,v2,u,v,u,v2,u2,v2,u2,v,u,v];
+}
 
 export function createControlLabels(controls) {
   if (!controls.length) return null;
@@ -80,31 +126,36 @@ export function createControlLabels(controls) {
   if (!ctx) return null;
   const positions = [], uvs = [];
   controls.forEach(({mesh, part}, i) => {
-    const key = part.reaction.mode === 'dial' ? 'Dial' : part.reaction.key;
+    const {mode}=part.reaction;
+    const key=mode==='dial'?'Dial':mode==='power'?'Power':part.reaction.key;
     const label = keyNames[key] || key;
+    if(!label)return;
     const column = i % columns, row = Math.floor(i / columns);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#ffefc0';
-    ctx.font = 'bold 36px monospace';
+    ctx.fillStyle = '#fff3d4';
+    ctx.font = 'bold 43px monospace';
     ctx.fillText(label, (column + .5) * cell, (row + .5) * cell, cell - 6);
     mesh.geometry.computeBoundingBox();
     const box = mesh.geometry.boundingBox;
     const {x,z} = box.getCenter(new T.Vector3());
-    const halfWidth = (box.max.x - box.min.x) * .41;
-    const halfDepth = (box.max.z - box.min.z) * .41;
-    const y = box.max.y + .0013;
-    const u = column / columns, u2 = (column + 1) / columns;
-    const v = 1 - row / rows, v2 = 1 - (row + 1) / rows;
+    const halfWidth = Math.min(box.max.x-box.min.x,(box.max.z-box.min.z)*Math.max(1,label.length*.43))*.46;
+    const halfDepth = Math.min(box.max.x-box.min.x,box.max.z-box.min.z)*.46;
+    const y = box.max.y + .002;
+    const u = (column+.023)/columns, u2 = (column+.977)/columns;
+    const v = 1-(row+.023)/rows, v2 = 1-(row+.977)/rows;
     positions.push(x-halfWidth,y,z-halfDepth, x+halfWidth,y,z+halfDepth, x+halfWidth,y,z-halfDepth,
       x-halfWidth,y,z-halfDepth, x-halfWidth,y,z+halfDepth, x+halfWidth,y,z+halfDepth);
-    uvs.push(u2,v2,u,v2,u,v,u2,v2,u2,v,u,v);
+    uvs.push(...labelQuadUvs(u,v,u2,v2));
   });
+  if(!positions.length)return null;
   const geometry = new T.BufferGeometry();
   geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('uv', new T.Float32BufferAttribute(uvs, 2));
   const map = new T.CanvasTexture(canvas);
   map.colorSpace = T.SRGBColorSpace;
-  const material = new T.MeshBasicMaterial({map, transparent:true, alphaTest:.2, toneMapped:false});
+  map.anisotropy=4;
+  const material = new T.MeshBasicMaterial({map,transparent:true,alphaTest:.32,depthWrite:false,
+    polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1,toneMapped:false});
   return new T.Mesh(geometry,material);
 }

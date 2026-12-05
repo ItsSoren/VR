@@ -58,8 +58,12 @@ test('digging changes collision height, keeps the original map and restores the 
   const hit=new Vector3(),outside=new Vector3(15,0,15);
   const body={spec:{assetId:'spawn-pickaxe'}};
   const initial=ground.height(0,0),identity=maps.signature,drops=[];
+  maps.queueTerrainImpact(body,ground,hit,4);
+  maps.queueTerrainImpact({spec:{assetId:'ore-copper'}},ground,hit,20);
+  maps.updateDigging(0,hit);
+  assert.equal(ground.height(0,0),initial);
   const strike=time=>{
-    maps.queueTerrainImpact(body,ground,hit,4);
+    maps.queueTerrainImpact(body,ground,hit,15);
     maps.updateDigging(time,hit,(ore,_point,left)=>drops.push([ore,left]));
   };
   strike(0);strike(250);
@@ -112,7 +116,7 @@ test('water separates wave direction from three-dimensional currents and optiona
 test('ore deposits, pieces and terminal properties survive export and import through the model workshop',()=>{
   const templates=createBuiltinModelTemplates().filter(model=>/ore-|vein-|workshop-/.test(model.assetId));
   const {models}=normalizeModelPack(JSON.parse(JSON.stringify({version:1,models:templates})));
-  assert.equal(models.length,7);
+  assert.equal(models.length,8);
   assert.equal(models.find(model=>model.assetId==='workshop-terminal').parts[1].reaction.mode,'terminal');
   assert.equal(models.find(model=>model.assetId==='vein-quartz').parts.length,3);
   const [shard]=createModelPropDefinitions({models:[{...models.find(model=>model.assetId==='ore-quartz'),inGame:true}]});

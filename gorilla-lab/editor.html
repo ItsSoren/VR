@@ -535,6 +535,9 @@
             <label>Rayon (m)<input id="brush-radius" value="3" type="number" min=".4" max="20" step=".2"></label>
             <label>Force par passage<input id="brush-strength" value=".6" type="number" min=".05" max="4" step=".05"></label>
             <label><input id="terrain-diggable" type="checkbox"> Creusable en jeu</label>
+            <label>Dureté du sol (1 à 10)<input id="terrain-dig-hardness" type="number" min="1" max="10" value="4" step=".1"></label>
+            <label>Rayon d’un coup (m)<input id="terrain-dig-radius" type="number" min=".15" max="8" value=".85" step=".05"></label>
+            <label>Profondeur maximale (m)<input id="terrain-dig-depth" type="number" min=".15" max="30" value="2" step=".05"></label>
             <label>Minerai du sol<select id="terrain-ore"><option value="">Aucun</option></select></label>
             <label>Réserve (éclats)<input id="terrain-ore-yield" type="number" min="1" max="24" value="6"></label>
             <label>Reconstitution sans joueur (s, 0 = rechargement seulement)<input id="terrain-dig-reset" type="number" min="0" max="3600" value="60"></label>
@@ -594,6 +597,15 @@
             <label>Gravité<input id="p-gravity" type="number" step=".05"></label>
             <label>Rebond<input id="p-bounce" type="number" step=".05"></label>
             <label>Solide<input id="p-solid" type="checkbox"></label>
+            <section id="excavation-controls" class="wide" hidden>
+              <h3>Excavation de galeries</h3>
+              <label><input id="excavation-enabled" type="checkbox"> Bloc à creuser à la pioche</label>
+              <div id="excavation-fields" class="fields" hidden>
+                <label>Taille des cellules (m)<input id="excavation-cellSize" type="number" min=".25" max="2" value=".45" step=".05"></label>
+                <label>Rayon d’un coup (m)<input id="excavation-radius" type="number" min=".25" max="2" value=".7" step=".05"></label>
+                <label>Dureté<input id="excavation-hardness" type="number" min=".5" max="4" value="1.2" step=".1"></label>
+              </div>
+            </section>
           </div>
         </details>
         </div>

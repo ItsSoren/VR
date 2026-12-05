@@ -10,6 +10,7 @@ const sections=[
     ['waves','Force des vagues',0,1,.01],['waveHeight','Hauteur des vagues (m)',0,.55,.005],
     ['speed','Vitesse de l’animation',0,4,.05],['wavelength','Longueur d’onde (m)',.25,18,.05],
     ['direction','Direction des vagues (°)',-360,360,1],['reflection','Intensité des reflets',0,1,.01],
+    ['reflectionColor','Teinte des reflets'],['roughness','Flou des reflets',.05,1,.01],
     ['surfaceScale','Taille du motif (m)',.1,50,.05],['surfaceMix','Intensité du motif',0,1,.05],
   ]],
   ['Vision sous l’eau',[
@@ -85,7 +86,7 @@ export function createWaterEditor({container,current,place,preview,remember,sync
     }
     section.append(group);
     if(i===1){
-      const label=make('label',' Reflets de dalles lumineuses');label.prepend(ceiling);section.append(label,textureLabel,removeTexture);
+      const label=make('label',' Rehaut lumineux en intérieur');label.prepend(ceiling);section.append(label,textureLabel,removeTexture);
     }
     if(i===3)section.append(propsLabel);
     if(title==='Effets au contact')section.append(contactSoundLabel);
