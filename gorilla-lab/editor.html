@@ -601,11 +601,16 @@
               <h3>Excavation de galeries</h3>
               <label><input id="excavation-enabled" type="checkbox"> Bloc à creuser à la pioche</label>
               <div id="excavation-fields" class="fields" hidden>
+                <label>Profil<select id="excavation-profile"><option value="">Creusement libre</option><option value="gallery">Galerie depuis la face +Z</option></select></label>
                 <label>Taille des cellules (m)<input id="excavation-cellSize" type="number" min=".25" max="2" value=".45" step=".05"></label>
                 <label>Rayon d’un coup (m)<input id="excavation-radius" type="number" min=".25" max="2" value=".7" step=".05"></label>
                 <label>Dureté<input id="excavation-hardness" type="number" min=".5" max="4" value="1.2" step=".1"></label>
+                <label>Largeur de galerie (m)<input id="excavation-openingWidth" type="number" min=".6" max="6" step=".05"></label>
+                <label>Hauteur de galerie (m)<input id="excavation-openingHeight" type="number" min="1.05" max="5" step=".05"></label>
+                <label>Profondeur de l’entrée (m)<input id="excavation-entryDepth" type="number" min=".2" max="6" step=".05"></label>
               </div>
             </section>
+            <label id="transit-effect-control" hidden><input id="transit-effect" type="checkbox"> Champ de transfert animé</label>
           </div>
         </details>
         </div>

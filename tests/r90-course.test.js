@@ -16,11 +16,11 @@ const byName=name=>{
 };
 const spans=(piece,axis,c)=>min(piece,axis)<=c+tolerance&&max(piece,axis)>=c-tolerance;
 
-test('Aqueduc exports eight plaques, sixty distinct scenarios and portable textures',()=>{
+test('Aqueduc exports eight plaques, sixty-one distinct scenarios and portable textures',()=>{
   const tests=VALIDATION_STATIONS.flatMap(s=>s.tests);
   assert.equal(VALIDATION_STATIONS.length,8);
-  assert.equal(tests.length,60);
-  assert.equal(new Set(tests.map(t=>t.id)).size,60);
+  assert.equal(tests.length,61);
+  assert.equal(new Set(tests.map(t=>t.id)).size,61);
   for(const station of VALIDATION_STATIONS){
     const plaque=byName('Plaque '+station.id);
     assert.match(plaque.texture,/^data:image\/png/);
@@ -88,7 +88,7 @@ test('all hands-on stations survive map normalization',()=>{
   assert.deepEqual(pits.map(p=>p.digResetSeconds),[12,0]);
   assert.deepEqual(pits.map(p=>p.ore),['copper','quartz']);
   const console=byName('Bureau de contrôle');
-  assert.equal(console.model.parts.filter(p=>p.reaction?.mode==='key').length,3);
+  assert.equal(console.model.parts.filter(p=>p.reaction?.mode==='key').length,41);
   assert.ok(console.model.parts.some(p=>p.reaction?.mode==='power'));
   assert.ok(console.model.parts.some(p=>p.reaction?.mode==='dial'));
   const signaled=map.entities[0].sculpt.reactions.find(r=>r.type==='signal').channel;

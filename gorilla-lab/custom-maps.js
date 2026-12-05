@@ -1,6 +1,7 @@
 import {createControlLabels,createTerminalScreen,terminalInput,toggleTerminalPower} from './terminal-runtime.js';
 import {digImpactStrength,mineableImpact,recordOreStrike,terrainDigSettings} from './mining.js';
 import {createExcavation} from './excavation.js';
+import {createTransitField} from './transit-field.js';
 import {makeWaterMesh,waterVolume,waterAt,waterSurfaceHeight} from './water.js';
 import {createMapLoadProfile} from './map-load-profile.js';
 import {createMapTextureCache} from './map-textures.js';
@@ -27,7 +28,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
   const traffic=createTraffic(scene),mapLights=createMapLights(scene);
   const meshRows=[],hingeRows=[],mirrorRows=[],history=[],triggerRows=[],pickTargets=[];
   const touchRows=[],touchLatch=new WeakMap();
-  const hingeById=new Map(),waters=[],propWaters=[],waveMeshes=[];
+  const hingeById=new Map(),waters=[],propWaters=[],waveMeshes=[],waterSurfaces=[],transitFields=[];
   let insideTriggers=new Set(),waterTime=0;
   const loadProfile=createMapLoadProfile({report:detail=>window.dispatchEvent(new CustomEvent('gorilla-map-load',{detail}))});
   const headsetBrowser=/OculusBrowser|Quest/i.test(globalThis.navigator?.userAgent??'');
@@ -255,7 +256,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
       if(state.bootUntil&&now<state.bootUntil)return {phase:'use',notice:'Démarrage du terminal…'};
       const key=config.mode==='dial'?'Dial':config.key;
       const options=target.part.reaction.options;
-      const submit=terminalInput(state,key,options?.length||target.part.reaction.pages?.length||1,turn,now);
+      const submit=terminalInput(state,key,options?.length||target.part.reaction.pages?.length||1,turn,now,Boolean(options?.length));
       target.screen?.draw(state,target.part.reaction);
       const cue=performReaction(source.row,config,point,ownsDoors);
       if(submit&&options?.length)return {phase:'use',part:source.part.name,terminalOption:options[state.page],...(cue?.cue?{cue:cue.cue}:{})};
@@ -360,6 +361,11 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
       shape,radius:shape.radius,friction:piece.grip,gravity:piece.gravity,bounce:piece.bounce,zone:true,type:piece.material};
   }
   function makeRow(piece,index){
+    if(piece.sceneryId==='transit-field'&&!piece.solid){
+      const mesh=createTransitField(piece);
+      mesh.userData.mapIndex=index;group.add(mesh);transitFields.push(mesh);
+      return {mesh,custom:true,colliders:[]};
+    }
     if(piece.water){
       const mesh=makeWaterMesh(piece,textures);
       mesh.position.set(piece.x,piece.y,piece.z);
@@ -369,6 +375,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
       group.add(mesh);
       const volume=waterVolume(piece);
       waters.push(volume);
+      waterSurfaces.push({mesh,volume});
       if(volume.config.affectProps)propWaters.push(volume);
       if(mesh.userData.animatedWater)waveMeshes.push(mesh);
       return {mesh,custom:true,colliders:[],ownTexture:mesh.userData.textureEntry};
@@ -526,7 +533,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
           row.mesh.geometry=row.lowGeometry;
         }else row.mesh.geometry=row.fullGeometry;
       }
-      if(row.ownTexture||row.model||model.lamp||model.water)continue;
+      if(row.ownTexture||row.model||model.lamp||model.water||model.sceneryId==='transit-field')continue;
       const base=arena.mapMaterial(model.material,getLevel());
       if(!row.custom)row.mesh.material=base;
       else if(row.mesh.material.map!==base.map){
@@ -548,7 +555,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
   const worldBox=new T.Box3(),pieceBox=new T.Box3();
   function rebuild(serialized=map?JSON.stringify(map):null,preparedSignature){
     scars.clear();pendingDig.clear();pendingOre.clear();pendingExcavation.clear();nextDig=0;
-    progressiveRoom=null;waters.length=propWaters.length=waveMeshes.length=0;
+    progressiveRoom=null;waters.length=propWaters.length=waveMeshes.length=waterSurfaces.length=transitFields.length=0;
     for(const row of meshRows)removeRow(row);
     meshRows.length=hingeRows.length=touchRows.length=pickTargets.length=0;hingeById.clear();
     flights.length=0;mirrorRows.length=0;triggerRows.length=0;insideTriggers.clear();hasUseReaction=false;
@@ -568,7 +575,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
       meshRows.push(row);
       if(row.hinges){
         for(const target of row.mesh.children)if(!target.userData.triggerVolume&&target!==row.labels)pickTargets.push(target);
-      }else pickTargets.push(row.mesh);
+      }else if(piece.sceneryId!=='transit-field')pickTargets.push(row.mesh);
       if(row.diggablePiece)row.collider.diggableTerrainRow=row;
       const mining=piece.model?.mining;
       if(mining&&piece.solid){
@@ -889,7 +896,12 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     propWaterAt:(x,z,low,high)=>waterAt(propWaters,x,z,low,high,waterTime),
     waterAt:(x,z,low,high)=>waterAt(waters,x,z,low,high,waterTime),
     waterHeight:(volume,x,z)=>waterSurfaceHeight(volume,x,z,waterTime),
-    updateWater(time){waterTime=time;for(const mesh of waveMeshes)mesh.material.uniforms.t.value=time;},
+    updateWater(time){
+      waterTime=time;
+      for(const mesh of waveMeshes)mesh.material.uniforms.t.value=time;
+      for(const mesh of transitFields)mesh.material.uniforms.time.value=time;
+    },
+    get waterSurfaces(){return waterSurfaces;},
     didRender(){
       if(!loadProfile.active)return;
       const status=textures.status();

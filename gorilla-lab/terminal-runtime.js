@@ -11,14 +11,15 @@ export function toggleTerminalPower(state,now=performance.now()){
   return state.active;
 }
 
-export function terminalInput(state, key, pageCount, direction = 1, now=performance.now()) {
+export function terminalInput(state, key, pageCount, direction = 1, now=performance.now(),menu=false) {
   if (!state.active||state.bootUntil>now||typeof key!=='string'||!key) return false;
   if (key === 'Enter') {
     state.submitted = state.line;
     state.line = '';
     return true;
   }
-  if (key === 'Backspace') state.line = state.line.slice(0, -1);
+  if(menu&&/^[1-8]$/.test(key)&&Number(key)<=pageCount)state.page=Number(key)-1;
+  else if (key === 'Backspace') state.line = state.line.slice(0, -1);
   else if (key === 'Clear') state.line = '';
   else if (key === 'Dial' || key === 'ArrowUp' || key === 'ArrowDown') {
     const delta = key === 'ArrowUp' ? -1 : key === 'ArrowDown' ? 1 : Math.sign(direction);
@@ -79,7 +80,7 @@ export function createTerminalScreen(mesh) {
       }
       ctx.font='18px monospace';
       ctx.fillStyle='#c1e4d7';
-      ctx.fillText('▲ ▼ Sélection   OK Valider',24,231,465);
+      ctx.fillText(state.line?'> '+state.line+'_':'▲ ▼ Sélection   OK Valider',24,231,465);
     }else if (state.active) {
       ctx.font = 'bold 34px monospace';
       ctx.fillText(pages[state.page], 24, 93, 410);
@@ -138,14 +139,20 @@ export function createControlLabels(controls) {
     ctx.fillText(label, (column + .5) * cell, (row + .5) * cell, cell - 6);
     mesh.geometry.computeBoundingBox();
     const box = mesh.geometry.boundingBox;
-    const {x,z} = box.getCenter(new T.Vector3());
+    const {x,y:midY,z} = box.getCenter(new T.Vector3());
     const halfWidth = Math.min(box.max.x-box.min.x,(box.max.z-box.min.z)*Math.max(1,label.length*.43))*.46;
     const halfDepth = Math.min(box.max.x-box.min.x,box.max.z-box.min.z)*.46;
     const y = box.max.y + .002;
     const u = (column+.023)/columns, u2 = (column+.977)/columns;
     const v = 1-(row+.023)/rows, v2 = 1-(row+.977)/rows;
-    positions.push(x-halfWidth,y,z-halfDepth, x+halfWidth,y,z+halfDepth, x+halfWidth,y,z-halfDepth,
-      x-halfWidth,y,z-halfDepth, x-halfWidth,y,z+halfDepth, x+halfWidth,y,z+halfDepth);
+    if(mode==='power'&&box.max.z-box.min.z<box.max.y-box.min.y){
+      const front=box.min.z-.002,halfHeight=(box.max.y-box.min.y)*.36,frontWidth=(box.max.x-box.min.x)*.40;
+      positions.push(x-frontWidth,midY-halfHeight,front,x+frontWidth,midY+halfHeight,front,x+frontWidth,midY-halfHeight,front,
+        x-frontWidth,midY-halfHeight,front,x-frontWidth,midY+halfHeight,front,x+frontWidth,midY+halfHeight,front);
+    }else{
+      positions.push(x-halfWidth,y,z-halfDepth, x+halfWidth,y,z+halfDepth, x+halfWidth,y,z-halfDepth,
+        x-halfWidth,y,z-halfDepth, x-halfWidth,y,z+halfDepth, x+halfWidth,y,z+halfDepth);
+    }
     uvs.push(...labelQuadUvs(u,v,u2,v2));
   });
   if(!positions.length)return null;

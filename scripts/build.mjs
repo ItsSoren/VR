@@ -27,11 +27,11 @@ for(const [page,entry] of pages){
   await writeFile(join(out,page),versionedHtml);
 }
 await copyFile(join(src,'floor-plan.html'),join(out,'floor-plan.html'));
-await writeFile(join(out,'Aqueduc_93.gorilla.json'),JSON.stringify(parseMap(createValidationCourse())));
-await writeFile(join(out,'Lune_93.gorilla.json'),JSON.stringify(parseMap(createLunarCourse())));
+await writeFile(join(out,'Aqueduc_'+minor+'.gorilla.json'),JSON.stringify(parseMap(createValidationCourse())));
+await writeFile(join(out,'Lune_'+minor+'.gorilla.json'),JSON.stringify(parseMap(createLunarCourse())));
 const stations=[...VALIDATION_STATIONS,...LUNAR_STATIONS];
 const testCount=stations.reduce((sum,station)=>sum+station.tests.length,0);
-const checklist=['# Aqueduc et Lune R93', '',
+const checklist=['# Aqueduc et Lune '+release, '',
   testCount+' essais manuels. Coche une case après avoir observé le résultat attendu.',
   '', 'Ouvre Aqueduc dans le jeu. Au secteur 04, allume le terminal, puis choisis Transfert lunaire et valide. Tu peux aussi passer par le sas au belvédère.',
   '', 'Pour modifier les parcours, ouvre Aqueduc ou Lune dans lʼatelier, ou importe le fichier JSON correspondant.',
@@ -40,5 +40,5 @@ const checklist=['# Aqueduc et Lune R93', '',
     '## '+station.id+' · '+station.title, '', station.location, '',
     ...station.tests.map(test=>'- [ ] **'+test.id+'** '+test.action+' **Attendu.** '+test.expected), '',
   ])];
-await writeFile(join(out,'Aqueduc_Lune_R93_essais.md'),checklist.join('\n'));
+await writeFile(join(out,'Aqueduc_Lune_'+release+'_essais.md'),checklist.join('\n'));
 

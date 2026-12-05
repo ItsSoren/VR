@@ -3,6 +3,7 @@ import {miningCourse} from './mining-course.js';
 import {createValidationCourse} from './validation-course.js';
 import {createLunarCourse} from './lunar-course.js';
 import {createPlayerStep} from './player-step.js';
+import {createWaterReflection} from './water-reflection.js';
 import {createWaterContactFx} from './water-contact-fx.js';
 import {applyWaterMotion,applyPropWater,createWaterVision} from './water.js';
 import {poolRoom} from './pool-room.js';
@@ -804,6 +805,7 @@ scene.add(mirrorBacking);
 const renderReflection=mirrorFace.onBeforeRender.bind(mirrorFace);
 mirrorFace.onBeforeRender=()=>{};
 mirrorFace.visible=false;
+const renderWaterReflection=createWaterReflection(renderer,scene,mirrorFace);
 let lastMirrorRender=-Infinity;
 let mirrorSource=null,mirrorResolution=0,mirrorCpuMs=0;
 // Le miroir ne redessine la scène que s’il est proche, visible et hors de son délai de mise à jour.
@@ -1660,7 +1662,7 @@ enter.onclick=async()=>{
   let session;
   const started=performance.now();
   enteringVR=true;
-  void steps.unlock();
+  void steps.unlock().then(()=>waterFx.prepareAudio());
   try{
     enter.disabled=true;
     xrStatus.textContent='Ouverture de la session VR…';
@@ -2750,7 +2752,10 @@ renderer.setAnimationLoop((time,frame)=>{
     reactionCamera.copy(camera.quaternion);
     camera.rotateZ(Math.sin((time-cameraCue.start)*.037)*cameraCue.action.shake*cueStrength*.065);
   }
-  const restoreWaterView=waterVision(scene,maps.waterAt(lightView.x,lightView.z,lightView.y));
+  const wetView=maps.waterAt(lightView.x,lightView.z,lightView.y);
+  const wetDepth=wetView?maps.waterHeight(wetView,lightView.x,lightView.z)-lightView.y:0;
+  renderWaterReflection(maps.waterSurfaces,lightView,camera,time,!wetView&&!inVR&&!mobileScreen&&settings.reflections&&liveLevel>=5);
+  const restoreWaterView=waterVision(scene,wetView,wetDepth,time/1000);
   try{
   const vrPostRendered=useVrPost&&vrEffects.render(scene,camera,{bloom:vrBloomProfile,visibleField});
   if(!vrPostRendered){

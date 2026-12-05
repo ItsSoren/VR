@@ -7,6 +7,19 @@ const profiles={
   heavy:{frequency:1300,duration:.34,rate:.8,lift:1.25},
 };
 const white=new Color('#e5faff');
+const splashSampleRate=16000;
+
+function makeSplashSamples(){
+  const samples=new Float32Array(splashSampleRate/2);
+  for(let i=0;i<samples.length;i++){
+    const progress=i/samples.length;
+    const modulation=.58+.42*Math.sin(progress*94+Math.sin(progress*63));
+    samples[i]=(Math.random()*2-1)*modulation;
+  }
+  return samples;
+}
+
+const splashSamples=makeSplashSamples();
 
 function dropletImage(){
   const size=16,rgba=new Uint8Array(size*size*4);
@@ -41,20 +54,20 @@ export function createWaterContactFx(scene,getAudioContext){
   const namedSources=new Map(),tint=new Color();
   let objectSources=new WeakMap(),active=0,lastSound=-Infinity,noiseContext,noise;
 
+  function prepareAudio(){
+    const context=getAudioContext();
+    if(!context||context===noiseContext)return;
+    const buffer=context.createBuffer(1,splashSamples.length,splashSampleRate);
+    buffer.getChannelData(0).set(splashSamples);
+    noise=buffer;
+    noiseContext=context;
+  }
+
   function splashSound(profile,volume,time,distanceSquared){
     const context=getAudioContext();
     if(context?.state!=='running'||time-lastSound<.065||volume<=0)return;
     lastSound=time;
-    if(noiseContext!==context){
-      noiseContext=context;
-      noise=context.createBuffer(1,Math.ceil(context.sampleRate*.5),context.sampleRate);
-      const samples=noise.getChannelData(0);
-      for(let i=0;i<samples.length;i++){
-        const progress=i/samples.length;
-        const modulation=.58+.42*Math.sin(progress*94+Math.sin(progress*63));
-        samples[i]=(Math.random()*2-1)*modulation;
-      }
-    }
+    prepareAudio();
     const now=context.currentTime,source=context.createBufferSource(),filter=context.createBiquadFilter(),gain=context.createGain();
     source.buffer=noise;
     source.playbackRate.value=profile.rate;
@@ -131,5 +144,5 @@ export function createWaterContactFx(scene,getAudioContext){
     active=0;lastSound=-Infinity;
     geometry.setDrawRange(0,0);points.visible=false;
   }
-  return {contact,update,reset};
+  return {contact,update,reset,prepareAudio};
 }

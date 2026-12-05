@@ -118,7 +118,8 @@ test('ore deposits, pieces and terminal properties survive export and import thr
   const {models}=normalizeModelPack(JSON.parse(JSON.stringify({version:1,models:templates})));
   assert.equal(models.length,8);
   assert.equal(models.find(model=>model.assetId==='workshop-terminal').parts[1].reaction.mode,'terminal');
-  assert.equal(models.find(model=>model.assetId==='vein-quartz').parts.length,3);
+  const quartzVein=models.find(model=>model.assetId==='vein-quartz');
+  assert.ok(quartzVein.parts.filter(part=>part.assetId==='quartz-prism').length>=4);
   const [shard]=createModelPropDefinitions({models:[{...models.find(model=>model.assetId==='ore-quartz'),inGame:true}]});
   assert.equal(shard.assetId,'ore-quartz');
 });

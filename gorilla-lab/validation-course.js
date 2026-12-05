@@ -31,6 +31,7 @@ export const VALIDATION_STATIONS=[
   station('02','Carrière et filons','Zone ouest, deux fosses de part et d’autre du pont',[
     ['Prendre la pioche posée près de l’entrée de la carrière.','Le manche se saisit et reste attaché à la main.'],
     ['Frapper le milieu de la fosse sud jusqu’à obtenir un creux.','Le sol se creuse localement et le joueur peut franchir le creux.'],
+    ['Depuis le pont, suivre le projecteur et frapper le fond de la galerie.','Le front de taille recule sous un plafond intact. Le passage débouche au nord.'],
     ['Frapper la bordure de béton avec le même geste.','La bordure conserve sa forme.'],
     ['Récolter un éclat de cuivre puis un de quartz en espaçant les impacts.','Les éclats ont la couleur du filon et le quartz demande plus de coups.'],
     ['Ramasser un éclat, puis épuiser le petit filon de cuivre.','L’éclat est saisissable. Le filon finit par ne plus en produire.'],
@@ -50,7 +51,7 @@ export const VALIDATION_STATIONS=[
     ['Couper les deux effets du bassin sud dans l’atelier de cartes, puis relancer cet exemplaire.','Le contact avec le bassin sud devient silencieux et sans particules.'],
   ]),
   station('04','Console et pupitre','Bureau en face du mur de séparation central',[
-    ['Viser le bouton Marche avec E sur PC ou la gâchette en VR.','Le moniteur affiche son démarrage puis les options.'],
+    ['Viser le bouton Marche sur la façade de la tour avec E sur PC ou la gâchette en VR.','Le moniteur affiche son démarrage puis les options.'],
     ['Viser les deux flèches du clavier.','Le curseur se déplace dans les deux sens et les légendes sont lisibles.'],
     ['Sélectionner un préréglage graphique puis utiliser Entrée.','Le préréglage change dans les paramètres du jeu.'],
     ['Tourner la molette du terminal.','La sélection change d’une ligne.'],
@@ -82,7 +83,7 @@ export const VALIDATION_STATIONS=[
     ['Courir sur les dix marches du couloir central sans sauter.','L’escalier se monte d’une traite et débouche sur le palier.'],
     ['Parcourir la galerie jusqu’aux trois garde-corps.','Les garde-corps arrêtent le déplacement à chaque bord de la galerie.'],
     ['Redescendre par les marches puis remonter par la rampe adjacente.','Les deux accès débouchent sur le même palier et sur la circulation sèche.'],
-    ['Avancer dans le sas aux balises cyan.','La carte Lune 93 se charge et on peut revenir à Aqueduc par son sas.'],
+    ['Avancer dans le sas aux balises cyan.','La carte Lune 94 se charge et on peut revenir à Aqueduc par son sas.'],
     ['Progresser sur les deux pistes de gravité, puis visiter le cratère.','Le saut, les objets lancés et les pentes se ressentent différemment.'],
     ['Réimporter le JSON dans l’atelier de cartes et en modifier un panneau.','La carte reste éditable avec ses zones, textures, entités et objets placés.'],
     ['Entrer et sortir de la VR deux fois depuis le sas.','Le jeu reprend le suivi des deux mains et du casque sans gel à chaque retour.'],
@@ -174,6 +175,16 @@ export function createValidationCourse(){
 
   rect('Radier étanche',-18.2,18.2,-15.2,15.2,-2.36);
   rect('Dalle d’accueil',-18.2,18.2,4,15.2);
+  box('Allée du quai technique',0,.024,8.35,4.2,.048,10.4,9,{texture:tile[6],color:'#bbc5c7'});
+  for(const x of [-2.18,2.18]){
+    box('Liseré du quai',x,.031,8.35,.09,.062,10.4,13,{color:'#e4b85e'});
+    for(const z of [6.8,12.4])box('Jambage de la station',x*1.22,2.24,z,.38,4.48,.46,13,{
+      color:'#3a646b',texture:tile[6],
+    });
+  }
+  for(const z of [6.8,12.4])box('Traverse de la station',0,4.22,z,5.75,.41,.46,13,{
+    color:'#3a646b',texture:tile[6],
+  });
   rect('Couloir principal',-4,4,-15.2,4);
   rect('Liaison ouest',-18.2,-4,-1,4);
   rect('Bordure extérieure carrière',-18.2,-16.2,-15.2,-1);
@@ -209,13 +220,13 @@ export function createValidationCourse(){
     ['Jupe bassin agité nord',11,-13.108,10.38,.20],['Jupe bassin agité sud',11,-5.892,10.38,.20],
   ])wall(...w,-2.20,-.034,{texture:tile[0],uvScale:.68});
   box('Eau calme',11,-.84,-1,10,1.42,6,8,{solid:false,water:{
-    color:'#316673',deep:'#102f39',filter:'#305e70',waves:0,waveHeight:0,clarity:9,
-    reflectionColor:'#689aab',roughness:.38,reflection:.50,opacity:.58,
+    color:'#316673',deep:'#102f39',filter:'#305e70',waves:0,waveHeight:0,clarity:5.5,
+    reflectionColor:'#689aab',roughness:.38,reflection:.50,opacity:.73,
     affectProps:true,contactSound:'pool',contactVolume:.55,contactParticles:.65,
   }});
   box('Eau agitée',11,-1.27,-9.5,10,1.88,7,8,{solid:false,water:{
     color:'#286a86',deep:'#092c46',filter:'#264b66',waves:.72,waveHeight:.21,wavelength:3.1,
-    reflectionColor:'#5888a7',roughness:.27,reflection:.62,opacity:.70,
+    reflectionColor:'#5888a7',roughness:.27,reflection:.62,opacity:.81,
     direction:62,speed:1.65,current:1.23,currentDirection:180,verticalCurrent:.14,affectProps:true,
     contactSound:'heavy',contactVolume:.9,contactParticles:1.65,surfaceImage:waterDetail,surfaceMix:.28,surfaceScale:5,
   }});
@@ -249,6 +260,18 @@ export function createValidationCourse(){
   quartz.model.mining.reserve=4;
   marker('Accès au creusement sud',-5.06,-3,'#b6a36b');
   marker('Accès au creusement nord',-5.06,-9.2,'#b6a36b');
+  rect('Semelle traversante de la galerie',-12.95,-9.85,-13.02,-7.95,.09,13,{texture:tile[4]});
+  box('Galerie sous roche · creuser la paroi du fond',-11.4,1.27,-10.65,2.8,2.36,3.8,3,{
+    texture:tile[2],color:'#b8a398',
+    excavation:{profile:'gallery',openingWidth:1.55,openingHeight:1.8,entryDepth:1.1,
+      cellSize:.26,radius:.52,hardness:1.1},
+  });
+  box('Projecteur du front de taille',-11.4,2.58,-8.60,.55,.13,.20,4,{
+    solid:false,color:'#f9ba68',lamp:{color:'#ffbe75',power:24,range:5,permanent:true},
+  });
+  pieces.push(courseTrigger('aqueduc-gallery','Consigne front de taille',-11.4,1.0,-8.21,2.5,2,1.6,{
+    notice:'GALERIE • Prends la pioche. Frappe la paroi au fond avec V sur PC ou avec un coup en VR. Traverse jusqu’à la dalle nord.',
+  }));
 
   const physicsProp=(asset,name,x,y,z,size,extra={})=>model(asset,name,x,y,z,...size,{solid:false,...extra});
   const pads=[
@@ -331,8 +354,11 @@ export function createValidationCourse(){
   }
   box('Arche lunaire · linteau',-.83,4.26,-11.56,2.08,.22,.33,6,{color:'#435772',texture:tile[1]});
   box('Repère cyan du sas lunaire',-.83,2.021,-11.30,1.3,.018,.80,6,{solid:false,color:'#54dcd4'});
+  box('Champ animé du transfert lunaire',-.83,3.14,-11.54,1.72,2.10,.06,6,{
+    solid:false,color:'#68f4d8',sceneryId:'transit-field',
+  });
   pieces.push(courseTrigger('aqueduc-moon','Départ vers la Lune',-.83,3.02,-11.45,1.42,2.04,.90,{
-    portal:'exercise:lunar',notice:'SAS CYAN • Départ vers la Lune 93',
+    portal:'exercise:lunar',notice:'SAS CYAN • Départ vers la Lune 94',
   }));
   pieces.push(courseTrigger('aqueduc-sas-guide','Consigne sas lunaire',-.83,3,-8.70,2.6,2,1.7,{
     notice:'BELVÉDÈRE • Passe sous les balises cyan pour rejoindre la Lune. Le terminal propose aussi le trajet.',
@@ -351,7 +377,7 @@ export function createValidationCourse(){
     name,x,y,z,yaw,fixed:true,passive:true,look:'vigie',
     sculpt:robotSculpt(extra.color,reactions,extra.acknowledge),
   });
-  return {format:'gorilla-lab-map',version:1,exercise:'validation',name:'AQUEDUC 90 — Centre d’essais',worldSize:44,
+  return {format:'gorilla-lab-map',version:1,exercise:'validation',name:'AQUEDUC 94 — Station hydro-minière',worldSize:44,
     spawn:{x:0,y:.04,z:11.85,yaw:0},
     environment:{preset:2,sky:'color',skyColor:'#121a22',fog:true,fogColor:'#141f26',fogNear:20,fogFar:45,
       sunPower:.18,sunHalo:0,sunRadiance:.12,ambientPower:1.44,ambientColor:'#b9d1da',groundColor:'#55656c',

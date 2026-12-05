@@ -1,6 +1,6 @@
 import {normalizeWater,makeWaterMesh,waterVolume,waterAt,createWaterVision} from './water.js';
 import {ores,terrainDigSettings} from './mining.js';
-import {normalizeExcavation} from './excavation.js';
+import {createExcavation,normalizeExcavation} from './excavation.js';
 import {createWaterEditor} from './water-editor.js';
 import {poolRoom} from './pool-room.js';
 import {miningCourse} from './mining-course.js';
@@ -39,7 +39,7 @@ import {
 
 const $ = id => document.getElementById(id);
 const fields = ['name', 'x', 'y', 'z', 'w', 'h', 'd', 'pitch', 'yaw', 'roll', 'material', 'color', 'grip', 'gravity', 'bounce', 'solid'];
-const excavationFields=['cellSize','radius','hardness'];
+const excavationFields=['cellSize','radius','hardness','openingWidth','openingHeight','entryDepth'];
 const terrainDigFields={hardness:'digHardness',radius:'digRadius',depth:'digDepth'};
 const canExcavate=piece=>Boolean(piece&&!piece.water&&!piece.model&&!piece.terrain&&!piece.lamp&&!piece.flight&&
   (!piece.primitive||piece.primitive==='box'));
@@ -340,7 +340,7 @@ function buildWorkspaceShell(){
   surfaceControls.id='surface-controls';
   const collision=make('section');collision.id='collision-options';
   collision.append(make('h3','','Collisions de la pièce'));
-  collision.append(objectSection.querySelector('#p-solid').closest('label'),$('excavation-controls'),$('debug-controls'));
+  collision.append(objectSection.querySelector('#p-solid').closest('label'),$('excavation-controls'),$('transit-effect-control'),$('debug-controls'));
   const behavior=make('section');behavior.id='behavior-options';
   const fieldset=make('div','fields');
   for(const id of ['surface','p-grip','p-gravity','p-bounce']){
@@ -1045,6 +1045,7 @@ function rebuildScene() {
     }
     const generationStarted=piece.terrain?performance.now():0;
     const geometry=piece.terrain?terrainGeometry(piece):
+      piece.excavation?.profile==='gallery'?createExcavation(piece).geometry.scale(1/piece.w,1/piece.h,1/piece.d):
       piece.primitive==='ramp'?rampGeometry(piece.w,piece.h,piece.d).scale(1/piece.w,1/piece.h,1/piece.d):
       piece.primitive&&piece.primitive!=='box'?decorPrimitiveGeometry(piece.primitive):
       (piece.texture||piece.normalMap||map.arenaBase)?tiledBox(piece.w,piece.h,piece.d).scale(1/piece.w,1/piece.h,1/piece.d):sharedBox;
@@ -1193,11 +1194,15 @@ function updateInspector() {
     else input.value = piece?.[key] ?? (key === 'color' ? '#ffffff' : '');
   }
   const excavation=canExcavate(piece)&&piece.excavation;
+  $('transit-effect-control').hidden=!canExcavate(piece)||Boolean(excavation)||Boolean(piece.sceneryId&&piece.sceneryId!=='transit-field');
+  $('transit-effect').checked=piece?.sceneryId==='transit-field';
   $('excavation-controls').hidden=!canExcavate(piece);
   $('excavation-enabled').checked=Boolean(excavation);
   $('excavation-fields').hidden=!excavation;
-  const excavationValues=excavation||normalizeExcavation({});
+  const excavationValues={...normalizeExcavation({profile:'gallery'}),...excavation};
+  $('excavation-profile').value=excavation?.profile??'';
   for(const key of excavationFields)$('excavation-'+key).value=excavationValues[key];
+  for(const key of ['openingWidth','openingHeight','entryDepth'])$('excavation-'+key).closest('label').hidden=excavation?.profile!=='gallery';
   for (const id of ['rotate', 'duplicate', 'texture-file', 'surface', 'spawn-here']) $(id).disabled = !piece;
   $('delete').disabled = !piece;
   $('delete').title=piece?.model
@@ -2119,19 +2124,28 @@ for (const key of fields) {
     sync();
   });
 }
-for(const id of ['excavation-enabled',...excavationFields.map(key=>'excavation-'+key)])$(id).onchange=()=>{
+for(const id of ['excavation-enabled','excavation-profile',...excavationFields.map(key=>'excavation-'+key)])$(id).onchange=()=>{
   const piece=current();
   if(!canExcavate(piece))return;
   remember();
   if($('excavation-enabled').checked){
     piece.solid=true;
-    piece.excavation=normalizeExcavation(Object.fromEntries(excavationFields.map(key=>[key,$('excavation-'+key).valueAsNumber])));
+    piece.excavation=normalizeExcavation({profile:$('excavation-profile').value,
+      ...Object.fromEntries(excavationFields.map(key=>[key,$('excavation-'+key).valueAsNumber]))});
   }else delete piece.excavation;
   map=parseMap(map);
   sync();
 };
 
 const flightDefaults={x:0,z:0,seconds:90,phase:0,rise:0};
+$('transit-effect').onchange=()=>{
+  const piece=current();
+  if(!canExcavate(piece)||piece.excavation)return;
+  remember();
+  if($('transit-effect').checked){piece.sceneryId='transit-field';piece.solid=false;}
+  else delete piece.sceneryId;
+  map=parseMap(map);sync();
+};
 for(const key of Object.keys(flightDefaults))$('flight-'+key).onchange=()=>{
   const piece=current();
   if(!piece||piece.solid)return;

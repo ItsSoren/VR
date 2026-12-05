@@ -138,6 +138,8 @@ export function makeWaterMesh(piece,textures){
       pace:{value:w.speed},wavelength:{value:w.wavelength},opacity:{value:w.opacity},reflection:{value:w.reflection},
       waveMeters:{value:amplitude},reflectionTint:{value:new T.Color(w.reflectionColor??'#688b9e')},roughness:{value:w.roughness??.35},
       ceiling:{value:Number(w.ceiling)},
+      waterEnvironment:{value:null},reflectionAtlas:{value:new T.Vector3(1,1,4)},useEnvironment:{value:0},
+      sceneReflection:{value:null},sceneReflectionMatrix:{value:new T.Matrix4()},sceneReflectionMix:{value:0},
     },
     vertexShader:`
       #include <fog_pars_vertex>
@@ -168,6 +170,17 @@ export function makeWaterMesh(piece,textures){
       uniform vec3 tint, deep, reflectionTint;
       uniform sampler2D surfaceImage;
       uniform float surfaceScale, surfaceMix;
+      uniform sampler2D waterEnvironment;
+      uniform vec3 reflectionAtlas;
+      uniform float useEnvironment;
+      uniform sampler2D sceneReflection;
+      uniform mat4 sceneReflectionMatrix;
+      uniform float sceneReflectionMix;
+      #define ENVMAP_TYPE_CUBE_UV
+      #define CUBEUV_TEXEL_WIDTH reflectionAtlas.x
+      #define CUBEUV_TEXEL_HEIGHT reflectionAtlas.y
+      #define CUBEUV_MAX_MIP reflectionAtlas.z
+      #include <cube_uv_reflection_fragment>
       void main(){
         float a=dot(surfacePoint,heading)*6.28318/wavelength-t*pace;
         float b=dot(surfacePoint,vec2(-heading.y,heading.x))*8.7/wavelength+t*pace*.63;
@@ -176,7 +189,8 @@ export function makeWaterMesh(piece,textures){
           +crossHeading*cos(b)*amount*.055;
         vec3 normal=normalize(vec3(0.,1.,0.)-worldAxisX*slope.x-worldAxisZ*slope.y);
         vec3 view=normalize(cameraPosition-worldPoint);
-        float fresnel=.025+.975*pow(1.-clamp(abs(dot(view,normal)),0.,1.),5.);
+        float grazing=1.-clamp(abs(dot(view,normal)),0.,1.);
+        float fresnel=.10+.90*pow(grazing,5.);
         float swell=sin(a*.67+b)*cos(b*.65-a*.3);
         vec2 drift=vec2(sin(b*.53),cos(a*.31))*.12;
         vec2 grainUv=surfacePoint/surfaceScale+drift;
@@ -190,36 +204,121 @@ export function makeWaterMesh(piece,textures){
         vec3 reflectedDirection=reflect(-view,normal);
         float horizon=1.-clamp(reflectedDirection.y,0.,1.);
         vec3 reflected=mix(reflectionTint*.76,reflectionTint*.34,horizon);
+        if(useEnvironment>0.){
+          vec3 sky=textureCubeUV(waterEnvironment,reflectedDirection,roughness).rgb;
+          reflected=mix(reflected,sky*(.42+.58*reflectionTint),mix(.68,.22,ceiling));
+        }
         float highlight=pow(max(0.,dot(reflectedDirection,normalize(vec3(.42,.85,.25)))),mix(90.,12.,roughness));
-        float panelGlow=ceiling*.06;
-        vec3 result=mix(base,reflected,reflection*fresnel)+reflectionTint*highlight*reflection*(.24*(1.-roughness)+panelGlow);
-        if(!gl_FrontFacing)result=mix(result,tint,.38);
-        gl_FragColor=vec4(result,clamp(opacity+fresnel*.15,0.,1.));
+        float panelGlow=ceiling*pow(max(0.,sin(surfacePoint.x*.85+reflectedDirection.x*4.)),12.)
+          *smoothstep(.15,.55,reflectedDirection.y)*(.24+.12*swell);
+        if(gl_FrontFacing&&sceneReflectionMix>0.){
+          vec4 projected=sceneReflectionMatrix*vec4(worldPoint,1.);
+          if(projected.w>0.){
+            vec2 uv=projected.xy/projected.w+slope*.023+vec2(ripples,swell)*amount*.005;
+            vec2 interior=smoothstep(vec2(.015),vec2(.09),uv)*(1.-smoothstep(vec2(.91),vec2(.985),uv));
+            reflected=mix(reflected,texture2D(sceneReflection,clamp(uv,vec2(0.),vec2(1.))).rgb,
+              sceneReflectionMix*interior.x*interior.y);
+          }
+        }
+        float mirrorWeight=reflection*(.20+.80*fresnel);
+        if(!gl_FrontFacing){
+          base=mix(base,deep,.53);
+          mirrorWeight=max(mirrorWeight,reflection*smoothstep(.22,.62,grazing));
+        }
+        vec3 result=mix(base,reflected,mirrorWeight)+reflectionTint*reflection*(.27*highlight+panelGlow);
+        gl_FragColor=vec4(result,clamp(opacity+reflection*(.13+.20*fresnel),0.,1.));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         #include <fog_fragment>
       }`,
   });
   const mesh=new T.Mesh(geometry,material);
+  const {uniforms}=material;
   mesh.userData.water=true;
   mesh.userData.animatedWater=Boolean(w.speed&&(w.waves||w.surfaceImage));
   if(w.surfaceImage&&textures){
     const entry=textures.acquire(w.surfaceImage,material);
     mesh.userData.textureEntry=entry;
     material.uniforms.surfaceImage.value=entry.texture;
-    mesh.onBeforeRender=()=>{material.uniforms.surfaceMix.value=entry.texture.image?w.surfaceMix:0;};
   }
+  mesh.onBeforeRender=(renderer,scene)=>{
+    const environment=scene.environment;
+    const image=environment?.image;
+    const usable=environment?.mapping===T.CubeUVReflectionMapping&&image?.width>0&&image.height>=64;
+    uniforms.useEnvironment.value=Number(Boolean(usable));
+    if(usable){
+      uniforms.waterEnvironment.value=environment;
+      uniforms.reflectionAtlas.value.set(1/image.width,1/image.height,Math.log2(image.height/4));
+    }
+    if(w.surfaceImage&&mesh.userData.textureEntry)uniforms.surfaceMix.value=uniforms.surfaceImage.value.image?w.surfaceMix:0;
+  };
   return mesh;
 }
 
 export function createWaterVision(){
-  const fog=new T.FogExp2('#367d85',.1);
-  return (scene,volume)=>{
-    if(!volume)return ()=>{};
-    const prior=scene.fog;
-    fog.color.set(volume.config.filter);
-    fog.density=1.65/volume.config.clarity;
-    scene.fog=fog;
-    return ()=>{scene.fog=prior;};
+  const uniforms={waterTint:{value:new T.Color()},wetAmount:{value:0},elapsed:{value:0}};
+  const veil=new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
+    uniforms,transparent:true,depthTest:false,depthWrite:false,toneMapped:false,
+    vertexShader:`
+      varying vec2 vUv;
+      void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}
+    `,
+    fragmentShader:`
+      varying vec2 vUv;
+      uniform vec3 waterTint;
+      uniform float wetAmount,elapsed;
+      void main(){
+        vec2 p=vUv-.5;
+        float edge=smoothstep(.18,.70,length(p));
+        float sway=sin(p.x*19.+p.y*7.+elapsed*1.1)*sin(p.y*24.-elapsed*.83);
+        float alpha=(.19+.23*edge+.022*sway)*wetAmount;
+        gl_FragColor=vec4(waterTint,alpha);
+        #include <colorspace_fragment>
+      }
+    `,
+  }));
+  veil.name='Underwater absorption';
+  veil.frustumCulled=false;
+  veil.renderOrder=8;
+  const priorColor=new T.Color();
+  let fog,near,far,density;
+  const restore=()=>{
+    veil.visible=false;
+    if(!fog)return;
+    fog.color.copy(priorColor);
+    if(fog.isFog){fog.near=near;fog.far=far;}
+    else fog.density=density;
+    fog=null;
+  };
+  return (scene,volume,depth=.45,time=0)=>{
+    if(veil.parent!==scene){
+      scene.add(veil);
+      // Link the small overlay shader on a dry frame before its first use.
+      veil.visible=true;
+    }
+    uniforms.wetAmount.value=0;
+    if(!volume)return restore;
+    const strength=T.MathUtils.smoothstep(depth,0,.45);
+    const {filter,clarity}=volume.config;
+    uniforms.waterTint.value.set(filter);
+    uniforms.wetAmount.value=strength;
+    uniforms.elapsed.value=time;
+    veil.visible=true;
+    fog=scene.fog;
+    // Keep the existing fog type so immersion doesn't switch material shader variants.
+    if(fog){
+      priorColor.copy(fog.color);
+      fog.color.lerp(uniforms.waterTint.value,strength);
+      if(fog.isFog){
+        near=fog.near;far=fog.far;
+        const waterFar=Math.max(.2,clarity*.65);
+        fog.near=T.MathUtils.lerp(near,Math.min(.4,waterFar*.2),strength);
+        fog.far=T.MathUtils.lerp(far,waterFar,strength);
+      }else{
+        density=fog.density;
+        fog.density=T.MathUtils.lerp(density,1.65/clarity,strength);
+      }
+    }
+    return restore;
   };
 }

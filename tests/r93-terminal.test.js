@@ -16,6 +16,12 @@ test('service PC round-trips with reachable controls, physical power and authore
   const {models:[pc]}=normalizeModelPack(JSON.parse(JSON.stringify({version:1,models:[template]})));
   const screen=pc.parts.find(part=>part.reaction?.mode==='terminal');
   assert.deepEqual(screen.reaction.options.map(option=>option.action),['quality','quality','signal']);
+  const keys=pc.parts.filter(part=>part.reaction?.mode==='key').map(part=>part.reaction.key);
+  for(const key of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789')assert.ok(keys.includes(key),key);
+  const power=pc.parts.find(part=>part.reaction?.mode==='power');
+  const tower=pc.parts.find(part=>part.name==='Unité centrale');
+  assert.ok(Math.abs(power.position[0]-tower.position[0])<.01);
+  assert.ok(power.scale[2]<power.scale[1]);
   const material=new MeshBasicMaterial();
   const meshes=pc.parts.map(part=>{
     const mesh=new Mesh(createModelPartGeometry(part),material);
@@ -35,6 +41,17 @@ test('service PC round-trips with reachable controls, physical power and authore
     for(const mesh of meshes)mesh.geometry.dispose();
     material.dispose();
   }
+});
+
+test('menu number keys select rows and remaining keyboard keys still edit text',()=>{
+  const state={active:true,page:0,line:'',submitted:''};
+  terminalInput(state,'3',4,1,100,true);
+  assert.equal(state.page,2);
+  terminalInput(state,'Q',4,1,100,true);
+  terminalInput(state,'Space',4,1,100,true);
+  terminalInput(state,'Z',4,1,100,true);
+  terminalInput(state,'Backspace',4,1,100,true);
+  assert.equal(state.line,'Q ');
 });
 
 test('power gates action confirmation during startup and reinitializes the selected row',()=>{

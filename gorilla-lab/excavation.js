@@ -5,7 +5,10 @@ const setting=(value,min,max,fallback)=>Number.isFinite(value)?MathUtils.clamp(v
 export function normalizeExcavation(raw){
   if(!raw||typeof raw!=='object')return null;
   return {cellSize:setting(raw.cellSize,.25,2,.45),radius:setting(raw.radius,.25,2,.7),
-    hardness:setting(raw.hardness,.5,4,1.2)};
+    hardness:setting(raw.hardness,.5,4,1.2),...(raw.profile==='gallery'?{
+      profile:'gallery',openingWidth:setting(raw.openingWidth,.6,6,1.55),
+      openingHeight:setting(raw.openingHeight,1.05,5,1.40),entryDepth:setting(raw.entryDepth,.2,6,1.1),
+    }:{})};
 }
 
 export function createExcavation(piece){
@@ -23,6 +26,21 @@ export function createExcavation(piece){
   const position=new Vector3(piece.x,piece.y,piece.z);
   const point=new Vector3(),inward=new Vector3();
   const volume={geometry,colliders,strike,reset,hardness:config.hardness};
+  const section=config.profile==='gallery'&&nx>=3&&ny>=3&&nz>=3?{
+    side:Math.min(Math.floor((nx-1)/2),Math.max(1,Math.floor((piece.w-config.openingWidth)/2/cell[0]))),
+    top:Math.max(1,Math.min(ny-1,Math.ceil(config.openingHeight/cell[1]))),
+    entry:Math.max(1,Math.min(nz-1,Math.round(config.entryDepth/cell[2]))),
+  }:null;
+  const entrySide=new Vector3();
+
+  function clearSection(first,last){
+    let changed=false;
+    for(let z=first;z<=last;z++)for(let y=0;y<section.top;y++)for(let x=section.side;x<nx-section.side;x++){
+      const i=index(x,y,z);
+      if(solid[i]){solid[i]=0;changed=true;}
+    }
+    return changed;
+  }
 
   function rebuild(){
     const positions=[],normals=[],uvs=[];
@@ -83,6 +101,14 @@ export function createExcavation(piece){
     if(point.toArray().some((value,a)=>Math.abs(value)>dimensions[a]/2+.20))return false;
     const center=point.toArray();
     const cellIndex=center.map((value,a)=>MathUtils.clamp(Math.floor((value-start[a])/cell[a]),0,count[a]-1));
+    if(section){
+      if(!normal||entrySide.copy(normal).applyQuaternion(toLocal).z<.65||
+         cellIndex[0]<section.side||cellIndex[0]>=nx-section.side||cellIndex[1]>=section.top)return false;
+      const layers=Math.max(1,Math.min(3,Math.floor(config.radius/(cell[2]*Math.sqrt(config.hardness)))));
+      const end=cellIndex[2],first=Math.max(0,end-layers+1);
+      if(!clearSection(first,end))return false;
+      rebuild();return true;
+    }
     const radius2=config.radius**2*Math.min(1,1.2/config.hardness);
     let changed=false;
     for(let z=0;z<nz;z++)for(let y=0;y<ny;y++)for(let x=0;x<nx;x++){
@@ -96,7 +122,11 @@ export function createExcavation(piece){
     if(changed)rebuild();
     return changed;
   }
-  function reset(){solid.fill(1);rebuild();}
-  rebuild();
+  function reset(){
+    solid.fill(1);
+    if(section)clearSection(nz-section.entry,nz-1);
+    rebuild();
+  }
+  reset();
   return volume;
 }
