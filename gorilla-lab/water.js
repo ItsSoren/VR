@@ -20,6 +20,7 @@ export function normalizeWater(raw){
     spread:number(raw.spread,0,1,.75),seed:Math.round(number(raw.seed,0,999,14)),
     diagonal:raw.diagonal==='aligned'?'aligned':'alternating',
     direction:number(raw.direction,-360,360,0),reflection:number(raw.reflection,0,1,.57),
+    foam:number(raw.foam,0,1,0),foamThreshold:number(raw.foamThreshold,.08,.82,.40),
     reflectionColor:color(raw.reflectionColor,'#688b9e'),roughness:number(raw.roughness,.05,1,.35),
     bend:number(raw.bend,-.85,.85,0),detail:Math.round(number(raw.detail,...advancedWaterLimits.detail,0)),
     density:number(raw.density,...advancedWaterLimits.density,1),drag:number(raw.drag,...advancedWaterLimits.drag,2.8),
@@ -188,7 +189,7 @@ export function makeWaterMesh(piece,textures){
       tint:{value:new T.Color(w.color)},deep:{value:new T.Color(w.deep)},amount:{value:w.waves},height:{value:amplitude/piece.h},
       surfaceImage:{value:null},surfaceScale:{value:w.surfaceScale},surfaceMix:{value:0},
       pace:{value:w.speed},wavelength:{value:w.wavelength},opacity:{value:w.opacity},reflection:{value:w.reflection},
-      waveMeters:{value:amplitude},reflectionTint:{value:new T.Color(w.reflectionColor??'#688b9e')},roughness:{value:w.roughness??.35},
+      waveMeters:{value:amplitude},foam:{value:w.foam},foamThreshold:{value:w.foamThreshold},reflectionTint:{value:new T.Color(w.reflectionColor??'#688b9e')},roughness:{value:w.roughness??.35},
       ceiling:{value:Number(w.ceiling)},
       waterEnvironment:{value:null},reflectionAtlas:{value:new T.Vector3(1,1,4)},useEnvironment:{value:0},
       sceneReflection:{value:null},sceneReflectionMatrix:{value:new T.Matrix4()},sceneReflectionMix:{value:0},
@@ -222,6 +223,7 @@ export function makeWaterMesh(piece,textures){
       varying vec3 worldAxisX, worldAxisZ;
       ${waveShader}
       uniform float pace, amount, wavelength, opacity, reflection, ceiling, waveMeters, roughness;
+      uniform float foam, foamThreshold;
       uniform vec2 heading;
       uniform vec3 tint, deep, reflectionTint;
       uniform sampler2D surfaceImage;
@@ -242,7 +244,13 @@ export function makeWaterMesh(piece,textures){
         float b=dot(surfacePoint,vec2(-heading.y,heading.x))*8.7/wavelength+t*pace*.63;
         vec3 waves=swellAt(surfacePoint);
         vec2 slope=clamp(waves.yz*waveMeters,vec2(-.9),vec2(.9));
-        vec3 normal=normalize(vec3(0.,1.,0.)-worldAxisX*slope.x-worldAxisZ*slope.y);
+        // Fade fine ripples when they become smaller than the screen can resolve.
+        vec2 smallRipples=vec2(
+          sin(dot(surfacePoint,vec2(12.,7.1))-t*pace*1.6)+.4*sin(dot(surfacePoint,vec2(-18.1,10.8))+t*pace*.9),
+          cos(dot(surfacePoint,vec2(-7.3,15.2))+t*pace*1.2));
+        float nearRipples=1.-smoothstep(6.,33.,distance(cameraPosition,worldPoint));
+        vec2 opticalSlope=slope+smallRipples*amount*nearRipples*.032;
+        vec3 normal=normalize(vec3(0.,1.,0.)-worldAxisX*opticalSlope.x-worldAxisZ*opticalSlope.y);
         vec3 view=normalize(cameraPosition-worldPoint);
         float grazing=1.-clamp(abs(dot(view,normal)),0.,1.);
         float fresnel=.10+.90*pow(grazing,5.);
@@ -269,7 +277,7 @@ export function makeWaterMesh(piece,textures){
         if(gl_FrontFacing&&sceneReflectionMix>0.){
           vec4 projected=sceneReflectionMatrix*vec4(worldPoint.x,surfaceLevel,worldPoint.z,1.);
           if(projected.w>0.){
-            vec2 uv=projected.xy/projected.w+slope*.013+vec2(ripples,swell)*amount*.0025;
+            vec2 uv=projected.xy/projected.w+opticalSlope*.013+vec2(ripples,swell)*amount*.0025;
             vec2 interior=smoothstep(vec2(.015),vec2(.09),uv)*(1.-smoothstep(vec2(.91),vec2(.985),uv));
             reflected=mix(reflected,mix(texture2D(sceneReflection,uv).rgb,
                 .5*(texture2D(sceneReflection,uv+vec2(.005,.003)*roughness).rgb+
@@ -283,7 +291,19 @@ export function makeWaterMesh(piece,textures){
           mirrorWeight=max(mirrorWeight,reflection*smoothstep(.22,.62,grazing));
         }
         vec3 result=mix(base,reflected,mirrorWeight)+reflectionTint*reflection*(.27*highlight+panelGlow);
-        gl_FragColor=vec4(result,clamp(opacity+reflection*(.13+.20*fresnel),0.,1.));
+        float surfaceAlpha=clamp(opacity+reflection*(.13+.20*fresnel),0.,1.);
+        if(gl_FrontFacing&&foam>0.&&waveMeters>0.){
+          // Break up the crests into patches, with a finer texture inside each patch.
+          vec2 foamPoint=surfacePoint-heading*t*pace*.18;
+          float patches=sin(dot(foamPoint,vec2(2.7,1.9)))*cos(dot(foamPoint,vec2(-1.4,3.8))+t*.38);
+          float crest=smoothstep(foamThreshold,foamThreshold+.18,swell+patches*.13);
+          float grain=sin(dot(foamPoint,vec2(28.7,15.2))+ripples)*sin(dot(foamPoint,vec2(-17.2,31.4)));
+          float textureDetail=mix(.63,1.,smoothstep(-.30,.64,grain));
+          float mask=foam*crest*textureDetail*smoothstep(.002,.035,waveMeters);
+          result=mix(result,vec3(.86,.95,.97),mask);
+          surfaceAlpha=mix(surfaceAlpha,1.,mask);
+        }
+        gl_FragColor=vec4(result,surfaceAlpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         #include <fog_fragment>

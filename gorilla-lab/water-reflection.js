@@ -1,4 +1,4 @@
-import {Matrix4,PlaneGeometry} from 'three';
+import {MathUtils,Matrix4,PlaneGeometry} from 'three';
 import {Reflector} from 'three/addons/objects/Reflector.js';
 
 export function createWaterReflection(renderer,scene,mirror){
@@ -20,11 +20,15 @@ export function createWaterReflection(renderer,scene,mirror){
       active=next;
       lastRender=-Infinity;
     }
-    if(!active||time-lastRender<200)return;
+    if(!active)return;
+    const uniforms=active.mesh.material.uniforms;
+    const nearWater=MathUtils.smoothstep(position.y-active.volume.top,.06,.65);
+    if(uniforms.sceneReflection.value)uniforms.sceneReflectionMix.value=.85*nearWater;
+    if(time-lastRender<200)return;
     lastRender=time;
     if(!reflector){
       reflector=new Reflector(new PlaneGeometry(1,1),{
-        textureWidth:320,textureHeight:192,multisample:0,clipBias:.003,
+        textureWidth:416,textureHeight:256,multisample:0,clipBias:.003,
       });
       reflector.rotation.x=-Math.PI*.5;
     }
@@ -39,11 +43,11 @@ export function createWaterReflection(renderer,scene,mirror){
     renderer.shadowMap.needsUpdate=false;
     try{
       reflector.onBeforeRender(renderer,scene,camera);
-      const uniforms=active.mesh.material.uniforms;
+
       uniforms.sceneReflection.value=reflector.getRenderTarget().texture;
       inverse.copy(reflector.matrixWorld).invert();
       uniforms.sceneReflectionMatrix.value.multiplyMatrices(reflector.material.uniforms.textureMatrix.value,inverse);
-      uniforms.sceneReflectionMix.value=.85;
+      uniforms.sceneReflectionMix.value=.85*nearWater;
     }finally{
       renderer.xr.enabled=xrEnabled;
       renderer.shadowMap.autoUpdate=autoUpdate;

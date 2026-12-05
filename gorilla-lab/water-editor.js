@@ -96,7 +96,7 @@ export function createWaterEditor({container,current,place,preview,remember,sync
     if(i===1){
       const label=make('label',' Rehaut lumineux en intérieur');label.prepend(ceiling);section.append(label,textureLabel,removeTexture);
     }
-    if(i===3)section.append(propsLabel);
+    if(title==='Nage')section.append(propsLabel);
     if(title==='Effets au contact')section.append(contactSoundLabel);
     body.append(section);
   }
