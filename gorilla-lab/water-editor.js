@@ -9,7 +9,7 @@ const sections=[
     ['color','Couleur de surface'],['deep','Couleur profonde'],['opacity','Opacité',.1,1,.01],
     ['waves','Force des vagues',0,1,.01],['waveHeight','Hauteur des vagues (m)',0,.55,.005],
     ['speed','Vitesse de l’animation',0,4,.05],['wavelength','Longueur d’onde (m)',.25,18,.05],
-    ['direction','Direction dominante (°)',-360,360,1],['spread','Croisement des vagues',0,1,.05],['seed','Variante des vagues',0,999,1],['reflection','Intensité des reflets',0,1,.01],
+    ['direction','Direction dominante (°)',-360,360,1],['spread','Croisement des vagues',0,1,.05],['irregularity','Irrégularité des vagues',0,1,.05],['seed','Variante des vagues',0,999,1],['reflection','Intensité des reflets',0,1,.01],
     ['reflectionColor','Teinte des reflets'],['roughness','Flou des reflets',.05,1,.01],
     ['surfaceScale','Taille du motif (m)',.1,50,.05],['surfaceMix','Intensité du motif',0,1,.05],
   ]],

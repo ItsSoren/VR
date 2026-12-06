@@ -96,7 +96,7 @@ test('pursuit routes around a U beneath the sight line and accepts a separately 
 
 test('animated immersion agrees with the actual triangles on a bent rotated surface',()=>{
   const piece={x:3,y:1,z:4,w:6,h:2,d:5,yaw:37,
-    water:normalizeWater({waves:.66,waveHeight:1.3,speed:2,wavelength:2.6,spread:0,diagonal:'alternating',direction:61,bend:.42,detail:9})};
+    water:normalizeWater({waves:.66,waveHeight:1.3,speed:2,wavelength:2.6,spread:0,irregularity:0,diagonal:'alternating',direction:61,bend:.42,detail:9})};
   const volume=waterVolume(piece),mesh=makeWaterMesh(piece);
   const actual=new Mesh(mesh.geometry,mesh.material);
   actual.position.set(piece.x,piece.y,piece.z);actual.scale.set(piece.w,piece.h,piece.d);actual.rotation.y=piece.yaw*Math.PI/180;
@@ -154,4 +154,16 @@ test('loading reports construction, first frame, and the frame with the last tex
   time=115;profile.rendered({pending:0,images:9,failed:1});
   assert.deepEqual(reports,[{name:'Blackwater',pieces:244,preparationMs:15,firstFrameMs:45,texturesMs:110,
     texturesAfterFirstFrameMs:65,images:9,failed:1}]);
+});
+
+test('wave packets vary along a crest even with crossing swells disabled',()=>{
+  const base={x:0,y:0,z:0,w:100,h:3,d:96,yaw:0};
+  const config={waves:1,waveHeight:1,wavelength:8,spread:0,detail:80,diagonal:'aligned'};
+  const regular=waterVolume({...base,water:normalizeWater({...config,irregularity:0})});
+  const irregular=waterVolume({...base,water:normalizeWater({...config,irregularity:1,seed:14})});
+  const heights=volume=>[-18,-9,0,9,18].map(x=>waterSurfaceHeight(volume,x,1.9,.26));
+  const extent=values=>Math.max(...values)-Math.min(...values);
+  assert.ok(extent(heights(regular))<1e-8);
+  assert.ok(extent(heights(irregular))>.25);
+  assert.ok(heights(irregular).every(y=>Math.abs(y-irregular.top)<=irregular.amplitude));
 });

@@ -17,7 +17,7 @@ export function normalizeWater(raw){
     opacity:number(raw.opacity,.1,1,.76),clarity:number(raw.clarity,...advancedWaterLimits.clarity,16),
     waves:number(raw.waves,0,1,.35),waveHeight:number(raw.waveHeight,...advancedWaterLimits.waveHeight,.035),
     speed:number(raw.speed,...advancedWaterLimits.speed,.75),wavelength:number(raw.wavelength,...advancedWaterLimits.wavelength,2),
-    spread:number(raw.spread,0,1,.75),seed:Math.round(number(raw.seed,0,999,14)),
+    spread:number(raw.spread,0,1,.75),irregularity:number(raw.irregularity,0,1,.85),seed:Math.round(number(raw.seed,0,999,14)),
     diagonal:raw.diagonal==='aligned'?'aligned':'alternating',
     direction:number(raw.direction,-360,360,0),reflection:number(raw.reflection,0,1,.57),
     foam:number(raw.foam,0,1,0),foamThreshold:number(raw.foamThreshold,.08,.82,.40),
@@ -61,16 +61,31 @@ function waveTerms(headingX,headingZ,config,wavelength){
       config.speed*pace,weight*config.spread,phase+config.seed*.193*frequency,
     ])];
 }
+function waveModulation(terms,config){
+  const k=Math.hypot(terms[0][0],terms[0][1]);
+  return [[.197*k,.129*k,config.speed*.21,config.seed*.731],
+    [-.083*k,.223*k,-config.speed*.14,config.seed*.419+1.6]];
+}
 const waveShader=`
   uniform float t;
   uniform vec4 waveTerms[4];
   uniform vec4 waveOffsets;
+  uniform vec4 waveModulation[2];
+  uniform float irregularity;
   vec3 swellAt(vec2 point) {
+    float p=dot(point,waveModulation[0].xy)-t*waveModulation[0].z+waveModulation[0].w;
+    float q=dot(point,waveModulation[1].xy)-t*waveModulation[1].z+waveModulation[1].w;
+    float packet=sin(p)*sin(q);
+    float envelope=1.-irregularity*.34*(1.-packet);
+    vec2 envelopeSlope=irregularity*.34*(cos(p)*sin(q)*waveModulation[0].xy+sin(p)*cos(q)*waveModulation[1].xy);
     vec3 wave=vec3(0.);
     for(int i=0;i<4;i++){
       vec4 term=waveTerms[i];
       float phase=dot(point,term.xy)-t*term.z+waveOffsets[i];
-      wave+=term.w*vec3(sin(phase),cos(phase)*term.xy);
+      float skew=1.-.59*float(i);
+      phase+=irregularity*(1.9*sin(p)+1.2*skew*sin(q))*skew;
+      vec2 phaseSlope=term.xy+irregularity*skew*(1.9*cos(p)*waveModulation[0].xy+1.2*skew*cos(q)*waveModulation[1].xy);
+      wave+=term.w*vec3(sin(phase)*envelope,cos(phase)*phaseSlope*envelope+sin(phase)*envelopeSlope);
     }
     return wave;
   }
@@ -83,16 +98,22 @@ function waterCell(z,rows,bend){
 }
 
 function waveSurface(volume,localX,localZ,time,cell){
-  const {top,amplitude,columns,piece,terms,config}=volume;
+  const {top,amplitude,columns,piece,terms,modulation,config}=volume;
   if(!amplitude)return top;
   // Match PlaneGeometry's two triangles in each cell, including the bent row positions.
   const {z0,z1,v,b0,b1,offset}=cell;
   const x=localX-offset,index=Math.max(0,Math.min(columns-1,Math.floor((x+.5)*columns)));
   const x0=index/columns-.5,x1=(index+1)/columns-.5,u=T.MathUtils.clamp((x-x0)*columns,0,1);
   const wave=(x,z)=>{
+    const mx=x*piece.w,mz=z*piece.d,r=config.irregularity;
+    const phase=([kx,kz,speed,offset])=>mx*kx+mz*kz-time*speed+offset;
+    const p=Math.sin(phase(modulation[0])),q=Math.sin(phase(modulation[1]));
     let sum=0;
-    for(const [kx,kz,speed,weight,offset] of terms)sum+=weight*Math.sin(x*piece.w*kx+z*piece.d*kz-time*speed+offset);
-    return sum*amplitude;
+    for(let i=0;i<terms.length;i++){
+      const [kx,kz,speed,weight,offset]=terms[i],skew=1-.59*i;
+      sum+=weight*Math.sin(mx*kx+mz*kz-time*speed+offset+r*(1.9*p+1.2*skew*q)*skew);
+    }
+    return sum*amplitude*(1-r*.34*(1-p*q));
   };
   if(config.diagonal==='alternating'&&(index+cell.index)%2){
     const a=wave(x0+b0,z0),c=wave(x1+b1,z1);
@@ -119,7 +140,7 @@ export function waterVolume(piece){
   const scale=waveTau/wavelength;
   const terms=waveTerms(Math.sin(localHeading),Math.cos(localHeading),piece.water,wavelength);
   return {piece,config:piece.water,top:piece.y+piece.h*.5,bottom:piece.y-piece.h*.5,
-    amplitude:waveAmplitude(piece),columns,rows,terms,phaseX:Math.sin(localHeading)*scale,phaseZ:Math.cos(localHeading)*scale,
+    amplitude:waveAmplitude(piece),columns,rows,terms,modulation:waveModulation(terms,piece.water),phaseX:Math.sin(localHeading)*scale,phaseZ:Math.cos(localHeading)*scale,
     cos:Math.cos(angle),sin:Math.sin(angle),flowX:Math.sin(heading),flowZ:Math.cos(heading)};
 }
 
@@ -162,7 +183,7 @@ export function applyPropWater(body,volume,seconds,gravity,surface){
 
 export function makeWaterMesh(piece,textures){
   const {water:w}=piece,amplitude=waveAmplitude(piece);
-  const {columns,rows,terms}=waterVolume(piece);
+  const {columns,rows,terms,modulation}=waterVolume(piece);
   const geometry=new T.PlaneGeometry(1,1,columns,rows);
   if(w.diagonal==='alternating'){
     const indices=geometry.index.array;
@@ -185,7 +206,8 @@ export function makeWaterMesh(piece,textures){
     side:T.DoubleSide,transparent:w.opacity<1,depthWrite:w.opacity>=1,fog:true,
     uniforms:{...T.UniformsUtils.clone(T.UniformsLib.fog),
       t:{value:0},waveTerms:{value:terms.map(term=>new T.Vector4(...term.slice(0,4)))},
-      waveOffsets:{value:new T.Vector4(...terms.map(term=>term[4]))},size:{value:new T.Vector2(piece.w,piece.d)},heading:{value:new T.Vector2(Math.sin(theta),Math.cos(theta))},
+      waveOffsets:{value:new T.Vector4(...terms.map(term=>term[4]))},
+      waveModulation:{value:modulation.map(term=>new T.Vector4(...term))},irregularity:{value:w.irregularity},size:{value:new T.Vector2(piece.w,piece.d)},heading:{value:new T.Vector2(Math.sin(theta),Math.cos(theta))},
       tint:{value:new T.Color(w.color)},deep:{value:new T.Color(w.deep)},amount:{value:w.waves},height:{value:amplitude/piece.h},
       surfaceImage:{value:null},surfaceScale:{value:w.surfaceScale},surfaceMix:{value:0},
       pace:{value:w.speed},wavelength:{value:w.wavelength},opacity:{value:w.opacity},reflection:{value:w.reflection},
@@ -255,7 +277,7 @@ export function makeWaterMesh(piece,textures){
         float grazing=1.-clamp(abs(dot(view,normal)),0.,1.);
         float fresnel=.10+.90*pow(grazing,5.);
         float swell=waves.x;
-        vec2 drift=vec2(sin(b*.53),cos(a*.31))*.12;
+        vec2 drift=vec2(sin(b*.53+swell*2.7),cos(a*.31-swell*2.1))*.12;
         vec2 grainUv=surfacePoint/surfaceScale+drift;
         float ripples=sin(dot(surfacePoint,vec2(11.13,-8.7))+a*.54)*cos(dot(surfacePoint,vec2(29.35,21.6))-b*.69);
         vec3 base=mix(deep,tint,clamp(.60+(swell*.18+ripples*.025)*amount,0.,1.));
