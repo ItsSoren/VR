@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Atelier Gorilla Lab R96.1</title>
+<title>Atelier Gorilla Lab R97</title>
 <style>
   :root{color-scheme:dark;--page:#101b22;--panel:#192932;--border:#334b58;--text:#f5efdf;--muted:#b4cbd1;--accent:#ffda90;--field:#12232c}
   *{box-sizing:border-box}
@@ -182,7 +182,7 @@
   .notice{flex:0 0 22px;margin:0;padding:4px 8px;font-size:11px;min-height:0;
     color:#a6bac4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
     background:#22262c;border:1px solid #343942;border-top:0}
-  #scene-sidebar{display:grid;grid-template-rows:minmax(130px,32%) minmax(0,1fr);
+  #scene-sidebar{display:grid;grid-template-rows:minmax(155px,32%) minmax(0,1fr);
     height:100%;max-height:none;align-self:stretch;min-height:0;gap:5px;padding:0;border:0;background:transparent;overflow:hidden}
   #scene-sidebar .outliner,#scene-sidebar .property-pane{
     min-height:0;min-width:0;background:#252930;border:1px solid #343942;border-radius:4px;overflow:hidden}
@@ -193,6 +193,8 @@
   #outline-content{margin:0;padding:6px;display:flex;flex-direction:column;gap:4px;flex:1;min-height:0;border:0}
   #outline-content .section-title{margin:0;min-height:20px}
   #outline-content #piece-search{min-height:26px;height:26px;margin:0}
+  .outline-visibility{display:flex;flex-wrap:wrap;gap:4px}
+  .outline-visibility button{min-height:24px;padding:2px 6px;font-size:11px}
   #outline-content #pieces{flex:1;min-height:0;height:100%;border:0;background:#20242b;font-size:12px;
     padding:2px 4px;border-radius:3px}
   #outline-content #pieces option{padding:3px 4px}
@@ -373,7 +375,7 @@
 </head>
 <body>
   <header class="header">
-    <h1>Atelier des cartes <small style="font-size:11px;color:var(--muted)">Gorilla Lab R96.1</small></h1>
+    <h1>Atelier des cartes <small style="font-size:11px;color:var(--muted)">Gorilla Lab R97</small></h1>
     <a href="./">Retour au jeu</a>
     <a href="./model-editor.html" id="open-model-editor" title="Ouvrir GORILLA / FOUNDRY pour créer et modifier les modèles">✎ Atelier modèles</a>
     <div class="header-actions">
@@ -486,6 +488,11 @@
       <section class="inspector-section">
         <div class="section-title"><h2 id="pieces-title">Pièces</h2><span class="count" id="count"></span></div>
         <input id="piece-search" type="search" placeholder="Chercher par nom…" aria-label="Chercher une pièce">
+        <div class="outline-visibility" role="group" aria-label="Visibilité des pièces dans l’éditeur">
+          <button type="button" id="hide-selection" title="Masquer la sélection dans la vue 3D et le plan" disabled>Masquer</button>
+          <button type="button" id="isolate-selection" title="Afficher uniquement les pièces sélectionnées" disabled>Isoler</button>
+          <button type="button" id="show-all-pieces" title="Rétablir la visibilité de toutes les pièces" disabled>Tout afficher</button>
+        </div>
         <select id="pieces" size="6" aria-labelledby="pieces-title"></select>
       </section>
       <section class="inspector-section" aria-labelledby="selection-title">
@@ -733,7 +740,7 @@
     <button data-context-action="focus">Cadrer</button>
     <button data-context-action="delete">Supprimer</button>
   </div>
-  <script defer src="./gorilla-editor-r39.js?v=R96.1"></script>
+  <script defer src="./gorilla-editor-r39.js?v=R97"></script>
 </body>
 </html>
 
