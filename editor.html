@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Atelier Gorilla Lab R96</title>
+<title>Atelier Gorilla Lab R96.1</title>
 <style>
   :root{color-scheme:dark;--page:#101b22;--panel:#192932;--border:#334b58;--text:#f5efdf;--muted:#b4cbd1;--accent:#ffda90;--field:#12232c}
   *{box-sizing:border-box}
@@ -373,7 +373,7 @@
 </head>
 <body>
   <header class="header">
-    <h1>Atelier des cartes <small style="font-size:11px;color:var(--muted)">Gorilla Lab R96</small></h1>
+    <h1>Atelier des cartes <small style="font-size:11px;color:var(--muted)">Gorilla Lab R96.1</small></h1>
     <a href="./">Retour au jeu</a>
     <a href="./model-editor.html" id="open-model-editor" title="Ouvrir GORILLA / FOUNDRY pour créer et modifier les modèles">✎ Atelier modèles</a>
     <div class="header-actions">
@@ -509,6 +509,13 @@
           <label>Rotation (°)<input id="p-yaw" type="number" step="1"></label>
           <h3 class="wide">Dimensions</h3>
           <label>Largeur<input id="p-w" type="number" step=".25"></label>
+          <label class="wide" id="model-texture-scale-field" hidden>Texture au redimensionnement
+            <select id="model-texture-scale">
+              <option value="">Selon le modèle</option>
+              <option value="metric">Conserver la taille des motifs</option>
+              <option value="stretch">Étirer avec la géométrie</option>
+            </select>
+          </label>
           <label>Profondeur<input id="p-d" type="number" step=".25"></label>
           <label>Épaisseur<input id="p-h" type="number" step=".25"></label>
           <h3 class="wide">Inclinaison</h3>
@@ -712,7 +719,6 @@
           <label>Z<input id="spawn-z" type="number" step=".25"></label>
           <label>Direction (°)<input id="spawn-yaw" type="number" step=".25"></label>
           <button class="wide" id="spawn-here">Au-dessus de la pièce</button>
-          <button id="spawn-gizmo" class="wide">Déplacer le départ en 3D</button>
         </div>
       </details>
     </aside>
@@ -727,7 +733,7 @@
     <button data-context-action="focus">Cadrer</button>
     <button data-context-action="delete">Supprimer</button>
   </div>
-  <script defer src="./gorilla-editor-r39.js?v=R96"></script>
+  <script defer src="./gorilla-editor-r39.js?v=R96.1"></script>
 </body>
 </html>
 
