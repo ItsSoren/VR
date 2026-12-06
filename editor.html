@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Atelier Gorilla Lab R95.2</title>
+<title>Atelier Gorilla Lab R96</title>
 <style>
   :root{color-scheme:dark;--page:#101b22;--panel:#192932;--border:#334b58;--text:#f5efdf;--muted:#b4cbd1;--accent:#ffda90;--field:#12232c}
   *{box-sizing:border-box}
@@ -349,11 +349,31 @@
 :where(input,select,textarea):disabled{color:#a5b5c4}
 :where(button,a,input,select,textarea):focus-visible{outline:2px solid #9bdfff;outline-offset:2px}
 #model-asset-edit-link:not([hidden]){display:block}
+
+.section-view{position:relative;font-size:12px}
+.section-view summary{cursor:pointer;white-space:nowrap}
+.section-view-fields{position:absolute;z-index:9;right:0;top:calc(100% + 6px);display:grid;gap:7px;min-width:190px;padding:10px;background:#202e36;color:#edf4f6;border:1px solid #536775;border-radius:6px;box-shadow:0 6px 20px #0006}
+.section-view-fields label{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.section-view-fields input[type=number]{width:75px}
+
+#view-divider{display:none}
+@media(min-width:761px){
+  #editor-views[data-layout="split"]{grid-template-columns:minmax(0,var(--view-fraction) ) 10px minmax(0,1fr);gap:0}
+  #editor-views[data-layout="split"] #view-divider{display:grid;place-items:center;cursor:col-resize;touch-action:none;outline-offset:-2px}
+  #view-divider::before{content:"";width:3px;height:40px;border-radius:3px;background:#7793a3}
+}
+
+.inspector-tabs{display:flex;flex-direction:column;max-height:min(190px,29vh);overflow:auto}
+.inspector-category{display:flex;align-items:center;gap:2px;flex-wrap:wrap;padding:3px 4px}
+.inspector-category-name{width:100%;padding:1px 5px;color:#a8bec8;font-size:10px;font-weight:600}
+.inspector-category .inspector-tab{padding:5px 6px;min-height:25px;border:0;border-radius:4px;line-height:1.15}
+#surface-creation{display:none;margin-bottom:8px}
+#scene-sidebar:is([data-tab="terrain"],[data-tab="water"]) #surface-creation{display:flex}
 </style>
 </head>
 <body>
   <header class="header">
-    <h1>Atelier des cartes <small style="font-size:11px;color:var(--muted)">Gorilla Lab R95.2</small></h1>
+    <h1>Atelier des cartes <small style="font-size:11px;color:var(--muted)">Gorilla Lab R96</small></h1>
     <a href="./">Retour au jeu</a>
     <a href="./model-editor.html" id="open-model-editor" title="Ouvrir GORILLA / FOUNDRY pour créer et modifier les modèles">✎ Atelier modèles</a>
     <div class="header-actions">
@@ -389,7 +409,7 @@
         <button id="add-mirror" class="tool" type="button">Miroir</button>
         <button id="sculpt-terrain" class="tool" data-tool="sculpt">Sculpter</button>
         <a href="./model-editor.html">Atelier modèles</a>
-        <button id="place-model" class="tool" data-tool="model">Modèle 3D</button>
+        <button id="place-model" class="tool" data-tool="model">Modèles</button>
         <label class="compact">Formes rapides<select id="shape-preset" class="compact">
           <option value="slab">Dalle</option><option value="column">Colonne</option>
           <option value="beam">Poutre</option><option value="platform">Plateforme</option>
@@ -398,7 +418,7 @@
           <option value="sphere">Sphère</option><option value="cylinder">Cylindre</option>
           <option value="cone">Cône</option><option value="torus">Anneau</option><option value="capsule">Capsule</option>
         </select></label>
-        <button class="tool" data-tool="preset">Placer la forme</button>
+        <button class="tool" data-tool="preset">Formes</button>
             <button class="tool" id="spawn-tool" data-tool="spawn" aria-pressed="false">Départ <kbd>4</kbd></button>
           </div>
           <div class="actions">
@@ -425,10 +445,17 @@
       </div>
       <div class="views" id="editor-views" data-layout="split">
         <section class="panel view view-3d" aria-labelledby="preview-title">
-          <div class="view-header"><h2 id="preview-title">Vue 3D</h2><div class="actions"><button id="view-top">Dessus</button><button id="view-perspective">Perspective</button><button id="view-spawn">Au départ</button><button id="focus-3d" title="Afficher seulement la 3D">Agrandir</button></div></div>
+          <div class="view-header"><h2 id="preview-title">Vue 3D</h2><div class="actions"><details class="section-view"><summary>Coupe 3D</summary>
+  <div class="section-view-fields">
+    <label>Axe <select id="map-section-axis"><option value="">Aucune</option><option value="x">X · gauche / droite</option><option value="y">Y · bas / haut</option><option value="z">Z · avant / arrière</option></select></label>
+    <label>Position <input type="number" step=".1" value="0" id="map-section-level" disabled></label>
+    <label><input type="checkbox" id="map-section-reverse" disabled> Inverser le côté</label>
+  </div>
+</details><button id="view-top">Dessus</button><button id="view-perspective">Perspective</button><button id="view-spawn">Au départ</button><button id="focus-3d" title="Afficher seulement la 3D">Agrandir</button></div></div>
           <canvas id="preview" aria-label="Vue 3D interactive" tabindex="0"></canvas>
           <div class="view-footer"><span>Clic droit + glisser · tourner<br>Molette · zoomer  ·  Clic molette + glisser · décaler</span></div>
         </section>
+        <div id="view-divider" role="separator" aria-label="Largeur de la vue 3D" aria-orientation="vertical" aria-valuemin="25" aria-valuemax="80" aria-valuenow="62" tabindex="0"></div>
         <section class="panel view view-plan" aria-labelledby="plan-title">
           <div class="view-header"><h2 id="plan-title">Plan au sol</h2><div class="actions">
           <button id="plan-zoom-out" title="Dézoomer le plan">−</button><button id="plan-zoom-in" title="Zoomer le plan">+</button>
@@ -700,7 +727,7 @@
     <button data-context-action="focus">Cadrer</button>
     <button data-context-action="delete">Supprimer</button>
   </div>
-  <script defer src="./gorilla-editor-r39.js?v=R95.2"></script>
+  <script defer src="./gorilla-editor-r39.js?v=R96"></script>
 </body>
 </html>
 
