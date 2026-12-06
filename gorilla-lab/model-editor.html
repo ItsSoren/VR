@@ -251,6 +251,12 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
 :where(input,textarea)::placeholder{color:#adbac9;opacity:1}
 :where(input,select,textarea):disabled{color:#a5b5c4}
 :where(button,a,input,select,textarea):focus-visible{outline:2px solid #9bdfff;outline-offset:2px}
+
+.section-view{position:relative;font-size:12px}
+.section-view summary{cursor:pointer;white-space:nowrap}
+.section-view-fields{position:absolute;z-index:9;right:0;top:calc(100% + 6px);display:grid;gap:7px;min-width:190px;padding:10px;background:#202e36;color:#edf4f6;border:1px solid #536775;border-radius:6px;box-shadow:0 6px 20px #0006}
+.section-view-fields label{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.section-view-fields input[type=number]{width:75px}
 </style>
 </head>
 <body>
@@ -311,7 +317,13 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
       <div class="viewport-controls">
         <label class="ghost-note" for="snap-step">AIMANT</label><select id="snap-step" title="Grille de transformation">
           <option value="0">Libre</option><option value="0.01">1 cm</option><option value="0.05" selected>5 cm</option><option value="0.1">10 cm</option><option value="0.25">25 cm</option></select>
-        <label><input type="checkbox" id="grid-toggle" checked> Grille</label>
+        <details class="section-view"><summary>Coupe 3D</summary>
+  <div class="section-view-fields">
+    <label>Axe <select id="model-section-axis"><option value="">Aucune</option><option value="x">X · gauche / droite</option><option value="y">Y · bas / haut</option><option value="z">Z · avant / arrière</option></select></label>
+    <label>Position <input type="number" step=".1" value="0" id="model-section-level" disabled></label>
+    <label><input type="checkbox" id="model-section-reverse" disabled> Inverser le côté</label>
+  </div>
+</details><label><input type="checkbox" id="grid-toggle" checked> Grille</label>
         <button id="view-front" title="Vue avant, axe −Z">Avant</button>
         <button id="view-side" title="Vue latérale">Côté</button>
         <button id="view-top" title="Vue supérieure">Dessus</button>

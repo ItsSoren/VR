@@ -203,7 +203,7 @@ export function makeWaterMesh(piece,textures){
   geometry.boundingSphere.radius+=amplitude/piece.h;
   const theta=w.direction*Math.PI/180;
   const material=new T.ShaderMaterial({
-    side:T.DoubleSide,transparent:w.opacity<1,depthWrite:w.opacity>=1,fog:true,
+    side:T.DoubleSide,clipping:true,transparent:w.opacity<1,depthWrite:w.opacity>=1,fog:true,
     uniforms:{...T.UniformsUtils.clone(T.UniformsLib.fog),
       t:{value:0},waveTerms:{value:terms.map(term=>new T.Vector4(...term.slice(0,4)))},
       waveOffsets:{value:new T.Vector4(...terms.map(term=>term[4]))},
@@ -218,6 +218,7 @@ export function makeWaterMesh(piece,textures){
     },
     vertexShader:`
       #include <fog_pars_vertex>
+      #include <clipping_planes_pars_vertex>
       varying vec2 surfacePoint;
       varying vec3 worldPoint;
       varying float surfaceLevel;
@@ -236,9 +237,11 @@ export function makeWaterMesh(piece,textures){
         worldAxisZ=normalize(modelMatrix[2].xyz);
         gl_Position=projectionMatrix*mvPosition;
         #include <fog_vertex>
+        #include <clipping_planes_vertex>
       }`,
     fragmentShader:`
       #include <fog_pars_fragment>
+      #include <clipping_planes_pars_fragment>
       varying vec2 surfacePoint;
       varying vec3 worldPoint;
       varying float surfaceLevel;
@@ -262,6 +265,7 @@ export function makeWaterMesh(piece,textures){
       #define CUBEUV_MAX_MIP reflectionAtlas.z
       #include <cube_uv_reflection_fragment>
       void main(){
+        #include <clipping_planes_fragment>
         float a=dot(surfacePoint,heading)*6.28318/wavelength-t*pace;
         float b=dot(surfacePoint,vec2(-heading.y,heading.x))*8.7/wavelength+t*pace*.63;
         vec3 waves=swellAt(surfacePoint);

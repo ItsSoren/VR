@@ -29,15 +29,14 @@ const sections=[
 ];
 const transforms=new Set(['w','h','d','yaw']);
 
-export function createWaterEditor({container,current,place,preview,remember,sync,triangles}){
+export function createWaterEditor({container,current,preview,remember,sync,triangles}){
   const make=(tag,name)=>{
     const element=document.createElement(tag);
     if(name)element.textContent=name;
     return element;
   };
-  const add=make('button','Placer un volume d’eau');
   const test=make('button','Plonger dans l’aperçu');
-  const actions=make('div');actions.className='piece-actions';actions.append(add,test);
+  const actions=make('div');actions.className='piece-actions';actions.append(test);
   const body=make('div'),info=make('p');
   const presets=make('select');
   presets.append(new Option('Choisir un préréglage',''),new Option('Miroir calme','calme'),
@@ -101,7 +100,6 @@ export function createWaterEditor({container,current,place,preview,remember,sync
     body.append(section);
   }
   body.append(info);container.append(actions,body);
-  add.onclick=place;
   test.onclick=()=>{const piece=current();if(piece?.water)test.textContent=preview(piece)?'Revenir à la vue précédente':'Plonger dans l’aperçu';};
   presets.onchange=()=>{
     const piece=current(),preset=waterPresets[presets.value];

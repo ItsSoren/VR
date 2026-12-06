@@ -1,3 +1,4 @@
+import {connectSectionView} from './section-view.js';
 import {openEntitySculptor} from './entity-sculptor.js';
 import {actionSounds,normalizePartReaction} from './model-pack.js';
 import {normalizeDeposit,ores} from './mining.js';
@@ -657,8 +658,11 @@ function render(){
   if(playing&&!effectFrame)effectFrame=requestAnimationFrame(previewEffectFrame);
   if(!playing&&effectFrame){cancelAnimationFrame(effectFrame);effectFrame=0;}
 }
+let modelSection;
 try{
   renderer=new T.WebGLRenderer({canvas,antialias:true,preserveDrawingBuffer:true});
+  modelSection=connectSectionView({renderer,axis:$('model-section-axis'),level:$('model-section-level'),
+    reverse:$('model-section-reverse'),redraw:render});
   renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
   renderer.toneMapping=T.ACESFilmicToneMapping;
   orbit=new OrbitControls(camera,canvas);
@@ -1031,7 +1035,7 @@ function pick(event){
   const rect=canvas.getBoundingClientRect();
   pointer.set(2*(event.clientX-rect.left)/rect.width-1,1-2*(event.clientY-rect.top)/rect.height);
   raycaster.setFromCamera(pointer,camera);
-  const hit=raycaster.intersectObjects(previews.children.filter(mesh=>mesh.visible),false)[0];
+  const hit=raycaster.intersectObjects(previews.children.filter(mesh=>mesh.visible),false).find(hit=>modelSection?.contains(hit.point)??true);
   return hit?previews.children.indexOf(hit.object):-1;
 }
 canvas.addEventListener('pointerdown',event=>{

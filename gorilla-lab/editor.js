@@ -1,3 +1,4 @@
+import {connectSectionView} from './section-view.js';
 import {normalizeWater,makeWaterMesh,waterVolume,waterAt,createWaterVision} from './water.js';
 import {ores,terrainDigSettings} from './mining.js';
 import {createExcavation,normalizeExcavation} from './excavation.js';
@@ -143,11 +144,28 @@ const editorViews=$('editor-views');
 function applyLayout(){
   editorViews.dataset.layout=$('layout-mode').value;
   document.documentElement.style.setProperty('--view-fraction',$('view-split').value+'%');
+  $('view-divider').setAttribute('aria-valuenow',$('view-split').value);
   document.documentElement.style.setProperty('--side-width',$('sidebar-width').value+'px');
   requestAnimationFrame(()=>{resizeRenderer();resizePlan();});
 }
 for(const id of ['layout-mode','view-split','sidebar-width'])$(id).addEventListener('input',applyLayout);
 $('sidebar-toggle').onclick=()=>{document.body.classList.toggle('inspector-hidden');applyLayout();};
+const divider=$('view-divider');
+const setSplit=value=>{$('view-split').value=value;applyLayout();};
+function dragSplit(event){
+  const {left,width}=editorViews.getBoundingClientRect();
+  if(width)setSplit(Math.round((event.clientX-left)/width*100));
+}
+divider.onpointerdown=event=>{
+  if(event.button!==0)return;
+  divider.setPointerCapture(event.pointerId);dragSplit(event);
+};
+divider.onpointermove=event=>{if(divider.hasPointerCapture(event.pointerId))dragSplit(event);};
+divider.onkeydown=event=>{
+  if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+  event.preventDefault();event.stopPropagation();
+  setSplit(event.key==='Home'?25:event.key==='End'?80:+$('view-split').value+(event.key==='ArrowLeft'?-2:2));
+};
 const workspaceFullscreen=$('workspace-fullscreen');
 workspaceFullscreen.onclick=async()=>{
   try{
@@ -324,14 +342,23 @@ function buildWorkspaceShell(){
   const detailsPane=make('section','property-pane');
   const tabs=make('nav','inspector-tabs');
   tabs.setAttribute('aria-label','Propriétés');
-  const specs=[['object','Modéliser'],['terrain','Terrain'],['water','Eau'],['material','Texturer'],['props','Props'],['collision','Collisions'],
-    ['behavior','Physique'],['audio','Audio'],['traffic','Circulation'],['entities','Entités'],['lights','Lumières'],['scene','Scène'],['publish','Jouer / Exporter']];
-  for(const [key,label] of specs){
-    const button=make('button','inspector-tab',label);
-    button.type='button';
-    button.dataset.tab=key;
-    button.setAttribute('aria-pressed',String(key==='object'));
-    tabs.append(button);
+  const categories=[
+    ['Construction',[['object','Géométrie'],['surface','Sol / Eau'],['material','Matériaux'],['props','Végétation']]],
+    ['Comportement',[['collision','Collisions'],['behavior','Physique']]],
+    ['Scène',[['scene','Carte'],['lights','Lumières'],['audio','Audio'],['entities','Entités'],['traffic','Circulation']]],
+    ['Sortie',[['publish','Jouer / Exporter']]],
+  ];
+  for(const [name,specs] of categories){
+    const row=make('div','inspector-category');
+    row.append(make('span','inspector-category-name',name));
+    for(const [key,label] of specs){
+      const button=make('button','inspector-tab',label);
+      button.type='button';
+      button.dataset.tab=key;
+      button.setAttribute('aria-pressed',String(key==='object'));
+      row.append(button);
+    }
+    tabs.append(row);
   }
   const content=make('div','property-content');
   content.id='property-content';
@@ -397,17 +424,28 @@ function buildWorkspaceShell(){
   sceneOptions.append(mapName,mapDims,draft);
   const misc=[...aside.children].filter(node=>node.tagName==='DETAILS');
   for(const detail of misc)sceneOptions.append(detail);
+  const surfaceCreation=make('div','piece-actions');
+  surfaceCreation.id='surface-creation';
+  for(const [key,label] of [['terrain','Placer un sol'],['water','Placer de l’eau']]){
+    const button=make('button','',label);
+    button.type='button';
+    button.onclick=()=>setTool(key);
+    surfaceCreation.append(button);
+  }
+  content.prepend(surfaceCreation);
   content.append(sceneOptions);
   detailsPane.append(tabs,content);
   aside.replaceChildren(outline,detailsPane);
   const setTab=(tab)=>{
     const piece=map?.pieces?.[selected];
-    if(['terrain','props'].includes(tab)&&!piece?.terrain)tab='object';
+    if(tab==='surface'||tab==='terrain'||tab==='water')tab=piece?.terrain?'terrain':'water';
+    if(tab==='props'&&!piece?.terrain)tab='object';
     if(['material','behavior'].includes(tab)&&!piece)tab='object';
     aside.dataset.tab=tab;
     for(const button of tabs.querySelectorAll('button')){
-      button.setAttribute('aria-pressed',String(button.dataset.tab===tab));
-      button.disabled=['terrain','props'].includes(button.dataset.tab)&&!piece?.terrain;
+      const key=button.dataset.tab;
+      button.setAttribute('aria-pressed',String(key===tab||key==='surface'&&['terrain','water'].includes(tab)));
+      button.hidden=key==='props'&&!piece?.terrain;
     }
     if(tab==='terrain')$('terrain-controls').open=true;
     if(tab==='material')surfaceControls.open=true;
@@ -437,6 +475,8 @@ controls.mouseButtons.MIDDLE = T.MOUSE.PAN;
 controls.maxDistance = 580;
 controls.maxPolarAngle = Math.PI - .035;
 
+const mapSection=connectSectionView({renderer,axis:$('map-section-axis'),level:$('map-section-level'),
+  reverse:$('map-section-reverse'),redraw:queueRender});
 const scene = new T.Scene(),mapLights=createMapLights(scene),editorLightGaze=new T.Vector3();
 audioEditor=createAudioEditor({container:$('audio-options'),scene,getMap:()=>map,getPiece:current,
   getCenter:()=>controls.target.toArray(),remember,save:pendingSave,render:queueRender});
@@ -450,7 +490,7 @@ entityEditor=createEntityEditor({container:$('entity-options'),scene,getMap:()=>
 },remember,save:pendingSave,render:()=>{paintPlan();queueRender();}});
 const editorWaterVision=createWaterVision(),editorWaters=[],editorWaves=[];
 let dryCamera=null;
-const waterEditor=createWaterEditor({container:$('water-options'),current,place:()=>setTool('water'),
+const waterEditor=createWaterEditor({container:$('water-options'),current,
   preview(piece){
     if(dryCamera){
       camera.position.copy(dryCamera.position);controls.target.copy(dryCamera.target);dryCamera=null;
@@ -784,6 +824,40 @@ function drawFootprint(piece, fill, stroke, lineWidth, opacity) {
 }
 
 // Dessine le point de départ et son orientation dans le plan.
+const footprintCache=new WeakMap();
+const planVertex=new T.Vector3();
+function drawModelFootprint(mesh,color,active){
+  mesh.updateWorldMatrix(true,false);
+  const old=footprintCache.get(mesh);
+  const matrix=mesh.matrixWorld;
+  let outline=old?.outline;
+  if(!old||!old.matrix.equals(matrix)){
+    outline=new Path2D();
+    const geometry=mesh.geometry,positions=geometry.attributes.position,index=geometry.index;
+    const count=index?.count??positions.count,coords=new Float64Array(positions.count*2);
+    for(let i=0;i<positions.count;i++){
+      planVertex.fromBufferAttribute(positions,i).applyMatrix4(matrix);
+      coords[i*2]=planVertex.x;coords[i*2+1]=planVertex.z;
+    }
+    for(let i=0;i+2<count;i+=3){
+      const a=(index?.getX(i)??i)*2,b=(index?.getX(i+1)??i+1)*2,c=(index?.getX(i+2)??i+2)*2;
+      const ax=coords[a],az=coords[a+1],bx=coords[b],bz=coords[b+1],cx=coords[c],cz=coords[c+1];
+      const area=(bx-ax)*(cz-az)-(bz-az)*(cx-ax);
+      if(Math.abs(area)<1e-10)continue;
+      outline.moveTo(ax,az);
+      if(area>0){outline.lineTo(bx,bz);outline.lineTo(cx,cz);}
+      else{outline.lineTo(cx,cz);outline.lineTo(bx,bz);}
+      outline.closePath();
+    }
+    footprintCache.set(mesh,{matrix:matrix.clone(),outline});
+  }
+  const [x,z]=transform(0,0);
+  context.save();context.translate(x,z);context.scale(planRange.scale,planRange.scale);
+  context.fillStyle=color;
+  if(active){context.shadowColor='#ffe095';context.shadowBlur=6;}
+  context.fill(outline);context.restore();
+  return true;
+}
 function drawMarker(point, isGhost, isEntity=false) {
   const [x, z] = transform(point.x, point.z);
   context.save();
@@ -828,7 +902,8 @@ function paintPlan() {
   context.strokeRect(edgeX,edgeZ,limit*2*planRange.scale,limit*2*planRange.scale);
   const layers = map.pieces.map((piece, index) => ({ piece, index })).sort((a, b) => a.piece.y - b.piece.y);
   for (const { piece, index } of layers) {
-    const color = piece.model?.parts[0]?.color ?? (piece.color === '#ffffff' ? materialColors[piece.material] : piece.color);
+    const color = piece.water?.color ?? piece.model?.parts[0]?.color ?? (piece.color === '#ffffff' ? materialColors[piece.material] : piece.color);
+    if(piece.model&&group.children[index]&&drawModelFootprint(group.children[index],color,index===selected||multiSelection.has(index)))continue;
     drawFootprint(piece, color, index === selected||multiSelection.has(index) ? '#ffe095' : '#a4bac7', index === selected||multiSelection.has(index) ? 2 : 1, piece.solid ? .86 : .38);
   }
   drawMarker(map.spawn, false);
@@ -1311,9 +1386,10 @@ function updateInspector() {
   $('undo').disabled = undoStack.length === 0;
   $('active-selection').textContent=piece?piece.name:'Aucune sélection';
   const tab=document.querySelector('#scene-sidebar').dataset.tab;
-  if(['terrain','props'].includes(tab)&&!terrain||['behavior','material'].includes(tab)&&!piece)window.setInspectorTab('object');
+  if(tab==='props'&&!terrain||['behavior','material'].includes(tab)&&!piece)window.setInspectorTab('object');
+  if(tab==='terrain'&&!terrain||tab==='water'&&terrain)window.setInspectorTab('surface');
   document.querySelector('.inspector-tab[data-tab="behavior"]').disabled=!piece;
-  for(const name of ['terrain','props'])document.querySelector('.inspector-tab[data-tab="'+name+'"]').disabled=!terrain;
+  document.querySelector('.inspector-tab[data-tab="props"]').hidden=!terrain;
   waterEditor.refresh();
   audioEditor.refresh();
   trafficEditor.refresh();
@@ -1673,6 +1749,8 @@ function pointUnderPointer(canvas, event, floorOnly=false) {
     if(fixture)return {...fixture,object:pieceRoot(fixture.object)};
   }
   for(const hit of hits){
+    if(canvas===screen&&!mapSection.contains(hit.point))continue;
+    if(canvas===plan&&hit.object.name==='model-selection-volume')continue;
     const isHill=hit.object===previewHill,root=isHill?previewHill:pieceRoot(hit.object);
     if(!root)continue;
     if(floorOnly){

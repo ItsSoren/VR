@@ -1,0 +1,39 @@
+# Refonte des ateliers de Gorilla Lab
+
+Le parcours de référence part d’une carte vierge. On trace une passerelle courbe, on lui donne un revêtement céramique, on pose de l’eau autour et on vérifie les raccords en coupe et en jeu. Dans l’atelier des modèles, le même vocabulaire sert à créer un objet saisissable, à régler sa prise, puis à l’insérer dans la carte.
+
+## 1. Lire et inspecter la scène
+
+- Projeter la géométrie des modèles dans le plan. Garder le quadrillage, les repères et le placement sur un plan redimensionnable à la souris ou au clavier.
+- Ajouter une coupe d’aperçu à position réglable dans les deux ateliers. La coupe doit respecter la sélection des faces visibles et rester un réglage de vue.
+- En complément de la coupe, ajouter masquer la sélection, isoler la sélection, tout réafficher et afficher une pièce temporairement en transparence. Appliquer la même logique à la hiérarchie dans les deux ateliers.
+- Valider avec une passerelle courbe et un volume d’eau en vue côte à côte, puis sélectionner une pièce derrière le mur en vue coupée.
+
+## 2. Construire à partir d’une esquisse
+
+- Mettre **Créer** en tête des outils. Le premier choix est **Esquisse**, **Sol / Eau** ou **Bibliothèque**. La bibliothèque contient les modèles déjà enregistrés. Les primitives restent des points de départ dans la palette, avec des intitulés complets.
+- Réutiliser l’éditeur de profil existant pour tracer sur le sol, un plan vertical ou une face plane. Exposer l’accrochage, les dimensions, le miroir et la fermeture du profil.
+- Commencer par extrusion, révolution et balayage d’un profil sur un chemin. Donner aux opérations modifiables un aperçu avant validation. Ajouter ou retirer de la matière dans une étape dédiée au calcul des solides et à la reconstruction de leurs collisions.
+- Pour une forme composée, garder une liste d’opérations rééditables, avec une annulation par geste. Conserver un maillage utilisable en jeu et à l’export. La création depuis une esquisse doit fonctionner aussi avec une carte plus ancienne.
+- Pour un modèle saisissable, séparer la forme, le point de prise et les réglages de collision. Les comportements d’objet s’attachent ensuite à cette géométrie.
+
+## 3. Organiser les propriétés autour de la sélection
+
+- **Construction** regroupe la géométrie, le type Sol / Eau, les matériaux et la végétation quand elle s’applique. Le type choisi fait apparaître le relief ou les paramètres de l’eau.
+- **Comportement** regroupe les collisions, la physique et les interactions applicables à la sélection.
+- **Scène** contient l’éclairage, l’audio et les entités. Les tracés de circulation deviennent une option experte liée à une entité ou à un objet mobile.
+- **Sortie** donne accès à Jouer et Exporter. Garder la hiérarchie disponible pendant l’édition.
+
+## 4. Concevoir et réutiliser les matériaux
+
+- Livrer cinq préréglages à comportement distinct : béton mat, céramique vernie, métal brossé, caoutchouc et verre.
+- Permettre de dupliquer et nommer un matériau. Régler la teinte, la rugosité, la métallité, la profondeur du vernis et sa rugosité. Afficher l’opacité pour les matériaux qui la prennent en charge.
+- Garder l’import des textures et normal maps. Partager le rendu entre aperçu, jeu et ateliers. Embarquer les matériaux utilisés dans le fichier de carte. Reprendre les anciens indices de matériau à l’import.
+- Vérifier les différences avec une lumière rasante et comparer la même pièce dans l’atelier et en jeu.
+
+## Validation du flux complet
+
+- Tracer la passerelle, éditer un angle, contrôler les raccords de collision, sauvegarder et rouvrir.
+- Créer un objet à partir d’une esquisse, lui attribuer une finition et le saisir en jeu.
+- Régler le partage du plan, passer en coupe, puis jouer la carte avec sa géométrie complète.
+- Réimporter la carte avec ses matériaux dans un profil de navigateur vierge.
