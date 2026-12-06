@@ -42,7 +42,14 @@ Les outils de transformation agissent sur la sélection. Le point de départ se 
 - Le plan et la coupe 3D servent à lire la scène. Les commandes de visibilité des ateliers masquent ou isolent les éléments dans l’aperçu.
 - L’outil **Esquisse** propose **Extrusion**, **Révolution** et **Balayage**. Pour le balayage, dessine le **Profil**, puis le **Trajet** dans le plan X/Z. Le profil reste vertical le long du trajet. Réouvre l’esquisse pour retoucher les deux tracés.
 - Les structures statiques balayées avec collision automatique utilisent des volumes par segment. Cela laisse de l’espace à l’intérieur des virages. Un profil concave peut être simplifié par ces volumes, et les objets saisissables conservent leur collision de modèle.
-- Le mélange de solides et le retrait de matière sont les prochaines opérations de géométrie à intégrer. Les matériaux réutilisables restent dans le lot dédié.
+- Les matériaux réutilisables restent dans le lot dédié.
+
+## Disponible en R98
+
+- Dans un modèle de type **Structure**, sélectionne le volume de base et choisis une seconde pièce dans **Opérations de solide**. **Ajouter** fusionne le volume. **Retirer** le soustrait.
+- L’opérande reste enregistré dans le modèle. Tu peux reprendre ses dimensions et sa transformation, inverser l’opération ou le restaurer comme pièce autonome. L’annulation permet aussi de revenir à l’étape précédente.
+- Les collisions automatiques des structures statiques respectent les ouvertures. Les découpes alignées sur les axes suivent leurs bords, tandis que les surfaces obliques ou courbes sont approximées par des volumes.
+- Les ouvertures d’un modèle existant suivent ses transformations lorsqu’il est placé dans une carte.
 
 ## Validation du flux complet
 

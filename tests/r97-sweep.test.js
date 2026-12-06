@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import {strict as assert} from 'node:assert';
 import {Box3,Mesh,MeshBasicMaterial,Raycaster,Vector3} from 'three';
 import {createSketchGeometry,normalizeSketch,validateSketch} from '../gorilla-lab/custom-shape.js';
-import {modelSweepCollisions,createModelUnitGeometry} from '../gorilla-lab/model-pack.js';
+import {modelStaticCollisionGeometries,createModelUnitGeometry} from '../gorilla-lab/model-pack.js';
 import {parseMap} from '../gorilla-lab/map-format.js';
 
 const path=[[-1,-1],[-1,0],[0,1],[1,1]];
@@ -20,7 +20,7 @@ test('sweep geometry survives map import and collisions leave the inside of a be
   assert.equal(restored.model.parts[0].profile.mode,'sweep');
   assert.deepEqual(restored.model.parts[0].profile.path,path);
   const dimensions=new Vector3(restored.w,restored.h,restored.d);
-  const hulls=modelSweepCollisions(restored.model,dimensions);
+  const hulls=modelStaticCollisionGeometries(restored.model,dimensions);
   assert.equal(hulls.length,profile.segments);
   const visual=createModelUnitGeometry(restored.model).scale(...dimensions);
   visual.computeBoundingBox();

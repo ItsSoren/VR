@@ -7,6 +7,8 @@ import {applyModelEffect,normalizeModelEffect} from './model-effect.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 import {normalizeSketch,createSketchGeometry,createSweepCollisionGeometries} from './custom-shape.js';
+import {combineSolidGeometries} from './solid-boolean.js';
+import {solidCollisionGeometries} from './solid-collisions.js';
 import {getBuiltinAsset,isBuiltinAsset,isRetiredArenaAsset,isRetiredArenaModel} from './model-assets.js';
 
 const actionIdPattern=/^[a-z0-9-]{1,40}$/i;
@@ -119,6 +121,24 @@ function normalizeHitbox(raw){
   if(raw?.mode==='auto'&&hitboxShapes.has(raw.shape))return {mode:'auto',shape:raw.shape,precision};
   return {mode:'auto'};
 }
+export const maxSolidOperations=8;
+function booleanPose(part){
+  return {
+    position:vector(part?.position,0,-3,3),rotation:vector(part?.rotation,0,-360,360),
+    scale:vector(part?.scale,.35,.02,4),
+  };
+}
+function normalizeSolidOperations(part){
+  if(!Array.isArray(part?.booleans))return [];
+  return part.booleans.slice(0,maxSolidOperations).flatMap(entry=>{
+    const operand=entry?.part;
+    if(!operand||!['union','subtract'].includes(entry.operation)||operand.shape==='asset'||!Object.hasOwn(modelShapes,operand.shape))return [];
+    const [tool]=normalizeModelPack({version:1,models:[{
+      id:'custom-model-boolean-tool',kind:'structure',parts:[{...operand,booleans:undefined,hinge:undefined,reaction:undefined}],
+    }]}).models[0].parts;
+    return [{operation:entry.operation,anchor:booleanPose(entry.anchor??part),part:tool}];
+  });
+}
 export function normalizeModelPack(input) {
   if (input?.version !== 1 || !Array.isArray(input.models) || input.models.length > modelLimits.models || JSON.stringify(input).length>modelLimits.fileBytes) {
     throw new Error('Ce fichier ne contient pas un atelier de modèles Gorilla Lab valide.');
@@ -152,10 +172,13 @@ export function normalizeModelPack(input) {
         if(actionId)actionIds.add(actionId);
         const reaction=raw.kind==='structure'?normalizePartReaction(part?.reaction,part?.zone):null;
         const hinge=raw.kind==='structure'&&part?.zone!=='trigger'?normalizeHinge(part?.hinge):null;
+        const booleans=raw.kind==='structure'&&!hinge&&!reaction&&part?.zone!=='trigger'&&part?.shape!=='asset'
+          ?normalizeSolidOperations(part):[];
         return {
         name: label(part?.name, `Pièce ${index + 1}`),
         ...(hinge?{hinge}:{}),
         ...(effect?{effect}:{}),
+        ...(booleans.length?{booleans}:{}),
         ...(actionId?{actionId}:{}),
         ...(reaction?{reaction}:{}),
         ...(Object.hasOwn(avatarJoints,part?.avatarJoint)?{avatarJoint:part.avatarJoint}:{}),
@@ -320,13 +343,38 @@ function projectModelUv(geometry,part,metricScale,metricTransform){
   }
 }
 
-export function createModelPartGeometry(part,metricScale=new T.Vector3(...part.scale),metricTransform=null) {
+function partPoseMatrix(pose){
+  return new T.Matrix4().compose(new T.Vector3(...pose.position),
+    new T.Quaternion().setFromEuler(new T.Euler(...pose.rotation.map(T.MathUtils.degToRad),'ZYX')),
+    new T.Vector3(...pose.scale));
+}
+export function createModelPartGeometry(part,metricScale=new T.Vector3(...part.scale),metricTransform=null,strict=false) {
   const asset=part.shape==='asset'?getBuiltinAsset(part.assetId):null;
   const primitiveGeometry = part.shape==='custom'?createSketchGeometry(part.profile):asset?.geometry?.clone()??primitive(part.shape);
-  const geometry = primitiveGeometry.index ? primitiveGeometry.toNonIndexed() : primitiveGeometry;
+  let geometry = primitiveGeometry.index ? primitiveGeometry.toNonIndexed() : primitiveGeometry;
   if (geometry !== primitiveGeometry) primitiveGeometry.dispose();
   if(!geometry.attributes.uv)geometry.setAttribute('uv',new T.Float32BufferAttribute(new Float32Array(geometry.attributes.position.count*2),2));
   if(part.uv)projectModelUv(geometry,part,metricScale,metricTransform);
+  for(const entry of part.booleans??[]){
+    const tool=entry.part;
+    if(!tool)continue;
+    let operand;
+    try{
+      operand=tool.shape==='custom'?createSketchGeometry(tool.profile):primitive(tool.shape);
+      operand.applyMatrix4(partPoseMatrix(entry.anchor??part).invert().multiply(partPoseMatrix(tool)));
+      const result=combineSolidGeometries(geometry,operand,entry.operation);
+      if(!result.attributes.position.count){
+        result.dispose();
+        throw Error('Cette opération retirerait tout le solide.');
+      }
+      geometry.dispose();
+      geometry=result;
+    }catch(error){
+      if(strict){geometry.dispose();throw error;}
+      // Preserve the last valid result when loading a hand-edited or older document.
+      break;
+    }finally{operand?.dispose();}
+  }
   const angles = part.rotation.map(T.MathUtils.degToRad);
   geometry.scale(...part.scale);
   geometry.rotateX(angles[0]);
@@ -402,6 +450,10 @@ export function disposeModelMaterial(material){
     if(mat.map&&mat.map!==atlas&&!mat.map.userData.sharedModelSurface)mat.map.dispose();
     mat.dispose();
   }
+}
+export function validateModelSolid(part){
+  try{createModelPartGeometry(part,undefined,null,true).dispose();return null;}
+  catch(error){return error.message||'Cette opération ne forme pas un solide valide.';}
 }
 export function createMapModelPartGeometry(part,scale,mode){
   const mappedPart=modelPartForTextureScale(part,mode);
@@ -521,14 +573,21 @@ export function modelCollisionGeometry(model,mapDimensions=null){
   geometry.translate(offset.x,offset.y,offset.z);geometry.computeBoundingBox();return geometry;
 }
 
-// A curved static structure should not fill the entire space inside the bend.
-export function modelSweepCollisions(model,dimensions){
+// Preserve openings and bends in automatic collisions for complex static structures.
+export function modelStaticCollisionGeometries(model,dimensions){
   if(model.kind!=='structure'||model.hitbox?.mode==='custom'||model.hitbox?.mode==='box'||
       model.parts.some(part=>part.zone==='trigger')||
-      !model.parts.some(part=>part.shape==='custom'&&part.profile?.mode==='sweep'))return null;
+      !model.parts.some(part=>part.shape==='custom'&&part.profile?.mode==='sweep'||part.booleans?.length))return null;
   const bounds=modelBounds(model),center=bounds.getCenter(new T.Vector3());
   const ratio=dimensions.clone().divide(bounds.getSize(new T.Vector3()).max(new T.Vector3(1e-5,1e-5,1e-5)));
   return model.parts.filter(part=>part.zone!=='pass').flatMap(part=>{
+    if(part.booleans?.length){
+      const shape=createModelPartGeometry(part);
+      shape.translate(-center.x,-center.y,-center.z).scale(ratio.x,ratio.y,ratio.z);
+      const hulls=solidCollisionGeometries(shape);
+      shape.dispose();
+      return hulls;
+    }
     if(part.shape!=='custom'||part.profile?.mode!=='sweep'){
       const source=createModelPartGeometry(part);
       const points=sampleHullPoints(source,16);

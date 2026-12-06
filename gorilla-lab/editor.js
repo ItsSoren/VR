@@ -22,7 +22,7 @@ import {createArenaObjectSpecs,forEachStartupObject} from './arena-objects.js';
 import {labMirror,labProbe} from './lab-layout.js';
 import {defaultMirrorPiece,shouldKeepArenaAsset} from './arena-map-pieces.js';
 import {tiledBox,transformUVs,decorPrimitiveGeometry,rampGeometry} from './texture-geometry.js';
-import {readModelPack,modelStorageKey,normalizeModelPack,createModelUnitGeometry,createModelMaterial,modelCollisionZones,modelCollisionGeometry,modelSweepCollisions,disposeModelMaterial,modelPhysics,modelDimensions,modelBounds} from './model-pack.js';
+import {readModelPack,modelStorageKey,normalizeModelPack,createModelUnitGeometry,createModelMaterial,modelCollisionZones,modelCollisionGeometry,modelStaticCollisionGeometries,disposeModelMaterial,modelPhysics,modelDimensions,modelBounds} from './model-pack.js';
 import {createBuiltinModelTemplates,spawnAssetIds} from './model-assets.js';
 import {normalizeTerrain,normalizeTerrainRule,maxTerrainRules,maxTerrainDensity,maxTerrainPropSize,maxTerrainRuleColors,maxTerrainSizeVariation,terrainQuarterYaw,terrainSeam,stitchTerrain,resizeTerrain,sculptTerrain,terrainGeometry,updateTerrainGeometry,applyTerrainProjection,terrainVegetation,disposeVegetation} from './terrain-edit.js';
 import {openTextureStudio} from './texture-studio.js';
@@ -2909,10 +2909,10 @@ function refreshDiagnostics(){
       const index=group.children.indexOf(mesh),piece=map.pieces[index];
       if(piece?.model){
         const dimensions=new T.Vector3(piece.w,piece.h,piece.d);
-        const sweepHulls=piece.solid&&!piece.model.parts.some(part=>part.hinge||part.reaction)
-          ?modelSweepCollisions(piece.model,dimensions):null;
-        if(sweepHulls){
-          for(const hull of sweepHulls){
+        const staticHulls=piece.solid&&!piece.model.parts.some(part=>part.hinge||part.reaction)
+          ?modelStaticCollisionGeometries(piece.model,dimensions):null;
+        if(staticHulls){
+          for(const hull of staticHulls){
             const wire=new T.LineSegments(new T.WireframeGeometry(hull),new T.LineBasicMaterial({color:'#fa9945'}));
             hull.dispose();
             wire.position.copy(mesh.position);

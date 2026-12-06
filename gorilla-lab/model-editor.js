@@ -9,7 +9,7 @@ import {TransformControls} from 'three/addons/controls/TransformControls.js';
 import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
 import {
   createModelMaterial,createModelPartMaterial,disposeModelMaterial,createModelPartGeometry,createModelUnitGeometry,modelBounds,modelHitbox,modelHitboxGeometry,modelCollisionZones,modelPartOwnMaterial,modelPartUv,modelPhysics,modelPartZones,modelFinishes,defaultModelProperties,
-  modelLimits,modelShapes,modelStorageKey,modelSurfaces,normalizeModelPack,readModelPack,
+  maxSolidOperations,modelLimits,modelShapes,modelStorageKey,modelSurfaces,normalizeModelPack,readModelPack,validateModelSolid,
 } from './model-pack.js';
 import {createBuiltinModelTemplates} from './model-assets.js';
 import {openTextureStudio} from './texture-studio.js';
@@ -19,8 +19,7 @@ import {avatarJoints,avatarTemplateParts,avatarReady,createAvatarRig,normalizeAv
 import {applyMechanism,normalizeHinge} from './model-hinge.js';
 import {startingSketch} from './custom-shape.js';
 
-// GORILLA / FOUNDRY. Geometry remains in the Gorilla model-pack v1 format:
-// the editor transforms local part geometry without changing the game's schema.
+// GORILLA / FOUNDRY. Part transforms are authored in model coordinates.
 const $=id=>document.getElementById(id);
 const canvas=$('preview-canvas');
 const axes=['X','Y','Z'];
@@ -297,13 +296,15 @@ function updateParts(){
 }
 function updateInspector(){
   const model=currentModel(),part=currentPart();
+  const hasBooleans=model?.parts.some(part=>part.booleans?.length);
   $('model-details').hidden=!model;
   $('part-inspector').hidden=!part;
   $('part-empty').hidden=!!part||['settings','collision','publish','avatar','animation'].includes($('model-inspector').dataset.tab);
   if(model){
     if(document.activeElement!==$('model-name'))$('model-name').value=model.name;
     $('model-kind').value=model.kind||'prop';
-    $('model-kind').disabled=model.kind==='avatar';
+    $('model-kind').disabled=model.kind==='avatar'||hasBooleans;
+    $('model-kind').title=hasBooleans?'Retire les opérations booléennes pour changer l’utilisation du modèle.':'';
     $('model-mining').hidden=model.kind!=='structure';
     $('model-ore').value=model.mining?.ore??'';
     $('model-ore-reserve').value=model.mining?.reserve??6;
@@ -346,6 +347,7 @@ function updateInspector(){
   $('reset-part').disabled=!part;
   $('custom-shape-controls').hidden=part?.shape!=='custom';
   $('edit-profile').disabled=!part||part.shape!=='custom';
+  updateBooleanInspector();
   $('part-paint').disabled=!part;
   $('part-texture-clear').disabled=!part?.texture;
   $('part-texture-status').textContent=part?.texture?'Texture peinte appliquée à cette pièce.':'Aucune texture personnalisée. La finition pré-définie reste active.';
@@ -356,7 +358,8 @@ function updateInspector(){
     :'ESPACE DE CONSTRUCTION / 3D';
   for(const id of ['quick-send-to-map','send-to-map'])$(id).setAttribute('aria-disabled',String(!model?.parts.length||model.kind==='avatar'));
   $('avatar-new').disabled=pack.models.length>=modelLimits.models;
-  $('avatar-copy').disabled=!model?.parts.length||model.kind==='avatar'||$('avatar-new').disabled;
+  $('avatar-copy').disabled=!model?.parts.length||model.kind==='avatar'||hasBooleans||$('avatar-new').disabled;
+  $('avatar-copy').title=hasBooleans?'Retire les opérations booléennes pour utiliser ce modèle comme avatar.':'';
   updateAvatarInspector();
   updateHingeInspector();
   updateEffectInspector();
@@ -372,6 +375,7 @@ function updateHitboxControls(){
   $('whole-hitbox-controls').hidden=compound;
   $('part-zone-controls').hidden=!compound;
   $('part-zone').disabled=!currentPart();
+  $('part-zone').querySelector('[value=trigger]').disabled=Boolean(currentPart()?.booleans?.length);
   $('part-zone').value=currentPart()?.zone??'solid';
   const trigger=currentPart()?.zone==='trigger';
   $('trigger-notice').hidden=!compound||!trigger;
@@ -468,7 +472,8 @@ function stopHingePreview(){
 const reactionFields=['phase','mode','terminal','key','pages','options','signal','cooldown','messageOn','messageOff','door','doorState','doorDelay','receiver','light','lightState','lightColor','sound','soundVolume'];
 function updateReactionInspector(){
   const model=currentModel(),part=currentPart();
-  const eligible=part&&model.kind==='structure'&&(part.zone!=='trigger'||model.partCollisions&&model.properties.collidable);
+  const eligible=part&&model.kind==='structure'&&!part.booleans?.length&&
+    (part.zone!=='trigger'||model.partCollisions&&model.properties.collidable);
   $('reaction-fields').hidden=!eligible;
   $('reaction-note').textContent=eligible?'Les cibles appartiennent à la même instance du décor.':
     'Sélectionne une pièce d’un décor. Pour une zone, active les volumes de collision par pièce.';
@@ -530,7 +535,7 @@ for(const field of reactionFields)$('reaction-'+field).onchange=()=>{
 };
 function updateHingeInspector(){
   const part=currentPart(),model=currentModel(),hinge=model?.kind==='structure'&&part?.zone!=='trigger'?part?.hinge:null;
-  const eligible=part&&part.zone!=='trigger'&&model.kind!=='avatar';
+  const eligible=part&&part.zone!=='trigger'&&model.kind!=='avatar'&&!part.booleans?.length;
   $('hinge-fields').hidden=!hinge;
   $('hinge-add').hidden=Boolean(hinge);
   $('hinge-add').disabled=!eligible;
@@ -555,7 +560,7 @@ function saveHingeChange(){
 }
 $('hinge-add').onclick=()=>{
   const part=currentPart(),model=currentModel();
-  if(!part||model.kind==='avatar'||part.zone==='trigger')return;
+  if(!part||model.kind==='avatar'||part.zone==='trigger'||part.booleans?.length)return;
   remember();
   model.kind='structure';
   model.partCollisions=true;
@@ -834,6 +839,136 @@ for(const [key,settings] of Object.entries(limits)){
   });
   fieldset.append(row);
   $('part-fields').append(fieldset);
+}
+
+const booleanLabels={union:'Union',subtract:'Soustraction'};
+const booleanTransformInputs={};
+let booleanOwner=null,booleanEntryIndex=0;
+const selectedBoolean=()=>currentPart()?.booleans?.[booleanEntryIndex];
+function supportsBoolean(part){
+  return part&&part.shape!=='asset'&&!part.hinge&&!part.reaction&&!part.actionId&&part.zone!=='trigger';
+}
+function canUseBooleanOperand(part){
+  return supportsBoolean(part)&&!part.group&&!part.booleans?.length;
+}
+function updateBooleanInspector(){
+  const model=currentModel(),part=currentPart(),entries=part?.booleans??[];
+  if(part!==booleanOwner){
+    booleanOwner=part;
+    booleanEntryIndex=0;
+    $('boolean-source').value='';
+  }
+  const eligible=model?.kind==='structure'&&supportsBoolean(part);
+  $('boolean-controls').hidden=!eligible&&!entries.length;
+  if(!eligible&&!entries.length)return;
+  const candidates=eligible?model.parts.flatMap((operand,index)=>
+    index!==partIndex&&canUseBooleanOperand(operand)?[[String(index),operand.name]]:[]):[];
+  const selected=selectedIndices().filter(index=>index!==partIndex);
+  const preferred=selected.length===1&&candidates.some(([index])=>index===String(selected[0]))
+    ?String(selected[0]):$('boolean-source').value;
+  const source=$('boolean-source');
+  setOptions(source,[['','Choisir une pièce'],...candidates],
+    candidates.some(([index])=>index===preferred)?preferred:'');
+  source.disabled=entries.length>=maxSolidOperations||!candidates.length;
+  for(const key of Object.keys(booleanLabels))$('boolean-'+key).disabled=source.disabled||source.value==='';
+  $('boolean-note').textContent=entries.length>=maxSolidOperations
+    ?'Cette pièce a atteint la limite de '+maxSolidOperations+' opérations.'
+    :candidates.length?'La combinaison utilise la finition de la pièce de base.':'Ajoute une autre pièce solide indépendante pour la combiner.';
+  $('boolean-edit').hidden=!entries.length;
+  if(!entries.length)return;
+  booleanEntryIndex=clamp(booleanEntryIndex,0,entries.length-1);
+  const entry=selectedBoolean();
+  setOptions($('boolean-entry'),entries.map(({operation,part},index)=>[String(index),booleanLabels[operation]+' · '+part.name]),String(booleanEntryIndex));
+  $('boolean-operation').value=entry.operation;
+  for(const [key,inputs] of Object.entries(booleanTransformInputs)){
+    inputs.forEach((input,index)=>{input.value=Number(entry.part[key][index].toFixed(3));});
+  }
+  $('boolean-remove').disabled=model.parts.length>=modelLimits.parts;
+  $('boolean-remove').title=$('boolean-remove').disabled?'Libère une place dans la liste des pièces pour restaurer cet opérande.':'';
+}
+function checkBooleanGeometry(part,booleans){
+  const error=validateModelSolid({...part,booleans});
+  if(error)status(error,true);
+  return !error;
+}
+function addBoolean(operation){
+  const model=currentModel(),part=currentPart(),source=$('boolean-source').value;
+  const index=Number(source),operand=model?.parts[index];
+  if(source===''||!supportsBoolean(part)||model.kind!=='structure'||index===partIndex||
+      !canUseBooleanOperand(operand)||(part.booleans?.length??0)>=maxSolidOperations)return;
+  const entry={operation,part:structuredClone(operand),
+    anchor:{position:[...part.position],rotation:[...part.rotation],scale:[...part.scale]}};
+  const booleans=[...(part.booleans??[]),entry];
+  if(!checkBooleanGeometry(part,booleans))return;
+  remember();
+  part.booleans=booleans;
+  model.parts.splice(index,1);
+  if(index<partIndex)partIndex--;
+  multi.clear();resetModelMasks();
+  booleanEntryIndex=booleans.length-1;
+  $('boolean-source').value='';
+  markDirty();updateParts();updateInspector();updatePreview();
+  status(booleanLabels[operation]+' appliquée à '+part.name);
+}
+function editBoolean(changes){
+  const part=currentPart(),entry=selectedBoolean();
+  if(!entry)return;
+  const booleans=part.booleans.map((item,index)=>index===booleanEntryIndex?{...entry,...changes}:item);
+  if(checkBooleanGeometry(part,booleans)){
+    remember();
+    part.booleans=booleans;
+    markDirty();updatePreview();
+  }
+  updateBooleanInspector();
+}
+$('boolean-source').onchange=()=>{
+  for(const key of Object.keys(booleanLabels))$('boolean-'+key).disabled=$('boolean-source').value==='';
+};
+for(const key of Object.keys(booleanLabels))$('boolean-'+key).onclick=()=>addBoolean(key);
+$('boolean-entry').onchange=()=>{
+  booleanEntryIndex=Number($('boolean-entry').value);
+  updateBooleanInspector();
+};
+$('boolean-operation').onchange=()=>editBoolean({operation:$('boolean-operation').value});
+$('boolean-remove').onclick=()=>{
+  const model=currentModel(),part=currentPart(),entry=selectedBoolean();
+  if(!entry||model.parts.length>=modelLimits.parts)return;
+  const booleans=part.booleans.filter((_,index)=>index!==booleanEntryIndex);
+  if(booleans.length&&!checkBooleanGeometry(part,booleans))return;
+  remember();
+  if(booleans.length)part.booleans=booleans;
+  else delete part.booleans;
+  model.parts.push(entry.part);
+  markDirty();updateParts();updateInspector();updatePreview();
+  status('Pièce restaurée dans le modèle');
+};
+for(const [key,settings] of Object.entries(limits)){
+  const fieldset=document.createElement('fieldset');
+  fieldset.className='vectors';
+  const legend=document.createElement('legend');
+  legend.textContent=settings.label;
+  const row=document.createElement('div');
+  row.className='axes';
+  booleanTransformInputs[key]=axes.map((axis,index)=>{
+    const label=document.createElement('label');
+    label.textContent=axis;
+    const input=document.createElement('input');
+    input.type='number';input.min=settings.min;input.max=settings.max;input.step=settings.step;
+    input.setAttribute('aria-label','Opérande · '+settings.label+' '+axis);
+    input.onchange=()=>{
+      const entry=selectedBoolean();
+      if(!entry||!Number.isFinite(input.valueAsNumber)){updateBooleanInspector();return;}
+      const value=clamp(input.valueAsNumber,settings.min,settings.max);
+      if(value===entry.part[key][index]){input.value=value;return;}
+      const vector=[...entry.part[key]];
+      vector[index]=value;
+      editBoolean({part:{...entry.part,[key]:vector}});
+    };
+    label.append(input);row.append(label);
+    return input;
+  });
+  fieldset.append(legend,row);
+  $('boolean-transform').append(fieldset);
 }
 
 function partMesh(part){
@@ -1484,8 +1619,10 @@ for(const id of ['model-ore','model-ore-reserve','model-ore-strikes'])$(id).onch
   markDirty();updateInspector();
 };
 $('model-kind').onchange=event=>{
-  if(!currentModel()||currentModel().kind==='avatar')return;beforeChange(event.target);
-  currentModel().kind=event.target.value;markDirty();updateInspector();updatePreview();
+  const model=currentModel();
+  if(!model||model.kind==='avatar'||model.parts.some(part=>part.booleans?.length))return;
+  beforeChange(event.target);
+  model.kind=event.target.value;markDirty();updateInspector();updatePreview();
 };
 $('in-game').onchange=event=>{
   beforeChange(event.target);currentModel().inGame=event.target.checked;markDirty();
@@ -1564,7 +1701,7 @@ function updateAvatarPreview(){
   render();
 }
 function createAvatar(source=null){
-  if(pack.models.length>=modelLimits.models)return;
+  if(pack.models.length>=modelLimits.models||source?.parts.some(part=>part.booleans?.length))return;
   remember();
   const parts=source?structuredClone(source.parts):avatarTemplateParts();
   const avatarRig=normalizeAvatarRig();

@@ -434,6 +434,28 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
                   <p class="hint">Dessine un contour et prévisualise son extrusion, sa révolution ou son balayage.</p>
                 </div>
               </div>
+              <section id="boolean-controls" hidden aria-labelledby="boolean-title">
+                <h3 id="boolean-title">Opérations booléennes</h3>
+                <p class="hint">La pièce sélectionnée sert de base. La pièce ajoutée reste modifiable dans la liste des opérations.</p>
+                <label>Pièce à combiner<select id="boolean-source"></select></label>
+                <div class="inline-actions">
+                  <button type="button" id="boolean-union">Union</button>
+                  <button type="button" id="boolean-subtract">Soustraction</button>
+                </div>
+                <p class="hint" id="boolean-note"></p>
+                <div id="boolean-edit" hidden>
+                  <label>Opération enregistrée<select id="boolean-entry"></select></label>
+                  <label>Type d’opération<select id="boolean-operation">
+                    <option value="union">Union</option>
+                    <option value="subtract">Soustraction</option>
+                  </select></label>
+                  <p class="hint">Transformations dans le repère du modèle au moment de la combinaison.</p>
+                  <div id="boolean-transform"></div>
+                  <div class="inline-actions">
+                    <button id="boolean-remove" type="button">Retirer et restaurer la pièce</button>
+                  </div>
+                </div>
+              </section>
               <h3>Actions sur la pièce</h3>
               <div class="inline-actions"><button id="duplicate-part">Dupliquer</button><button id="delete-part">Supprimer</button></div>
               <div class="inline-actions"><button id="reset-part" title="Remettre la pièce à l’origine">Réinitialiser</button>
