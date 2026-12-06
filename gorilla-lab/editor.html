@@ -371,6 +371,11 @@
 .inspector-category .inspector-tab{padding:5px 6px;min-height:25px;border:0;border-radius:4px;line-height:1.15}
 #surface-creation{display:none;margin-bottom:8px}
 #scene-sidebar:is([data-tab="terrain"],[data-tab="water"]) #surface-creation{display:flex}
+
+  #create-menu{position:relative}
+  #create-menu summary{cursor:pointer;white-space:nowrap;color:#cde7da;padding:5px 8px}
+  #create-menu .precision-options{position:absolute;z-index:12;right:0;min-width:175px;padding:8px;display:grid;gap:4px;background:#24353d;border:1px solid #536775;border-radius:6px}
+  #create-menu .precision-options a{color:#cde7da;padding:6px}
 </style>
 </head>
 <body>
@@ -490,6 +495,7 @@
         <input id="piece-search" type="search" placeholder="Chercher par nom…" aria-label="Chercher une pièce">
         <div class="outline-visibility" role="group" aria-label="Visibilité des pièces dans l’éditeur">
           <button type="button" id="hide-selection" title="Masquer la sélection dans la vue 3D et le plan" disabled>Masquer</button>
+          <button type="button" id="ghost-selection" title="Voir et sélectionner au travers de la sélection" aria-pressed="false" disabled>Transparence</button>
           <button type="button" id="isolate-selection" title="Afficher uniquement les pièces sélectionnées" disabled>Isoler</button>
           <button type="button" id="show-all-pieces" title="Rétablir la visibilité de toutes les pièces" disabled>Tout afficher</button>
         </div>

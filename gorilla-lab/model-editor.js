@@ -1,3 +1,4 @@
+import {createGhostPreview,toggleGhostTargets} from './ghost-preview.js';
 import {connectSectionView} from './section-view.js';
 import {openEntitySculptor} from './entity-sculptor.js';
 import {actionSounds,normalizePartReaction} from './model-pack.js';
@@ -139,6 +140,7 @@ const requestedAsset=editorParams.get('asset');
 let contextModel=requestedModel;
 if(pack.models.some(model=>model.id===requestedModel))modelId=requestedModel;
 const references=new Set(workspace.references);
+const ghostPreview=createGhostPreview(),ghostedParts=new WeakSet();
 function storeWorkspace(){
   try{workspace.references=[...references];localStorage.setItem(workspaceKey,JSON.stringify(workspace));}catch{}
 }
@@ -281,7 +283,12 @@ function updateParts(){
   const hidden=hiddenParts();
   $('mask-set').value=activeMask();
   $('solo-part').disabled=!selected.length;
-  $('show-all-parts').disabled=!hidden.size;
+  const ghostButton=$('ghost-parts');
+  const allGhosted=selected.length>0&&selected.every(index=>ghostedParts.has(parts[index]));
+  ghostButton.disabled=!selected.length;
+  ghostButton.setAttribute('aria-pressed',String(allGhosted));
+  ghostButton.textContent=allGhosted?'Rendu normal':'Transparence';
+  $('show-all-parts').disabled=!hidden.size&&!parts.some(part=>ghostedParts.has(part));
   const currentScroll=$('part-list').scrollTop;
   $('part-list').replaceChildren(...parts.map((part,index)=>{
     const row=document.createElement('div');row.className='part-row';
@@ -295,6 +302,7 @@ function updateParts(){
     color.className='swatch';color.style.setProperty('--swatch',part.color);
     button.append(title,color);
     if(hidden.has(index))button.style.opacity='.48';
+    if(ghostedParts.has(part))title.textContent+=' · Transparente';
     button.onclick=event=>selectPart(index,event.shiftKey||event.ctrlKey||event.metaKey);
     const eye=document.createElement('button');eye.type='button';eye.className='part-visibility';
     eye.textContent=hidden.has(index)?'◌':'◉';
@@ -1112,12 +1120,14 @@ function updateReferencePreview(){
 function updatePreview(frame=false){
   gizmo?.detach();
   for(const mesh of [...previews.children]){
-    previews.remove(mesh);mesh.geometry.dispose();
+    previews.remove(mesh);ghostPreview.set(mesh,false);mesh.geometry.dispose();
     if(mesh.userData.ownMaterial)disposeModelMaterial(mesh.material);
   }
   const parts=currentModel()?.parts??[],hidden=hiddenParts();
   if(renderer)parts.forEach((part,index)=>{
-    const mesh=partMesh(part);mesh.visible=!hidden.has(index);previews.add(mesh);
+    const mesh=partMesh(part);mesh.visible=!hidden.has(index);
+    mesh.userData.ghosted=ghostedParts.has(part);
+    ghostPreview.set(mesh,mesh.userData.ghosted);previews.add(mesh);
   });
   updateReferencePreview();
   updateHitboxPreview();
@@ -1215,7 +1225,7 @@ function pick(event){
   const rect=canvas.getBoundingClientRect();
   pointer.set(2*(event.clientX-rect.left)/rect.width-1,1-2*(event.clientY-rect.top)/rect.height);
   raycaster.setFromCamera(pointer,camera);
-  const hit=raycaster.intersectObjects(previews.children.filter(mesh=>mesh.visible),false).find(hit=>modelSection?.contains(hit.point)??true);
+  const hit=raycaster.intersectObjects(previews.children.filter(mesh=>mesh.visible&&!mesh.userData.ghosted),false).find(hit=>modelSection?.contains(hit.point)??true);
   return hit?previews.children.indexOf(hit.object):-1;
 }
 canvas.addEventListener('pointerdown',event=>{
@@ -1507,7 +1517,14 @@ $('solo-part').onclick=()=>{
   status(selected.size===1?'Seule la pièce sélectionnée est visible.'
     :selected.size+' pièces sélectionnées sont visibles.');
 };
+$('ghost-parts').onclick=()=>{
+  const targets=selectedIndices().map(index=>currentModel()?.parts[index]).filter(Boolean);
+  if(!targets.length)return;
+  toggleGhostTargets(targets,ghostedParts);
+  updateParts();updatePreview();
+};
 $('show-all-parts').onclick=()=>{
+  for(const part of currentModel()?.parts??[])ghostedParts.delete(part);
   setHiddenParts(new Set());
   status('Toutes les pièces sont visibles.');
 };

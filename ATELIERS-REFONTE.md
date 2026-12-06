@@ -57,6 +57,11 @@ Les outils de transformation agissent sur la sélection. Le point de départ se 
 - Nomme le matériau et enregistre-le dans **Mes matériaux** pour le réutiliser dans les deux ateliers. Chaque pièce reçoit sa propre copie des réglages.
 - Le JSON de la carte ou du modèle conserve les réglages appliqués. Tu peux partager la carte avec un joueur qui ne possède pas ta bibliothèque locale. Les images restent attachées à leurs surfaces via les contrôles de texture existants.
 
+## Disponible en R99.1
+
+- **Transparence** dans la hiérarchie des deux ateliers allège la sélection et permet de viser les pièces derrière. La sélection reste récupérable dans la liste. **Tout afficher** rétablit l’aperçu.
+- L’atelier des cartes réunit dans **Créer** la **Bibliothèque**, les **Formes**, le **Sol**, l’**Eau** et le raccourci vers l’atelier d’esquisse.
+
 ## Validation du flux complet
 
 - Tracer la passerelle, éditer un angle, contrôler les raccords de collision, sauvegarder et rouvrir.
