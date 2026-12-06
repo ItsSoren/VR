@@ -37,6 +37,28 @@ Les outils de transformation agissent sur la sélection. Le point de départ se 
 - Garder l’import des textures et normal maps. Partager le rendu entre aperçu, jeu et ateliers. Embarquer les matériaux utilisés dans le fichier de carte. Reprendre les anciens indices de matériau à l’import.
 - Vérifier les différences avec une lumière rasante et comparer la même pièce dans l’atelier et en jeu.
 
+## 5. Texturer sur le modèle et poser des stickers
+
+- Dans **Texturer**, modifier le matériau, la projection, la répétition et l’orientation avec un aperçu immédiat sur le modèle 3D sélectionné. Les réglages de projection plus fins restent accessibles dans ce même espace. La rotation et le zoom du modèle permettent de vérifier les raccords et l’échelle réelle des motifs.
+- Ajouter **Stickers** dans l’atelier des modèles. Importer une image avec transparence, puis la poser sur la surface par clic. Régler la taille, la rotation, l’opacité et l’ordre des calques. Utiliser le même outil pour des panneaux, des logos, des graffitis ou des traces.
+- Pour une image à fond uni, permettre de prélever la couleur à retirer, ajuster la tolérance et vérifier le contour en aperçu avant d’appliquer le détourage. Conserver la transparence d’origine des images qui la possèdent.
+- Peindre directement sur le modèle ou retoucher un calque de sticker avec pinceau, gomme et annulation. Garder les calques éditables et inclure leurs images avec le modèle lors du placement dans une carte, de l’export et de la réimportation.
+- Valider en posant un logo transparent et un panneau à fond uni sur un mur texturé, en retouchant le sticker au pinceau, puis en contrôlant les contours et les raccords dans l’atelier et en VR.
+
+## 6. Créer des générateurs de décors
+
+- Créer une bibliothèque de **générateurs**, à la manière de plugins réutilisables. Un générateur associe des modèles ou modules à des règles que le créateur règle dans l’atelier. Un générateur simple peut aligner des façades. Un générateur complexe peut composer des pièces, couloirs et éclairages de type backrooms.
+- Dans l’atelier des cartes, délimiter une zone et lui appliquer un générateur. L’éditeur de règles choisit les assets disponibles, leurs poids, l’espacement, les orientations, les raccords, les éléments obligatoires et les zones à garder libres. Prévoir des réglages avancés par catégorie de décor.
+- Afficher un aperçu avant de créer les pièces, avec la possibilité de reproduire la même disposition grâce à une graine. Regrouper le résultat pour pouvoir le régénérer, l’annuler en un geste ou transformer le groupe en pièces éditables. Conserver le reste de la carte pendant une régénération.
+- Valider avec deux générateurs partageables, un quartier de façades et un labyrinthe intérieur. Vérifier la reproduction à graine identique, la variation avec une autre graine et les raccords de circulation en jeu.
+
+## 7. Relier plusieurs cartes et définir les transitions
+
+- Regrouper plusieurs cartes dans un projet. Pour chaque lien, choisir une carte de destination et un repère d’arrivée avec position et orientation. Prévoir aussi la téléportation vers un repère de la carte actuelle.
+- Configurer le déclenchement dans l’atelier des cartes : portail visible, entrée dans une zone discrète ou interaction. Régler la transition, par exemple un fondu, un effet de portail ou un passage conçu pour se faire oublier. Le mode discret doit pouvoir précharger la destination avant le franchissement.
+- Définir les règles de retour et les éléments qui suivent le joueur entre les cartes, comme ses réglages ou les objets prévus par le projet. Gérer les liens manquants et prévoir une remise en état sûre si le chargement échoue. Inclure les liens et destinations dans l’export du projet.
+- Valider avec deux cartes, un portail à l’aller et un passage discret au retour. Vérifier le point d’arrivée, l’absence de renvoi en boucle et le fonctionnement d’un aller-retour après réimportation. Vérifier le comportement en VR et en room partagée.
+
 ## Disponible en R97
 
 - Le plan et la coupe 3D servent à lire la scène. Les commandes de visibilité des ateliers masquent ou isolent les éléments dans l’aperçu.
@@ -68,3 +90,5 @@ Les outils de transformation agissent sur la sélection. Le point de départ se 
 - Créer un objet à partir d’une esquisse, lui attribuer une finition et le saisir en jeu.
 - Régler le partage du plan, passer en coupe, puis jouer la carte avec sa géométrie complète.
 - Réimporter la carte avec ses matériaux dans un profil de navigateur vierge.
+- Texturer le mur, y poser un sticker retouché à la main, puis utiliser ce modèle dans une zone générée.
+- Relier cette zone à une seconde carte, publier le projet et parcourir les deux directions en VR.
