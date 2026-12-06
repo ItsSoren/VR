@@ -290,18 +290,29 @@ export function modelPartOwnMaterial(part){
   return Boolean(part?.effect||part?.texture||part?.uv||part?.surface==='windows'||part?.shape==='asset'||part?.finish&&part.finish!=='original');
 }
 
-function projectModelUv(geometry,part,metricScale){
+function projectModelUv(geometry,part,metricScale,metricTransform){
   const {projection,repeat,angle,offset}=modelPartUv(part);
   const radians=T.MathUtils.degToRad(angle),cos=Math.cos(radians),sin=Math.sin(radians);
   const {position,normal,uv}=geometry.attributes;
   const local=new T.Vector3(),direction=new T.Vector3();
+  const bases=metricTransform&&[[2,1],[0,2],[0,1]].map(([uAxis,vAxis])=>{
+    const u=new T.Vector3().setComponent(uAxis,1).applyMatrix3(metricTransform).normalize();
+    const v=new T.Vector3().setComponent(vAxis,1).applyMatrix3(metricTransform);
+    v.addScaledVector(u,-v.dot(u)).normalize();
+    return [u,v];
+  });
   for(let i=0;i<position.count;i++){
     let u=uv.getX(i),v=uv.getY(i);
     if(projection==='metric'){
       local.fromBufferAttribute(position,i).multiply(metricScale);
       direction.fromBufferAttribute(normal,i);
       const ax=Math.abs(direction.x),ay=Math.abs(direction.y),az=Math.abs(direction.z);
-      if(ax>=ay&&ax>=az){u=local.z;v=local.y;}
+      if(bases){
+        const [uDirection,vDirection]=bases[ax>=ay&&ax>=az?0:ay>=az?1:2];
+        local.fromBufferAttribute(position,i).applyMatrix3(metricTransform);
+        u=local.dot(uDirection);v=local.dot(vDirection);
+      }
+      else if(ax>=ay&&ax>=az){u=local.z;v=local.y;}
       else if(ay>=az){u=local.x;v=local.z;}
       else{u=local.x;v=local.y;}
     }
@@ -309,13 +320,13 @@ function projectModelUv(geometry,part,metricScale){
   }
 }
 
-export function createModelPartGeometry(part,metricScale=new T.Vector3(...part.scale)) {
+export function createModelPartGeometry(part,metricScale=new T.Vector3(...part.scale),metricTransform=null) {
   const asset=part.shape==='asset'?getBuiltinAsset(part.assetId):null;
   const primitiveGeometry = part.shape==='custom'?createSketchGeometry(part.profile):asset?.geometry?.clone()??primitive(part.shape);
   const geometry = primitiveGeometry.index ? primitiveGeometry.toNonIndexed() : primitiveGeometry;
   if (geometry !== primitiveGeometry) primitiveGeometry.dispose();
   if(!geometry.attributes.uv)geometry.setAttribute('uv',new T.Float32BufferAttribute(new Float32Array(geometry.attributes.position.count*2),2));
-  if(part.uv)projectModelUv(geometry,part,metricScale);
+  if(part.uv)projectModelUv(geometry,part,metricScale,metricTransform);
   const angles = part.rotation.map(T.MathUtils.degToRad);
   geometry.scale(...part.scale);
   geometry.rotateX(angles[0]);
@@ -374,9 +385,15 @@ function createBasePartMaterial(part){
   texture.wrapS=texture.wrapT=T.RepeatWrapping;
   return new T.MeshStandardMaterial({vertexColors:true,map:texture,roughness,metalness});
 }
-export function createModelMaterial(model){
-  if(model?.parts?.some(modelPartOwnMaterial))
-    return model.parts.map(createModelPartMaterial);
+export function modelPartForTextureScale(part,mode){
+  return mode==='metric'&&part.uv?.projection!=='metric'
+    ?{...part,uv:{...modelPartUv(part),projection:'metric'}}
+    :part;
+}
+export function createModelMaterial(model,mode){
+  const parts=model?.parts?.map(part=>modelPartForTextureScale(part,mode));
+  if(parts?.some(modelPartOwnMaterial))
+    return parts.map(createModelPartMaterial);
   return new T.MeshStandardMaterial({vertexColors:true,map:surfaceAtlas(),roughness:.68});
 }
 export function disposeModelMaterial(material){
@@ -386,16 +403,24 @@ export function disposeModelMaterial(material){
     mat.dispose();
   }
 }
-function centeredGeometry(parts,scale=null) {
-  const pieces=parts.map(part=>{
-    if(!scale||part.uv?.projection!=='metric')return createModelPartGeometry(part);
-    const order=new T.Euler(...part.rotation.map(T.MathUtils.degToRad),'ZYX');
-    const metricScale=new T.Vector3(...part.scale).multiply(new T.Vector3(...[0,1,2].map(axis=>
-      new T.Vector3().setComponent(axis,1).applyEuler(order).multiply(scale).length()
-    )));
-    return createModelPartGeometry(part,metricScale);
-  });
-  const geometry = mergeGeometries(pieces,parts.some(modelPartOwnMaterial));
+export function createMapModelPartGeometry(part,scale,mode){
+  const mappedPart=modelPartForTextureScale(part,mode);
+  if(!scale||mode==='stretch'||mappedPart.uv?.projection!=='metric')return createModelPartGeometry(mappedPart);
+  const rotation=new T.Euler(...part.rotation.map(T.MathUtils.degToRad),'ZYX');
+  if(mode==='metric'){
+    const transform=new T.Matrix4().makeScale(scale.x,scale.y,scale.z)
+      .multiply(new T.Matrix4().makeRotationFromEuler(rotation))
+      .multiply(new T.Matrix4().makeScale(...part.scale));
+    return createModelPartGeometry(mappedPart,undefined,new T.Matrix3().setFromMatrix4(transform));
+  }
+  const metricScale=new T.Vector3(...part.scale).multiply(new T.Vector3(...[0,1,2].map(axis=>
+    new T.Vector3().setComponent(axis,1).applyEuler(rotation).multiply(scale).length()
+  )));
+  return createModelPartGeometry(part,metricScale);
+}
+function centeredGeometry(parts,scale=null,mode) {
+  const pieces=parts.map(part=>createMapModelPartGeometry(part,scale,mode));
+  const geometry = mergeGeometries(pieces,mode==='metric'||parts.some(modelPartOwnMaterial));
   pieces.forEach(piece => piece.dispose());
   geometry.center();
   geometry.computeBoundingBox();
@@ -403,12 +428,12 @@ function centeredGeometry(parts,scale=null) {
 }
 
 // Unit-sized, centred mesh for model placement. A map piece supplies its world dimensions.
-export function createModelUnitGeometry(model,mapDimensions=null) {
-  let geometry=centeredGeometry(model.parts);
+export function createModelUnitGeometry(model,mapDimensions=null,mode) {
+  let geometry=centeredGeometry(model.parts,null,mode);
   const size=geometry.boundingBox.getSize(new T.Vector3()).max(new T.Vector3(1e-5,1e-5,1e-5));
-  if(mapDimensions&&model.parts.some(part=>part.uv?.projection==='metric')){
+  if(mapDimensions&&(mode==='metric'||mode!=='stretch'&&model.parts.some(part=>part.uv?.projection==='metric'))){
     geometry.dispose();
-    geometry=centeredGeometry(model.parts,mapDimensions.clone().divide(size));
+    geometry=centeredGeometry(model.parts,mapDimensions.clone().divide(size),mode);
   }
   geometry.scale(1/size.x,1/size.y,1/size.z);
   geometry.computeBoundingBox();

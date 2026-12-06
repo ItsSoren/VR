@@ -12,7 +12,7 @@ import {createToolVisual} from '../gorilla-lab/tool-visual.js';
 import {createArcadeBlaster,createBlasterModel} from '../gorilla-lab/arcade-blaster.js';
 import {updateGroundHaptics} from '../gorilla-lab/ground-haptics.js';
 import {parseMap,exampleMap} from '../gorilla-lab/map-format.js';
-import {normalizeModelPack,createModelPartGeometry,createModelUnitGeometry,modelDimensions,modelHitbox,modelHitboxGeometry,modelCollisionGeometry,createModelPropDefinitions,disposeModelMaterial,createModelPartMaterial} from '../gorilla-lab/model-pack.js';
+import {normalizeModelPack,createModelPartGeometry,createModelUnitGeometry,modelDimensions,modelHitbox,modelHitboxGeometry,modelCollisionGeometry,createModelPropDefinitions,disposeModelMaterial,createModelPartMaterial,createModelMaterial} from '../gorilla-lab/model-pack.js';
 import {createKeyboardState} from '../gorilla-lab/flat-controls.js';
 import {screenPixelRatio} from '../gorilla-lab/screen-render.js';
 import {terrainHeight,sculptTerrain,normalizeTerrain,resizeTerrain,terrainGeometry,terrainCollider,normalizeTerrainRule,terrainVegetation,terrainRuleDimensions,terrainInstanceBoxes,stitchTerrain,disposeVegetation} from '../gorilla-lab/terrain-edit.js';
@@ -926,6 +926,42 @@ test('metric UVs repeat with placed dimensions and finish settings survive norma
  assert.ok(matte.roughness>metal.roughness);
  assert.equal(metal.map.wrapS,T.RepeatWrapping);
  base.dispose();stretched.dispose();disposeModelMaterial(metal);disposeModelMaterial(matte);
+});
+
+test('placed model texture mode round-trips and accounts for nonuniform scaling of rotated parts',()=>{
+ const native={shape:'box',rotation:[0,0,30],scale:[1,1,1],surface:'grid'};
+ const model={id:'custom-model-map-texture',parts:[native,{...native,position:[0,0,2],
+  uv:{projection:'metric',repeat:2,angle:18,offset:[.2,-.3]}}]};
+ const map=exampleMap();
+ map.pieces=['metric','stretch','invalid',undefined].map(modelTextureScale=>({model,modelTextureScale}));
+ const [metric,stretch,invalid,legacy]=parseMap(JSON.stringify(parseMap(map))).pieces;
+ assert.equal(metric.modelTextureScale,'metric');
+ assert.equal(stretch.modelTextureScale,'stretch');
+ assert.equal(invalid.modelTextureScale,undefined);
+ assert.equal(legacy.modelTextureScale,undefined);
+ const dimensions=new T.Vector3(8,3,2);
+ const unit=createModelUnitGeometry(metric.model,dimensions,metric.modelTextureScale);
+ const {position,uv}=unit.attributes;
+ const world=new T.Vector3(),projected=new T.Vector2();
+ for(let vertex=0;vertex<36;vertex+=3){
+  for(const [a,b] of [[vertex,vertex+1],[vertex+1,vertex+2],[vertex+2,vertex]]){
+   world.set(position.getX(a)-position.getX(b),position.getY(a)-position.getY(b),position.getZ(a)-position.getZ(b)).multiply(dimensions);
+   projected.set(uv.getX(a)-uv.getX(b),uv.getY(a)-uv.getY(b));
+   assert.ok(Math.abs(world.length()-projected.length())<1e-5);
+  }
+ }
+ const small=createModelUnitGeometry(stretch.model,new T.Vector3(1,1,1),stretch.modelTextureScale);
+ const large=createModelUnitGeometry(stretch.model,dimensions,stretch.modelTextureScale);
+ assert.deepEqual(small.attributes.uv.array,large.attributes.uv.array);
+ const legacyGeometry=createModelUnitGeometry(legacy.model,dimensions);
+ assert.deepEqual(legacyGeometry.attributes.uv.array.slice(0,72),large.attributes.uv.array.slice(0,72));
+ assert.notDeepEqual(legacyGeometry.attributes.uv.array.slice(72),large.attributes.uv.array.slice(72));
+ const materials=createModelMaterial(metric.model,metric.modelTextureScale);
+ assert.equal(unit.groups.length,materials.length);
+ assert.equal(materials[0].map.wrapS,T.RepeatWrapping);
+ assert.equal(metric.model.parts[0].uv,undefined);
+ for(const geometry of [unit,small,large,legacyGeometry])geometry.dispose();
+ disposeModelMaterial(materials);
 });
 
 test('localized terrain noise is deterministic and independent from manual sculpting',()=>{

@@ -92,8 +92,8 @@ const shapes = {
   wall: makePiece({ name: 'Mur', w: .45, h: 2.5, d: 3.5, material: 2 }),
 };
 const toolHelp = {
-  move: 'Clique ou touche une pièce pour la sélectionner. Glisse-la pour la déplacer au sol.',
-  translate: 'Sélectionne une pièce et tire une flèche pour la déplacer sur un axe. La grille fixe le pas.',
+  move: 'Clique sur une pièce ou sur l’anneau du départ pour faire ta sélection. Glisse une pièce pour la déplacer au sol.',
+  translate: 'Sélectionne une pièce ou le départ et tire une flèche pour le déplacer sur un axe. La grille fixe le pas.',
   rotate: 'Sélectionne une pièce puis tire un anneau coloré pour la tourner par crans de 5°.',
   scale: 'Tire une poignée pour agrandir depuis une face. Maintiens Ctrl pendant le geste pour redimensionner symétriquement autour du centre.',
   view: 'Glisse dans la vue 3D pour tourner. Utilise la molette ou pince à deux doigts pour zoomer.',
@@ -103,9 +103,10 @@ const toolHelp = {
   terrain:'Clique pour poser un terrain. Sélectionne-le pour régler le bruit ou la végétation.',
   sculpt:'Clique ou glisse sur un terrain. Le pinceau est réglable dans Relief et végétation.',
   preset:'Choisis une forme rapide et clique où la placer. Tu peux ensuite la modifier ou la remplacer par un modèle.',
-  spawn: 'Déplace l’anneau avec les flèches ou clique sur une surface pour placer le départ.',
+  spawn: 'Clique sur une surface solide pour placer le départ.',
   model: 'Choisis un modèle dans la bibliothèque, puis clique dans la vue 3D ou sur le plan pour le poser.',
 };
+const spawnSelection=-2;
 let map, selected = -1, tool = 'move', gesture = null, ghost = null, audioEditor, trafficEditor, entityEditor;
 let pieceMeshStats=[],sceneMeshStats=null;
 const editorEvents=[];
@@ -149,6 +150,11 @@ function applyLayout(){
   requestAnimationFrame(()=>{resizeRenderer();resizePlan();});
 }
 for(const id of ['layout-mode','view-split','sidebar-width'])$(id).addEventListener('input',applyLayout);
+$('open-model-editor').addEventListener('click',event=>{
+  const activeExercise=new URLSearchParams(location.search).get('exercise');
+  if(activeExercise)event.currentTarget.href='./model-editor.html?exercise='+encodeURIComponent(activeExercise);
+  else event.currentTarget.href='./model-editor.html';
+});
 $('sidebar-toggle').onclick=()=>{document.body.classList.toggle('inspector-hidden');applyLayout();};
 const divider=$('view-divider');
 const setSplit=value=>{$('view-split').value=value;applyLayout();};
@@ -658,7 +664,8 @@ const sharedBox = new T.BoxGeometry(1, 1, 1);
 const sharedRamp = rampGeometry();
 const mapTextures=createMapTextureCache({onReady:queueRender});
 const spawnOffset=.025;
-const spawnGeometry=new T.RingGeometry(.24,.36,40).rotateX(-Math.PI/2);
+const spawnRadius=.36;
+const spawnGeometry=new T.RingGeometry(.24,spawnRadius,40).rotateX(-Math.PI/2);
 const spawnMaterial=new T.MeshBasicMaterial({color:'#ffcd63',side:T.DoubleSide});
 const spawn=new T.Mesh(spawnGeometry,spawnMaterial);
 const heading=new T.Mesh(new T.PlaneGeometry(.12,.2).rotateX(-Math.PI/2),spawnMaterial);
@@ -863,8 +870,9 @@ function drawMarker(point, isGhost, isEntity=false) {
   context.save();
   context.translate(x, z);
   context.rotate(T.MathUtils.degToRad(-point.yaw));
-  context.strokeStyle = isEntity ? (entityEditor.selectedId===point.id?'#ffddaa':'#ff8b86') : isGhost ? '#fff0bb' : '#ffd16e';
-  context.lineWidth = 2;
+  const active=!isEntity&&!isGhost&&selected===spawnSelection;
+  context.strokeStyle = isEntity ? (entityEditor.selectedId===point.id?'#ffddaa':'#ff8b86') : isGhost||active ? '#fff0bb' : '#ffd16e';
+  context.lineWidth = active?3:2;
   context.beginPath();
   context.arc(0,0,6,0,Math.PI*2);
   context.moveTo(0,-6);
@@ -934,6 +942,7 @@ function placeMesh(mesh, piece) {
 
 // Remplace le cadre jaune et rattache les poignées à la pièce active.
 function updateSceneSelection() {
+  spawnMaterial.color.set(selected===spawnSelection?'#fff0bb':'#ffcd63');
   for(const box of extraSelectionBoxes.splice(0)){scene.remove(box);box.geometry.dispose();box.material.dispose();}
   for(const index of multiSelection){
     if(index===selected||!group.children[index])continue;
@@ -952,17 +961,8 @@ function updateSceneSelection() {
 
 // Terrain rotates in quarter turns around Y to preserve its heightfield.
 function attachGizmo() {
-  if(tool==='spawn'){
-    gizmo.enabled=true;
-    gizmo.setMode('translate');
-    gizmo.setSpace('world');
-    gizmo.setTranslationSnap(null);
-    gizmo.setRotationSnap(null);
-    gizmo.showX=gizmo.showY=gizmo.showZ=true;
-    gizmo.attach(spawn);
-    return;
-  }
-  const mesh=group.children[selected],terrain=current()?.terrain;
+  const mesh=selected===spawnSelection&&tool==='translate'?spawn:group.children[selected];
+  const terrain=current()?.terrain;
   const active=transformModes.has(tool)&&Boolean(mesh);
   gizmo.enabled=active;
   if(!active){
@@ -1019,12 +1019,16 @@ gizmo.addEventListener('mouseDown',()=>{
 // Reflète la transformation de Three.js dans le modèle et l’inspecteur à chaque mouvement.
 gizmo.addEventListener('objectChange',()=>{
   const piece=current(),mesh=gizmo.object,original=beforeTransform?.map.pieces[selected];
+  const axes=['x','y','z'].filter(axis=>(gizmo.axis??'XYZ').includes(axis.toUpperCase()));
   if(mesh===spawn&&beforeTransform){
     const limit=(map.worldSize??240)/2;
     const clamp=T.MathUtils.clamp;
-    map.spawn.x=clamp(spawn.position.x,-limit,limit);
-    map.spawn.y=clamp(spawn.position.y-spawnOffset,-maxWorldHeight,maxWorldHeight);
-    map.spawn.z=clamp(spawn.position.z,-limit,limit);
+    const raw={x:spawn.position.x,y:spawn.position.y-spawnOffset,z:spawn.position.z};
+    const next=alignTranslation(map.spawn,raw,axes,altHeld);
+    for(const axis of axes){
+      const bound=axis==='y'?maxWorldHeight:limit;
+      map.spawn[axis]=clamp(next[axis],-bound,bound);
+    }
     spawn.position.set(map.spawn.x,map.spawn.y+spawnOffset,map.spawn.z);
     for(const key of ['x','y','z'])$('spawn-'+key).value=map.spawn[key].toFixed(2);
     paintPlan();
@@ -1033,7 +1037,6 @@ gizmo.addEventListener('objectChange',()=>{
   if(!piece||!mesh||!original)return;
   const clamp=T.MathUtils.clamp;
   if(tool==='translate'){
-    const axes=['x','y','z'].filter(axis=>(gizmo.axis??'XYZ').includes(axis.toUpperCase()));
     const next=alignTranslation(piece,{x:mesh.position.x,y:mesh.position.y,z:mesh.position.z},axes,altHeld);
     const limit=(map.worldSize??240)/2;
     piece.x=clamp(next.x,-limit,limit);
@@ -1122,7 +1125,8 @@ function rebuildScene() {
       continue;
     }
     if(piece.model) {
-      const mesh=new T.Mesh(createModelUnitGeometry(piece.model,new T.Vector3(piece.w,piece.h,piece.d)),createModelMaterial(piece.model));
+      const mesh=new T.Mesh(createModelUnitGeometry(piece.model,new T.Vector3(piece.w,piece.h,piece.d),piece.modelTextureScale),
+        createModelMaterial(piece.model,piece.modelTextureScale));
       mesh.castShadow=mesh.receiveShadow=true;
       // Complex models can contain gaps or thin/back-facing faces. This invisible
       // unit box makes the whole model's bounds reliably clickable in the editor.
@@ -1212,6 +1216,19 @@ async function pendingSave() {
   }
 }
 
+$('model-texture-scale').onchange=event=>{
+  const piece=current();
+  if(!piece?.model)return;
+  const mode=event.target.value;
+  const targets=multiSelection.size?[...multiSelection].map(index=>map.pieces[index]).filter(part=>part?.model):[piece];
+  if(targets.every(target=>(target.modelTextureScale??'')===mode))return;
+  remember();
+  for(const target of targets){
+    if(mode)target.modelTextureScale=mode;
+    else delete target.modelTextureScale;
+  }
+  sync();
+};
 $('model-asset-edit-link').onclick=async event=>{
   event.preventDefault();
   const href=event.currentTarget.href,piece=current(),index=selected;
@@ -1228,7 +1245,9 @@ $('model-asset-edit-link').onclick=async event=>{
 function applyEditedModel(){
   const editedModelId=editorParams.get('applyModel');
   if(!editedModelId)return;
-  history.replaceState(null,'',location.pathname);
+  const cleanUrl=new URL(location.href);
+  cleanUrl.searchParams.delete('applyModel');
+  history.replaceState(null,'',cleanUrl);
   let edit;
   try{
     edit=JSON.parse(sessionStorage.getItem(modelEditKey));
@@ -1237,9 +1256,10 @@ function applyEditedModel(){
   const piece=map.pieces[edit?.index];
   const model=modelPack.models.find(model=>model.id===editedModelId&&model.parts.length);
   const expected=piece?.model;
-  const matches=model&&expected&&(model.id===expected.id||
+  const matches=model&&expected&&(model.id===expected.id||model.id===edit?.workingModelId||
     (expected.id==='custom-model-game-'+expected.assetId&&model.assetId===expected.assetId));
-  if(!matches||JSON.stringify(piece)!==JSON.stringify(edit.piece)){
+  const before=matches&&edit?.piece?parseMap({format:map.format,version:map.version,worldSize:map.worldSize,pieces:[edit.piece]}).pieces[0]:null;
+  if(!before||JSON.stringify(piece)!==JSON.stringify(before)){
     notice('La pièce ou le modèle a changé avant le retour à la carte.');
     return;
   }
@@ -1280,22 +1300,28 @@ function updateInspector() {
   updatePieceList();
   const piece = current();
   $('piece-inspector').hidden=!piece;
-  $('selection-help').hidden=Boolean(piece);
+  $('selection-help').hidden=Boolean(piece)||selected===spawnSelection;
   $('focus-piece').disabled=!piece;
   $('selection-title').textContent = piece
     ?piece.name+(piece.model?(piece.model.kind==='prop'?' · Objet saisissable':' · Structure'):'')
-    :'Aucune pièce sélectionnée';
+    :selected===spawnSelection?'Point de départ':'Aucune pièce sélectionnée';
   const isGrabProp=piece?.model?.kind==='prop';
   $('model-object-controls').hidden=!isGrabProp;
   $('model-structure-note').hidden=!piece?.model||piece.model.kind!=='structure';
   const assetEditLink=$('model-asset-edit-link');
-  const isLibraryModel=piece?.model&&modelLibrary.some(model=>model.id===piece.model.id);
-  assetEditLink.hidden=!isLibraryModel;
-  if(isLibraryModel){
-    const asset=piece.model.assetId;
-    const builtin=asset&&piece.model.id==='custom-model-game-'+asset;
-    const params=new URLSearchParams(builtin?{asset}:{model:piece.model.id});
-    params.set('from','cards');
+  const source=piece?.model;
+  assetEditLink.hidden=!source;
+  $('model-texture-scale-field').hidden=!source;
+  $('model-texture-scale').value=piece?.modelTextureScale??'';
+  if(source){
+    const library=modelLibrary.find(model=>model.id===source.id);
+    const sameGeometry=library&&JSON.stringify(library.parts)===JSON.stringify(source.parts);
+    const asset=source.assetId;
+    const builtin=asset&&source.id==='custom-model-game-'+asset;
+    const target=sameGeometry?(builtin?{asset}:{model:source.id}):{instance:'1'};
+    const params=new URLSearchParams({...target,from:'cards'});
+    const activeExercise=new URLSearchParams(location.search).get('exercise');
+    if(activeExercise)params.set('exercise',activeExercise);
     assetEditLink.href='./model-editor.html?'+params;
   }
   if(isGrabProp){
@@ -1906,6 +1932,17 @@ function pickEntity(canvas,event){
   const front=pointUnderPointer(canvas,event);
   if(!front||front.distance>=hit.distance-.025||!map.pieces[front.object.userData.mapIndex]?.solid)return hit.id;
 }
+function pickSpawn(canvas,event,front){
+  if(canvas===plan){
+    const point=toWorld(event);
+    return Math.hypot(point.x-map.spawn.x,point.z-map.spawn.z)*planRange.scale<=10;
+  }
+  const center=rayPlane(spawn.position.y);
+  if(!center||!mapSection.contains(center))return false;
+  const inside=Math.hypot(center.x-spawn.position.x,center.z-spawn.position.z)<=spawnRadius;
+  const hit=inside?center:raycaster.intersectObject(heading,false)[0]?.point;
+  return Boolean(hit&&(!front||raycaster.ray.origin.distanceTo(hit)<=front.distance));
+}
 function beginGesture(canvas, event) {
   if(entityEditor.placing&&event.button===0&&event.isPrimary&&!gesture&&!gizmo.dragging){
     event.stopImmediatePropagation();
@@ -1917,7 +1954,7 @@ function beginGesture(canvas, event) {
     return;
   }
   if (tool==='view'||event.button !== 0 || !event.isPrimary || gesture||gizmo.dragging) return;
-  if(tool==='spawn'||transformModes.has(tool)){
+  if(transformModes.has(tool)){
     if(canvas===screen&&gizmo.enabled){
       const rect=screen.getBoundingClientRect();
       gizmo.pointerHover({x:(event.clientX-rect.left)/rect.width*2-1,y:1-(event.clientY-rect.top)/rect.height*2,button:0});
@@ -1935,13 +1972,11 @@ function beginGesture(canvas, event) {
       return;
     }
   }
-  if(tool==='spawn'||transformModes.has(tool)){
-    if(tool!=='spawn'){
-      event.stopImmediatePropagation();
-      const hit=pointUnderPointer(canvas,event);
-      choose(hit?group.children.indexOf(hit.object):-1);
-      return;
-    }
+  if(transformModes.has(tool)){
+    event.stopImmediatePropagation();
+    const hit=pointUnderPointer(canvas,event);
+    choose(pickSpawn(canvas,event,hit)?spawnSelection:hit?group.children.indexOf(hit.object):-1);
+    return;
   }
   event.stopImmediatePropagation();
   canvas.focus({ preventScroll: true });
@@ -1953,6 +1988,10 @@ function beginGesture(canvas, event) {
   if (tool !== 'move') return;
 
   const hit = pointUnderPointer(canvas, event);
+  if(pickSpawn(canvas,event,hit)){
+    choose(spawnSelection);
+    return;
+  }
   const hitIndex=hit?group.children.indexOf(hit.object):-1;
   if(multiSelection.has(hitIndex)){selected=hitIndex;updateInspector();updateSceneSelection();}
   else choose(hitIndex);
@@ -1967,7 +2006,10 @@ function beginGesture(canvas, event) {
 function moveGesture(canvas, event) {
   if(tool==='view'||transformModes.has(tool)||gizmo.dragging)return;
   if (!gesture) {
-    if (tool === 'move') canvas.toggleAttribute('data-hit', Boolean(pointUnderPointer(canvas, event)));
+    if(tool==='move'){
+      const hit=pointUnderPointer(canvas,event);
+      canvas.toggleAttribute('data-hit',Boolean(hit||pickSpawn(canvas,event,hit)));
+    }
     else if(tool!=='wall')showGhost(placementAt(canvas, event));
     return;
   }
@@ -2625,10 +2667,6 @@ for(const key of ['triangulation','projection'])$('terrain-'+key).onchange=event
   remember();piece.terrain=normalizeTerrain({...piece.terrain,[key]:event.target.value},piece.w*piece.d);sync();
 };
 $('adaptive-editor-view').onchange=queueRender;
-$('spawn-gizmo').onclick=()=>{
-  setTool('spawn');
-  notice('Tire la flèche verte Y pour monter le point de départ.');
-};
 for(const key of terrainFields)$('terrain-'+key).onchange=event=>{
   const piece=current();if(!piece?.terrain)return;
   remember();

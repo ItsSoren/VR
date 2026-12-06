@@ -2,6 +2,12 @@
 
 Le parcours de référence part d’une carte vierge. On trace une passerelle courbe, on lui donne un revêtement céramique, on pose de l’eau autour et on vérifie les raccords en coupe et en jeu. Dans l’atelier des modèles, le même vocabulaire sert à créer un objet saisissable, à régler sa prise, puis à l’insérer dans la carte.
 
+## Rôle de chaque atelier
+
+L’atelier des modèles construit la géométrie depuis des esquisses et gère les pièces de la structure. L’atelier des cartes place les instances dans le monde, les ajuste et permet de vérifier collisions, échelle et rendu. Une structure placée peut revenir vers l’atelier des modèles, puis revenir à la même carte avec sa transformation. En carte, le mode de redimensionnement de texture appartient à l’instance : suivre le modèle, étirer les motifs ou garder leur taille dans le monde.
+
+Les outils de transformation agissent sur la sélection. Le point de départ se sélectionne comme un élément de la scène, puis se déplace avec les poignées de l’outil général.
+
 ## 1. Lire et inspecter la scène
 
 - Projeter la géométrie des modèles dans le plan. Garder le quadrillage, les repères et le placement sur un plan redimensionnable à la souris ou au clavier.

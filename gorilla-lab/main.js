@@ -872,19 +872,19 @@ const mapSurfaceNames=['Normale','Glace','Caoutchouc','Lune'];
 const placedModelTypes=new Map();
 function spawnPlacedModels(){
   for(const piece of maps.placedModels()){
-    const key=JSON.stringify([piece.model,piece.w,piece.h,piece.d,piece.gravity,piece.bounce]);
-    const builtin=piece.sceneryId==='blackwater-pickup'?spawnAssetIds.indexOf(piece.model.assetId):-1;
+    const key=JSON.stringify([piece.model,piece.w,piece.h,piece.d,piece.gravity,piece.bounce,piece.modelTextureScale]);
+    const builtin=piece.sceneryId==='blackwater-pickup'&&!piece.modelTextureScale?spawnAssetIds.indexOf(piece.model.assetId):-1;
     let type=builtin>=0?builtin:placedModelTypes.get(key);
     if(type===undefined){
       const dimensions=new T.Vector3(piece.w,piece.h,piece.d);
-      const geo=createModelUnitGeometry(piece.model,dimensions);
+      const geo=createModelUnitGeometry(piece.model,dimensions,piece.modelTextureScale);
       geo.scale(piece.w,piece.h,piece.d);
       const collisionGeo=modelCollisionGeometry(piece.model,dimensions);
       const shape=colliderFor(collisionGeo);
       collisionGeo.dispose();
       type=firstPlacedModelType+placedModelTypes.size;
       objectSpecs[type]={
-        id:piece.model.id,name:piece.model.name,geo,material:createModelMaterial(piece.model),
+        id:piece.model.id,name:piece.model.name,geo,material:createModelMaterial(piece.model,piece.modelTextureScale),
         shape,lowShape:shape,
         assetId:piece.model.assetId??null,
         physics:modelPhysics({physics:{gravity:piece.gravity,bounce:piece.bounce}}),

@@ -112,6 +112,15 @@ if(pack.models.some(model=>model.id===workspace.lastModel))modelId=workspace.las
 const editorParams=new URLSearchParams(location.search);
 const requestedModel=editorParams.get('model');
 const fromCards=editorParams.get('from')==='cards';
+const cardsExercise=editorParams.get('exercise');
+const mapModelEditKey='gorilla-lab-edit-map-model';
+function cardsHref(key,value){
+  const params=new URLSearchParams();
+  if(cardsExercise)params.set('exercise',cardsExercise);
+  if(key)params.set(key,value);
+  const query=params.toString();
+  return './editor.html'+(query?'?'+query:'');
+}
 const requestedAsset=editorParams.get('asset');
 let contextModel=requestedModel;
 if(pack.models.some(model=>model.id===requestedModel))modelId=requestedModel;
@@ -303,10 +312,10 @@ function updateInspector(){
     $('in-game').checked=model.inGame;
     $('drivable').checked=model.properties.drivable===true;
     $('drivable').disabled=model.kind!=='prop';
-    const destination='./editor.html?model='+encodeURIComponent(model.id);
+    const destination=cardsHref('model',model.id);
     for(const id of ['send-to-map','quick-send-to-map'])$(id).href=destination;
     const returnToInstance=fromCards&&model.id===contextModel;
-    $('go-cards').href=returnToInstance?'./editor.html?applyModel='+encodeURIComponent(model.id):'./editor.html';
+    $('go-cards').href=returnToInstance?cardsHref('applyModel',model.id):cardsHref();
     $('go-cards').textContent=returnToInstance?'Appliquer à la pièce et revenir':'Cartes →';
     for(const key of Object.keys(defaultModelProperties))$(key).checked=!!model.properties[key];
   }
@@ -1807,7 +1816,22 @@ window.addEventListener('keyup',event=>{
   if(event.key==='Alt')attachGizmo();
 });
 window.addEventListener('beforeunload',event=>{if(dirty)event.preventDefault();});
-if(requestedAsset)contextModel=importBuiltinAsset(requestedAsset,true)?.id;
+if(fromCards&&editorParams.get('instance')==='1'){
+  try{
+    const edit=JSON.parse(sessionStorage.getItem(mapModelEditKey));
+    if(!edit?.piece?.model)throw Error('Le modèle ne peut pas être ouvert dans cet atelier.');
+    let instance=pack.models.find(model=>model.id===edit.workingModelId);
+    if(!instance){
+      if(pack.models.length>=modelLimits.models)throw Error('La bibliothèque de modèles est pleine.');
+      [instance]=normalizeModelPack({version:1,models:[{...edit.piece.model,id:newModelId()}]}).models;
+      sessionStorage.setItem(mapModelEditKey,JSON.stringify({...edit,workingModelId:instance.id}));
+      remember();
+      pack.models.push(instance);
+      markDirty();
+    }
+    contextModel=modelId=instance.id;partIndex=0;
+  }catch(error){status(error.message,true);}
+}else if(requestedAsset)contextModel=importBuiltinAsset(requestedAsset,true)?.id;
 refreshModel();
 if(editorParams.get('tab')==='avatar')setPanel('avatar');
 if(dirty)status('Brouillon récupéré automatiquement');

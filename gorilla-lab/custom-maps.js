@@ -17,7 +17,7 @@ import {tiledBox,transformUVs,decorPrimitiveGeometry,rampGeometry} from './textu
 import {terrainGeometry,updateTerrainGeometry,reducedTerrainGeometry,applyTerrainProjection,terrainCollider,terrainVegetation,terrainInstanceBoxes,disposeVegetation,sculptTerrain,normalizeTerrain,resizeTerrain} from './terrain-edit.js';
 import {applyMechanism} from './model-hinge.js';
 import {boxCollider,colliderFor} from './physics.js';
-import {createModelUnitGeometry,createModelMaterial,modelCollisionZones,modelCollisionGeometry,disposeModelMaterial,createModelPartGeometry,createModelPartMaterial,modelBounds} from './model-pack.js';
+import {createModelUnitGeometry,createModelMaterial,modelCollisionZones,modelCollisionGeometry,disposeModelMaterial,createMapModelPartGeometry,createModelPartMaterial,modelPartForTextureScale,modelBounds} from './model-pack.js';
 import {mapCode,maxSyncedHinges} from './cloud-link.js';
 import {parseMap,makePiece,snapPlacement,maxPieces,maxMapBytes,storageKey,downloadMap} from './map-format.js';
 
@@ -100,13 +100,9 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     let zoneIndex=0;
     root.updateMatrixWorld(true);
     for(const [partIndex,part] of model.parts.entries()){
-      const order=new T.Euler(...part.rotation.map(T.MathUtils.degToRad),'ZYX');
-      const metricScale=new T.Vector3(...part.scale).multiply(new T.Vector3(...[0,1,2].map(axis=>
-        new T.Vector3().setComponent(axis,1).applyEuler(order).multiply(ratio).length()
-      )));
-      const geometry=createModelPartGeometry(part,metricScale);
+      const geometry=createMapModelPartGeometry(part,ratio,piece.modelTextureScale);
       geometry.translate(-center.x,-center.y,-center.z).scale(ratio.x,ratio.y,ratio.z);
-      const mesh=new T.Mesh(geometry,createModelPartMaterial(part));
+      const mesh=new T.Mesh(geometry,createModelPartMaterial(modelPartForTextureScale(part,piece.modelTextureScale)));
       mesh.userData.mapIndex=index;mesh.castShadow=mesh.receiveShadow=true;root.add(mesh);
       if(part.zone==='trigger'){mesh.visible=false;mesh.castShadow=false;}
       if(part.actionId)row.targets.set(part.actionId,{mesh,hinge:null,lightOn:false,
@@ -384,9 +380,9 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
       const dimensions=new T.Vector3(piece.w,piece.h,piece.d);
       if(piece.model.parts.some(part=>part.reaction?.phase==='use'))hasUseReaction=true;
       if(piece.model.parts.some(part=>part.hinge||part.reaction))return makeHingedRow(piece,index,dimensions);
-      const geometry=createModelUnitGeometry(piece.model,dimensions);
+      const geometry=createModelUnitGeometry(piece.model,dimensions,piece.modelTextureScale);
       geometry.scale(piece.w,piece.h,piece.d);
-      const material=createModelMaterial(piece.model);
+      const material=createModelMaterial(piece.model,piece.modelTextureScale);
       const mesh=new T.Mesh(geometry,material);
       mesh.position.set(piece.x,piece.y,piece.z);
       mesh.rotation.set(T.MathUtils.degToRad(piece.pitch),T.MathUtils.degToRad(piece.yaw),T.MathUtils.degToRad(piece.roll??0),'YXZ');
