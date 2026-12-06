@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#191d23">
-<title>GORILLA / FOUNDRY · Atelier de modèles R98</title>
+<title>GORILLA / FOUNDRY · Atelier de modèles R99</title>
 <style>
 :root{color-scheme:dark;--ink:#e4e8eb;--soft:#a4adb5;--muted:#798790;--line:#39424a;
 --panel:#232a30;--panel-2:#1d252c;--bg:#151b20;--accent:#edac67;--blue:#77c7cc;
@@ -214,6 +214,12 @@ color:#aabcc4}
 #collision-panel .inline-actions button[aria-pressed=true]{background:#3e5b63;border-color:#74a7b2}
 #hitbox-preview-toggle{accent-color:#eab46a}
 
+#part-surface-material{margin-bottom:13px}
+#part-surface-material .fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 6px}
+#part-surface-material .piece-actions{display:flex;flex-wrap:wrap;gap:5px}
+#part-surface-material .piece-actions button{font-size:11px}
+#part-surface-material [role=status]{font-size:11px;color:var(--muted);margin:7px 0}
+#part-surface-material [role=status]:empty{margin:0}
 .quick-colors{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
 .quick-colors button{width:25px;height:25px;min-height:25px;padding:0;background:var(--color);
 border:2px solid #a8b5bba3;border-radius:5px}
@@ -462,22 +468,27 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
                 <button id="center-part" title="Déplacer au centre de la scène">Centrer</button></div>
             </div>
             <div class="panel-body" id="appearance-panel">
-              <h3>Couleur</h3>
-              <label>Teinte<input id="part-color" type="color"></label>
-              <p class="hint">Palette rapide</p>
-              <div class="quick-colors">
-                <button data-color="#e7af6e" style="--color:#e7af6e" title="Cuivre"></button>
-                <button data-color="#89c0c5" style="--color:#89c0c5" title="Cyan"></button>
-                <button data-color="#596b82" style="--color:#596b82" title="Acier"></button>
-                <button data-color="#d8c9a5" style="--color:#d8c9a5" title="Nacre"></button>
-                <button data-color="#ca7886" style="--color:#ca7886" title="Rose"></button>
-                <button data-color="#4d6655" style="--color:#4d6655" title="Forêt"></button>
-                <button data-color="#202733" style="--color:#202733" title="Carbone"></button>
+              <div id="part-surface-material"><h3>Matériau</h3></div>
+              <div id="part-legacy-color">
+                <h3>Couleur</h3>
+                <label>Teinte<input id="part-color" type="color"></label>
+                <p class="hint">Palette rapide</p>
+                <div class="quick-colors">
+                  <button data-color="#e7af6e" style="--color:#e7af6e" title="Cuivre"></button>
+                  <button data-color="#89c0c5" style="--color:#89c0c5" title="Cyan"></button>
+                  <button data-color="#596b82" style="--color:#596b82" title="Acier"></button>
+                  <button data-color="#d8c9a5" style="--color:#d8c9a5" title="Nacre"></button>
+                  <button data-color="#ca7886" style="--color:#ca7886" title="Rose"></button>
+                  <button data-color="#4d6655" style="--color:#4d6655" title="Forêt"></button>
+                  <button data-color="#202733" style="--color:#202733" title="Carbone"></button>
+                </div>
               </div>
-              <h3>Motif et finition</h3>
+              <h3>Surface</h3>
               <label>Motif<select id="part-surface"></select></label>
-              <label>Finition<select id="part-finish"></select></label>
-              <output id="part-finish-info" class="hint"></output>
+              <div id="part-legacy-finish">
+                <label>Finition<select id="part-finish"></select></label>
+                <output id="part-finish-info" class="hint"></output>
+              </div>
               <h3>Projection</h3>
               <label>Coordonnées de texture<select id="part-projection">
                 <option value="native">UV de la forme</option><option value="metric">Projection par face en mètres</option>
@@ -661,6 +672,6 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
   <button data-action="mirror">⥊ Miroir X</button><button data-action="ground">⤓ Poser sur la grille</button>
   <button data-action="focus">⊡ Cadrer</button><button data-action="delete">✕ Supprimer</button>
 </div>
-<script defer src="./gorilla-model-editor-r39.js?v=R98"></script>
+<script defer src="./gorilla-model-editor-r39.js?v=R99"></script>
 </body>
 </html>

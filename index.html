@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="fr">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Gorilla Lab R98 — Laboratoire WebXR</title>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Gorilla Lab R99 — Laboratoire WebXR</title>
 <style>#map-access summary{cursor:pointer;margin:.65rem 0}#map-access input{max-width:100%;margin:.35rem 0}#map-access a{color:#ffe6ac}
 :root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;color:#faf0da;background:#87c4e7;font:15px system-ui,sans-serif}html,body{width:100%;height:100%;overflow:hidden}#game{position:fixed;inset:0;display:block;width:100%;height:100%;touch-action:none}
 aside{position:fixed;left:max(clamp(10px,2vw,24px),env(safe-area-inset-left));top:max(clamp(10px,2vw,24px),env(safe-area-inset-top));width:min(342px,calc(100vw - 20px));max-height:calc(100vh - 30px);overflow:auto;padding:19px 19px 16px;background:#192934f3;border:1px solid #a1b3ac;border-radius:12px;box-shadow:0 16px 52px #17324455}
@@ -57,7 +57,7 @@ button:focus-visible{outline:2px solid #ffe6a5}button:hover{background:#4d6b78}b
 }
 </style></head>
 <body><canvas id="game" data-loading="true" tabindex="0" aria-label="Arène Gorilla Lab"></canvas>
-<button id="open-settings" aria-label="Ouvrir les réglages de Gorilla Lab R98" hidden>Gorilla Lab R98 · Réglages</button><div id="crosshair" aria-hidden="true"></div>
+<button id="open-settings" aria-label="Ouvrir les réglages de Gorilla Lab R99" hidden>Gorilla Lab R99 · Réglages</button><div id="crosshair" aria-hidden="true"></div>
 <div id="game-hint" role="status" hidden></div>
 <div id="mobile-start" hidden><section class="mobile-card" aria-label="Accueil mobile">
 <h1>Gorilla Lab</h1><p id="mobile-map-name">Chargement de la carte…</p>
@@ -78,7 +78,7 @@ button:focus-visible{outline:2px solid #ffe6a5}button:hover{background:#4d6b78}b
 <button data-flat-action="mine" hidden>Miner</button>
 <button data-flat-action="reset">Retour départ</button>
 </div>
-<aside id="game-settings"><header class="settings-heading"><button id="close-settings" aria-label="Fermer les réglages">Fermer</button><h1>Gorilla Lab R98</h1></header><p id="readings" role="status">Mesure des performances…</p><p><label><input type="checkbox" id="radio-monitor"> Retour micro du talkie (local, au casque)</label></p>
+<aside id="game-settings"><header class="settings-heading"><button id="close-settings" aria-label="Fermer les réglages">Fermer</button><h1>Gorilla Lab R99</h1></header><p id="readings" role="status">Mesure des performances…</p><p><label><input type="checkbox" id="radio-monitor"> Retour micro du talkie (local, au casque)</label></p>
 <button id="vr" disabled>Entrer en VR</button><small id="status">Mode PC. Pour la VR, ouvrir en HTTPS sur le casque.</small>
 <p class="desktop-help">VR : pousse avec les mains. Stick droit : rotation à 45°. Grip : saisir. B/Y : réglages. A : Tool Gun, clic stick droit : action suivante.</p>
 <small class="desktop-help">PC : ZQSD ou WASD, Maj pour courir, Espace pour sauter. Glisse pour regarder. E : saisir ou interagir. F : créer un cube. L : lampe torche. G/T : outil et mode. X : pistolet. Clic ou J : tirer. V : frapper avec la pioche en main. Tab : réglages.</small>
@@ -111,4 +111,4 @@ button:focus-visible{outline:2px solid #ffe6a5}button:hover{background:#4d6b78}b
 <div class="cloud-grid"><button id="cloud-pc">Spectateur</button><button id="cloud-camera">Caméra : Libre</button></div>
 </details>
 </section><details id="map-access"><summary>Cartes et éditeur</summary><p><a href="./editor.html">Ouvrir l’atelier PC / mobile</a></p><label>Importer un fichier <input id="map-file" type="file" accept=".json,application/json"></label><label>URL de map <input id="map-url" type="url" placeholder="https://…/map.gorilla.json"></label><button id="map-load-url">Charger URL</button> <button id="map-export">Exporter JSON</button> <button id="map-reset">Arène</button><p id="map-note" role="status"></p></details><p><small>La résolution XR s’applique à la prochaine entrée en VR.</small></p>
-</aside><script defer src="./game-lab-r39.js?v=R98"></script></body></html>
+</aside><script defer src="./game-lab-r39.js?v=R99"></script></body></html>
