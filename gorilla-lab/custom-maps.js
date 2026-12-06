@@ -1,3 +1,4 @@
+import {createArrivalGate} from './world-project.js';
 import {applySurfaceMaterial} from './surface-materials.js';
 import {createControlLabels,createTerminalScreen,terminalInput,toggleTerminalPower} from './terminal-runtime.js';
 import {digImpactStrength,mineableImpact,recordOreStrike,terrainDigSettings} from './mining.js';
@@ -31,12 +32,13 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
   const touchRows=[],touchLatch=new WeakMap();
   const hingeById=new Map(),waters=[],propWaters=[],waveMeshes=[],waterSurfaces=[],transitFields=[];
   let insideTriggers=new Set(),waterTime=0;
+  const arrivalGate=createArrivalGate();
   const loadProfile=createMapLoadProfile({report:detail=>window.dispatchEvent(new CustomEvent('gorilla-map-load',{detail}))});
   const headsetBrowser=/OculusBrowser|Quest/i.test(globalThis.navigator?.userAgent??'');
   const textures=createMapTextureCache({maxSize:2048,eager:true,anisotropy:textureAnisotropy,
     parallel:()=>headsetBrowser||isImmersive()?2:8,
     onOversize:()=>inform('Une texture a été ignorée : maximum 2048 px.')});
-  let loadRequest=0,roomBase=null,loadedSource=null,progressiveRoom=null;
+  let loadRequest=0,roomBase=null,loadedSource=null,progressiveRoom=null,projectMap=false;
   let map=null, signature='', selection=-1,moving=-1,status='', lastGhostKey='';
   const slab=new T.BoxGeometry(1,1,1),ramp=rampGeometry();
   const ghost=new T.Mesh(slab,new T.MeshBasicMaterial({color:'#8be4b9',wireframe:true,transparent:true,opacity:.8,depthWrite:false}));
@@ -198,7 +200,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
   function pickHinge(origin,direction){
     return hingeRows.length?hingeById.get(pickPiece(origin,direction)?.object.userData.hingeId):null;
   }
-  let hasUseReaction=false;
+  let hasUseReaction=false,hasWorldInteraction=false;
   function performReaction(row,reaction,position,ownsDoors){
     const door=row.targets.get(reaction.door)?.hinge;
     if(door&&ownsDoors&&reaction.doorState!=='hold')door.target=reaction.doorState==='toggle'?1-door.target:Number(reaction.doorState==='open');
@@ -216,8 +218,10 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     };
   }
   function interactReaction(origin,direction,ownsDoors,held,dock,turn){
-    if(!hasUseReaction)return null;
+    if(!hasUseReaction&&!hasWorldInteraction)return null;
     const hit=pickPiece(origin,direction),source=hit?.object.userData.reaction;
+    const piece=map?.pieces[hit?.object.userData.mapIndex??hit?.object.parent?.userData.mapIndex];
+    if(!turn&&piece?.worldLink?.mode==='use')return {phase:'use',part:piece.name,worldLink:piece.worldLink};
     if(!source||turn&&source.part.reaction.mode!=='dial')return null;
     return activateControl(source,hit.point,ownsDoors,held,dock,turn);
   }
@@ -358,9 +362,17 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
       shape,radius:shape.radius,friction:piece.grip,gravity:piece.gravity,bounce:piece.bounce,zone:true,type:piece.material};
   }
   function makeRow(piece,index){
-    if(piece.sceneryId==='transit-field'&&!piece.solid){
+    if(piece.worldLink?.mode==='discrete'){
+      const mesh=new T.Mesh(new T.BoxGeometry(piece.w,piece.h,piece.d),new T.MeshBasicMaterial());
+      mesh.position.set(piece.x,piece.y,piece.z);mesh.visible=false;
+      group.add(mesh);
+      return {mesh,custom:true,colliders:[]};
+    }
+    if(piece.worldLink?.mode==='portal'||piece.sceneryId==='transit-field'&&!piece.solid){
       const mesh=createTransitField(piece);
-      mesh.userData.mapIndex=index;group.add(mesh);transitFields.push(mesh);
+      mesh.userData.mapIndex=index;
+      if(piece.worldLink)mesh.rotation.set(T.MathUtils.degToRad(piece.pitch),T.MathUtils.degToRad(piece.yaw),T.MathUtils.degToRad(piece.roll??0),'YXZ');
+      group.add(mesh);transitFields.push(mesh);
       return {mesh,custom:true,colliders:[]};
     }
     if(piece.water){
@@ -544,7 +556,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
           row.mesh.geometry=row.lowGeometry;
         }else row.mesh.geometry=row.fullGeometry;
       }
-      if(row.ownTexture||row.model||model.lamp||model.water||model.surfaceMaterial&&!map.arenaBase||model.sceneryId==='transit-field')continue;
+      if((model.worldLink&&model.worldLink.mode!=='use')||row.ownTexture||row.model||model.lamp||model.water||model.surfaceMaterial&&!map.arenaBase||model.sceneryId==='transit-field')continue;
       const base=arena.mapMaterial(model.material,getLevel());
       if(!row.custom)row.mesh.material=base;
       else if(row.mesh.material.map!==base.map){
@@ -569,7 +581,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     progressiveRoom=null;waters.length=propWaters.length=waveMeshes.length=waterSurfaces.length=transitFields.length=0;
     for(const row of meshRows)removeRow(row);
     meshRows.length=hingeRows.length=touchRows.length=pickTargets.length=0;hingeById.clear();
-    flights.length=0;mirrorRows.length=0;triggerRows.length=0;insideTriggers.clear();hasUseReaction=false;
+    flights.length=0;mirrorRows.length=0;triggerRows.length=0;insideTriggers.clear();hasUseReaction=hasWorldInteraction=false;
     const nodes=map?.pieces??[];
     traffic.set(map?.traffic);mapLights.set(nodes);
     signature=preparedSignature??(map?'custom-'+mapCode(serialized):'');
@@ -584,6 +596,14 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     for(const [index,piece] of nodes.entries()){
       const row=makeRow(piece,index);
       meshRows.push(row);
+      if(piece.worldLink?.mode==='use')hasWorldInteraction=true;
+      else if(piece.worldLink){
+        const half=new T.Vector3(piece.w/2,piece.h/2,piece.d/2);
+        const quaternion=new T.Quaternion().setFromEuler(new T.Euler(
+          T.MathUtils.degToRad(piece.pitch),T.MathUtils.degToRad(piece.yaw),T.MathUtils.degToRad(piece.roll??0),'YXZ'));
+        triggerRows.push({name:piece.name,model:piece.name,position:row.mesh.position,
+          inverse:quaternion.invert(),bounds:new T.Box3(half.clone().negate(),half),worldLink:piece.worldLink});
+      }
       if(row.hinges){
         for(const target of row.mesh.children)if(!target.userData.triggerVolume&&target!==row.labels)pickTargets.push(target);
       }else if(piece.sceneryId!=='transit-field')pickTargets.push(row.mesh);
@@ -628,7 +648,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     arena.setEnvironment(map?.environment??null);
     arena.bakeLightmap();
     onVisual();
-    if(!roomBase){
+    if(!roomBase&&!projectMap){
       const write=map?writeLocalMap(storageKey,serialized):clearLocalMap(storageKey);
       write.catch(()=>inform('Sauvegarde locale indisponible. Exporte la carte pour la conserver.'));
     }
@@ -641,12 +661,22 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     if(map)loadProfile.prepared(map.name,start,map.pieces.length);
   }
   function load(value,start=performance.now()){loadValidated(parseMap(value),start);}
-  function loadValidated(validated,start){
+  function loadValidated(validated,start,fromProject=false){
+    projectMap=fromProject;
     loadRequest++;roomBase=null;loadedSource=null;history.length=0;
     applyMap(validated,undefined,undefined,start);
-    inform('Map : '+map.name+' · '+map.pieces.length+' pièces');
+    inform('Map : '+(map?.name??'Arène')+' · '+(map?.pieces.length??0)+' pièces');
+  }
+  function loadWorldMap(next){
+    const previous=map,wasProject=projectMap;
+    try{loadValidated(next,performance.now(),true);}
+    catch(error){
+      if(previous)loadValidated(previous,performance.now(),wasProject);else reset();
+      throw error;
+    }
   }
   function reset(){
+    projectMap=false;
     loadRequest++;roomBase=null;loadedSource=null;history.length=0;
     applyMap(null);inform('Arène intégrée');
   }
@@ -877,8 +907,9 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
   }
   const triggerRay=new T.Ray(),triggerEnd=new T.Vector3(),triggerHit=new T.Vector3();
   function checkTriggers(head,ownsDoors=true){
-    if(!triggerRows.length)return [];
+    if(!triggerRows.length){arrivalGate.allows(0);return [];}
     const events=[],inside=new Set();
+    let linksInside=0;
     for(const row of triggerRows){
       triggerRay.origin.copy(head).sub(row.position).applyQuaternion(row.inverse);
       triggerRay.direction.set(0,-1,0).applyQuaternion(row.inverse);
@@ -887,15 +918,16 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
       if(row.bounds.containsPoint(triggerRay.origin)||row.bounds.containsPoint(triggerEnd)||
         hit&&triggerHit.distanceToSquared(triggerRay.origin)<=1.45**2){
         inside.add(row);
+        if(row.worldLink)linksInside++;
         if(ownsDoors&&row.reaction?.doorState==='hold'){
           const door=row.sourceRow?.targets.get(row.reaction.door)?.hinge;
           if(door){door.target=1;door.holdUntil=performance.now()+row.reaction.doorDelay*1000;}
         }
-        if(!insideTriggers.has(row))events.push({phase:'enter',part:row.name,model:row.model,...(row.notice?.phase==='enter'?{message:row.notice.text}:{}),...(row.portal?{portal:row.portal}:{}),...zoneReaction(row,'enter',ownsDoors)});
+        if(!insideTriggers.has(row))events.push({phase:'enter',part:row.name,model:row.model,...(row.notice?.phase==='enter'?{message:row.notice.text}:{}),...(row.portal?{portal:row.portal}:{}),...(row.worldLink?{worldLink:row.worldLink}:{}),...zoneReaction(row,'enter',ownsDoors)});
       }else if(insideTriggers.has(row))events.push({phase:'exit',part:row.name,model:row.model,...(row.notice?.phase==='exit'?{message:row.notice.text}:{}),...zoneReaction(row,'exit',ownsDoors)});
     }
     insideTriggers=inside;
-    return events;
+    return arrivalGate.allows(linksInside)?events:events.filter(event=>!event.worldLink);
   }
   function zoneReaction(row,phase,ownsDoors){
     return row.reaction?.phase===phase?performReaction(row.sourceRow,row.reaction,row.position,ownsDoors):{};
@@ -920,7 +952,10 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
       loadProfile.rendered(status);
     },
     get loadMetrics(){return loadProfile.last;},
-    updateLights:(position,direction)=>mapLights.update(position,false,direction),get trafficCount(){return traffic.count;},get entities(){return map?.entities;},get soundZones(){return map?.soundZones;},get soundAssets(){return map?.soundAssets;},get boundary(){return map?.boundary??null;},updateFlights,checkTriggers,interactReaction,touchReaction,updateHinges,interactHinge,receiveHingeRequest,hingeSnapshot,receiveHinges,get worldLimits(){return worldLimits;},placedModels:()=>map?.pieces.filter(p=>p.model?.kind==='prop')??[],modelPieces:()=>map?.pieces.filter(p=>!p.terrain&&p.name!=='Sol')??[],refreshMaterials,queueTerrainImpact,updateDigging,load,loadURL,loadRoomMap,loadRoomCore,loadRoomImage,leaveRoomMap,roomMapSource,reset,blank,undo,save,edit,recenter,inform,
+    get currentMap(){return map;},
+    lockWorldLinks:()=>arrivalGate.lock(),
+    loadWorldMap,
+    updateLights:(position,direction)=>mapLights.update(position,false,direction),get trafficCount(){return traffic.count;},get entities(){return map?.entities;},get soundZones(){return map?.soundZones;},get soundAssets(){return map?.soundAssets;},get boundary(){return map?.boundary??null;},updateFlights,checkTriggers,interactReaction,touchReaction,updateHinges,interactHinge,receiveHingeRequest,hingeSnapshot,receiveHinges,get worldLimits(){return worldLimits;},placedModels:()=>map?.pieces.filter(p=>p.model?.kind==='prop'&&(!p.worldLink||p.worldLink.mode==='use'))??[],modelPieces:()=>map?.pieces.filter(p=>!p.terrain&&p.name!=='Sol')??[],refreshMaterials,queueTerrainImpact,updateDigging,load,loadURL,loadRoomMap,loadRoomCore,loadRoomImage,leaveRoomMap,roomMapSource,reset,blank,undo,save,edit,recenter,inform,
     mirrors:()=>mirrorRows,
     get usesBuiltInMirror(){return !map||map.arenaBase&&!map.editableArena&&!map.pieces.some(piece=>piece.sceneryId==='lab-mirror');},
     clearGhost(){ghost.visible=false;},get active(){return Boolean(map);},get builtIn(){return !map||map.arenaBase===true;},get assetLayer(){return map?.assetLayer===true;},

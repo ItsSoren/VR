@@ -1,3 +1,4 @@
+import {normalizeArrivals,normalizeWorldLink} from './world-project.js';
 import {normalizeMapGenerators} from './decor-generator.js';
 import {normalizeSurfaceMaterial} from './surface-materials.js';
 import {normalizeWater} from './water.js';
@@ -52,6 +53,7 @@ export function parseMap(input){
   const soundZones=normalizeSoundZones(input.soundZones),soundAssets=normalizeSoundAssets(input.soundAssets);
   const traffic=normalizeTraffic(input.traffic),entities=normalizeEntities(input.entities);
   const generators=normalizeMapGenerators(input.generators),generatorIds=new Set(generators.map(entry=>entry.id));
+  const arrivals=normalizeArrivals(input.arrivals);
   const pieces=input.pieces.filter(piece=>
     !isRetiredArenaAsset(piece?.sceneryId)&&!isRetiredArenaModel(piece?.model));
   return {
@@ -60,13 +62,15 @@ export function parseMap(input){
     ...(['boules','mining','validation','lunar'].includes(input.exercise)?{exercise:input.exercise}:{}),
     ...(environment?{environment}:{}),
     ...(traffic.length?{traffic}:{}),
-    ...(generators.length?{generators}:{}),...(entities.length?{entities}:{}),
+    ...(generators.length?{generators}:{}),
+    ...(arrivals.length?{arrivals}:{}),...(entities.length?{entities}:{}),
     ...(soundZones.length?{soundZones}:{}),...(soundAssets.length?{soundAssets}:{}),
     ...(boundary?.diameter>0?{boundary:{diameter:number(boundary.diameter,12,2048,650),ceiling:number(boundary.ceiling,3,256,128)}}:{}),
     spawn:{x:number(s.x,-maxWorldReach,maxWorldReach,0),y:number(s.y,-maxWorldHeight,maxWorldHeight,.06),z:number(s.z,-maxWorldReach,maxWorldReach,3),yaw:number(s.yaw,-360,360,0)},
     pieces:pieces.map((p,i)=>{
       if(!p||typeof p!=='object')throw Error('Pièce invalide : '+(i+1));
       const water=normalizeWater(p.water);
+      const worldLink=!water&&!p.terrain&&!p.flight?normalizeWorldLink(p.worldLink):null;
       const limit=p.terrain&&!water?maxTerrainSize:maxObjectSize;
       const w=number(p.w,.01,limit,3),d=number(p.d,.01,limit,3);
       const flight=!water&&p.solid===false?normalizeFlight(p.flight):null;
@@ -80,6 +84,7 @@ export function parseMap(input){
       return {
         name:text(p.name,36,'Pièce '+(i+1)),
         ...(generatorIds.has(p.generatorId)?{generatorId:p.generatorId}:{}),
+        ...(worldLink?{worldLink}:{}),
         ...(typeof p.sceneryId==='string'&&/^[a-z0-9-]{1,48}$/i.test(p.sceneryId)?{sceneryId:p.sceneryId}:{}),
         x:number(p.x,-maxWorldReach,maxWorldReach,0),y:number(p.y,-maxWorldHeight,maxWorldHeight,0),z:number(p.z,-maxWorldReach,maxWorldReach,0),
         w,h:number(p.h,.01,256,.5),d,

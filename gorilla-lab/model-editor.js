@@ -296,6 +296,7 @@ const mapModelEditKey='gorilla-lab-edit-map-model';
 function cardsHref(key,value){
   const params=new URLSearchParams();
   if(cardsExercise)params.set('exercise',cardsExercise);
+  if(editorParams.get('project')==='1'){params.set('project','1');params.set('card',editorParams.get('card'));}
   if(key)params.set(key,value);
   const query=params.toString();
   return './editor.html'+(query?'?'+query:'');

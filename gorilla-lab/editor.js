@@ -1,3 +1,4 @@
+import {createWorldEditor} from './editor-world.js';
 import {createDecorGeneratorEditor} from './editor-generators.js';
 import {createGhostPreview,toggleGhostTargets} from './ghost-preview.js';
 import {connectSectionView} from './section-view.js';
@@ -324,7 +325,10 @@ function buildWorkspaceShell(){
     showInsert('close');
     generatorEditor.open();
   };
-  createOptions.append(generatorButton,sketchLink);
+  const projectButton=make('button','','Projet et liaisons');
+  projectButton.id='open-world';projectButton.type='button';
+  projectButton.onclick=()=>{createMenu.open=false;showInsert('close');worldEditor.open();};
+  createOptions.append(generatorButton,projectButton,sketchLink);
   createMenu.append(createOptions);
   settings.before(createMenu);
   modelAction.onclick=()=>{
@@ -1038,6 +1042,15 @@ function paintPlan() {
     drawFootprint(piece, color, index === selected||multiSelection.has(index) ? '#ffe095' : '#a4bac7', index === selected||multiSelection.has(index) ? 2 : 1, ghosted ? .23 : piece.solid ? .86 : .38);
   }
   drawMarker(map.spawn, false);
+  for(const arrival of map.arrivals??[]){
+    const [x,z]=transform(arrival.x,arrival.z);
+    const angle=T.MathUtils.degToRad(arrival.yaw);
+    context.save();
+    context.strokeStyle='#8de4d9';context.fillStyle='#b9f4ed';context.lineWidth=1.5;
+    context.beginPath();context.arc(x,z,5,0,Math.PI*2);
+    context.moveTo(x,z);context.lineTo(x-9*Math.sin(angle),z-9*Math.cos(angle));context.stroke();
+    context.fillText(arrival.name,x+7,z-6);context.restore();
+  }
   for(const entity of map.entities??[])drawMarker(entity,false,true);
   if(wallPoints.length){
     context.beginPath();
@@ -1267,11 +1280,12 @@ function rebuildScene() {
     const glass = [10, 11, 12].includes(piece.material);
     const Material=piece.surfaceMaterial?T.MeshPhysicalMaterial:
       piece.normalMap?T.MeshStandardMaterial:T.MeshLambertMaterial;
+    const isVolume=piece.worldLink&&piece.worldLink.mode!=='use';
     const material = piece.lamp?mapLampMaterial(piece):new Material({
-      color: new T.Color(materialColors[piece.material]).multiply(new T.Color(piece.color)),
+      color: isVolume?new T.Color('#66d9d4'):new T.Color(materialColors[piece.material]).multiply(new T.Color(piece.color)),
       side: piece.terrain?T.DoubleSide:T.FrontSide,
-      transparent: !piece.solid || glass,
-      opacity: piece.solid ? (glass ? .55 : 1) : .40,
+      transparent: isVolume||!piece.solid||glass,
+      opacity: isVolume?.35:piece.solid?(glass?.55:1):.40,
     });
     if(map.arenaBase&&!piece.texture){
       const original=previewArena.mapMaterial(piece.material,7);
@@ -1333,7 +1347,8 @@ let saveGeneration=0;
 async function pendingSave() {
   const generation=++saveGeneration;
   try {
-    await writeLocalMap(draftKey, JSON.stringify(map));
+    if(worldEditor.active)await worldEditor.saveDraft(map);
+    else await writeLocalMap(draftKey, JSON.stringify(map));
     if(generation===saveGeneration)$('draft-status').textContent = 'Brouillon sauvegardé sur cet appareil';
     return true;
   } catch {
@@ -1357,11 +1372,13 @@ $('model-texture-scale').onchange=event=>{
 };
 $('model-asset-edit-link').onclick=async event=>{
   event.preventDefault();
-  const href=event.currentTarget.href,piece=current(),index=selected;
+  const href=new URL(event.currentTarget.href),piece=current(),index=selected;
   if(!piece?.model||!await pendingSave())return;
+  const params=new URLSearchParams(location.search);
+  if(worldEditor.active){href.searchParams.set('project','1');href.searchParams.set('card',params.get('card'));}
   try{
     sessionStorage.setItem(modelEditKey,JSON.stringify({index,piece}));
-    location.href=href;
+    location.href=href.href;
   }catch{
     event.preventDefault();
     notice('Impossible de préparer le retour à la carte.');
@@ -2724,10 +2741,11 @@ $('export-map').onclick = () => {
 };
 $('test-map').onclick = async () => {
   try {
+    if(worldEditor.active){await worldEditor.launch();return;}
     await writeLocalMap(storageKey, JSON.stringify(parseMap(map)));
     location.href = './?custom=1';
-  } catch {
-    notice('Le stockage du navigateur est plein. Exporte le JSON et importe-le dans le jeu.');
+  } catch(error) {
+    notice(error.message||'Le stockage du navigateur est indisponible.');
   }
 };
 
@@ -3084,6 +3102,28 @@ for(const canvas of [screen,plan])canvas.addEventListener('pointermove',event=>{
   const point=hit.point;
   $('debug-stats').textContent='X '+point.x.toFixed(2)+' · Y '+point.y.toFixed(2)+' · Z '+point.z.toFixed(2)+' m · '+map.pieces.length+' éléments';
 });
+const worldEditor=createWorldEditor($('world-dialog'),{
+  map:()=>map,piece:()=>current(),save:pendingSave,
+  blank:()=>parseMap({format:'gorilla-lab-map',version:1,name:'Nouvelle carte',worldSize:48,
+    spawn:{x:0,y:.06,z:3},pieces:[makePiece({name:'Sol',x:0,y:-.2,z:0,w:28,h:.4,d:28,material:9})]}),
+  load(next){
+    loadMap(next,'Carte du projet ouverte.');
+    undoStack.length=0;$('undo').disabled=true;
+  },
+  change(edit){remember();edit();sync();},
+  suggestArrival(){
+    const part=current();
+    return part?{x:part.x,z:part.z,y:part.y+part.h/2+.06,yaw:part.yaw}:map.spawn;
+  },
+  createLink(worldLink){
+    if(map.pieces.length>=maxPieces)throw Error('Limite de pièces atteinte.');
+    const {x,y,z,yaw=0}=map.spawn,radians=T.MathUtils.degToRad(yaw);
+    addPiece(makePiece({name:worldLink.mode==='use'?'Commande de transfert':'Passage',
+      x:x-2.5*Math.sin(radians),y:y+1.05,z:z-2.5*Math.cos(radians),yaw,
+      w:1.55,h:2.1,d:.38,color:'#6accd0',solid:false,worldLink}));
+  },
+});
+
 async function startEditor(){
 if(exercise==='blackwater')map=parseMap(blackwaterLab());
 if(exercise==='poolroom')map=parseMap(poolRoom());
@@ -3092,7 +3132,8 @@ if(exercise==='validation')map=parseMap(createValidationCourse());
 if(exercise==='lunar')map=parseMap(createLunarCourse());
 if(entityDemo)map=parseMap(entityExercise());
 try {
-  const draft = await readLocalMap(draftKey);
+  if(editorParams.get('project')==='1')await worldEditor.restore(editorParams.get('card'));
+  const draft = worldEditor.active?null:await readLocalMap(draftKey);
   if (draft) {
     const saved=parseMap(draft);
     // Previously just opening the editor automatically saved the demo as a draft.

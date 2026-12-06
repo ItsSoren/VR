@@ -100,6 +100,13 @@ Les outils de transformation agissent sur la sélection. Le point de départ se 
 - Dessine la zone et les espaces à dégager sur le plan, choisis les modèles de ta bibliothèque ou ajoute une pièce de la carte. Règle le rôle des pièces, leur fréquence, leurs orientations possibles et les modules obligatoires. La graine permet de rejouer la même génération.
 - La création laisse des pièces ordinaires et sélectionnables. Rouvre un groupe pour régénérer ses pièces sans modifier le reste de la carte. **Détacher les pièces** les conserve et retire leur lien avec la recette. Chaque opération s’annule en un geste.
 
+## Disponible en R102
+
+- **Atelier des cartes → Créer → Projet et liaisons** permet de regrouper jusqu’à douze cartes et de choisir celle de départ. Le JSON du projet inclut les cartes, leurs repères et leurs liaisons.
+- Une pièce peut devenir un portail visible, un passage invisible ou une commande à utiliser. Les destinations comprennent la carte actuelle, son point de départ ou un repère avec position et orientation. Choisis un fondu ou un passage instantané. Le mode discret prépare en avance les cartes déjà chargées en mémoire et réchauffe les premières textures près de l’arrivée.
+- Les passages automatiques se réarment une fois le joueur sorti de la zone d’arrivée. Les réglages du joueur restent actifs. En solo, une option de liaison emporte les objets tenus du catalogue, hors accessoires propres à la carte.
+- Les transferts entre cartes se jouent en solo. La synchronisation d’un changement de carte pour les participants d’un salon reste à réaliser.
+
 ## Validation du flux complet
 
 - Tracer la passerelle, éditer un angle, contrôler les raccords de collision, sauvegarder et rouvrir.

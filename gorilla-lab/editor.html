@@ -402,6 +402,20 @@
   #generator-dialog button[aria-pressed=true]{background:#354f59;border-color:#76c5ba}
   @media(max-width:780px){#generator-dialog .generator-workspace{grid-template-columns:1fr}
     #generator-dialog{padding:10px}#generator-dialog footer{bottom:-10px}}
+  #world-dialog{width:min(980px,95vw);max-height:90dvh;overflow:auto;background:#202d36;color:#eef3ed;
+    border:1px solid #536a76;border-radius:8px;padding:16px}
+  #world-dialog::backdrop{background:#071019b8}
+  #world-dialog header,#world-dialog .world-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+  #world-dialog header{justify-content:space-between;margin-bottom:12px}
+  #world-dialog header h2{margin:0;font-size:18px}
+  #world-dialog .world-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:12px}
+  #world-dialog .world-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  #world-dialog label{display:block;color:#aabfcb;font-size:11px;margin:6px 0}
+  #world-dialog input,#world-dialog select{width:100%;min-width:0}
+  #world-dialog input[type=checkbox]{width:auto;min-height:0}
+  #world-dialog h3{margin:0 0 6px;font-size:14px}
+  #world-dialog footer{margin-top:8px;color:#ffd2b8}
+  @media(max-width:700px){#world-dialog .world-columns{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -763,6 +777,78 @@
       </details>
     </aside>
   </main>
+  <dialog id="world-dialog" aria-labelledby="world-title">
+    <header>
+      <h2 id="world-title">Projet et liaisons</h2>
+      <button type="button" id="world-close">Fermer</button>
+    </header>
+    <div class="world-actions">
+      <button type="button" id="world-open-project">Importer un projet</button>
+      <input type="file" id="world-project-file" accept=".json,application/json" hidden>
+    </div>
+    <div id="world-empty">
+      <p>Regroupe tes cartes dans un projet pour créer des portails et des points d’arrivée.</p>
+      <button type="button" class="primary" id="world-create">Créer un projet avec cette carte</button>
+    </div>
+    <div id="world-body" hidden>
+      <div class="world-fields">
+        <label>Nom du projet<input id="world-name" maxlength="56"></label>
+        <label>Carte de départ<select id="world-entry"></select></label>
+        <label>Carte ouverte<select id="world-cards"></select></label>
+      </div>
+      <div class="world-actions">
+        <button type="button" id="world-new-map">Ajouter une carte vierge</button>
+        <button type="button" id="world-copy-map">Dupliquer cette carte</button>
+        <button type="button" id="world-add-file">Ajouter une carte JSON</button>
+        <input type="file" id="world-map-file" accept=".json,application/json" hidden>
+        <button type="button" id="world-remove-map">Retirer cette carte du projet</button>
+        <button type="button" id="world-export">Exporter le projet</button>
+        <button type="button" id="world-play-entry">Jouer depuis la carte de départ</button>
+        <button type="button" id="world-leave">Quitter le projet</button>
+      </div>
+      <div class="world-columns">
+        <section>
+          <h3>Points d’arrivée</h3>
+          <label>Repère<select id="world-anchors"></select></label>
+          <label>Nom du repère<input id="world-anchor-name" maxlength="56"></label>
+          <div class="world-fields">
+            <label>X (m)<input id="world-x" type="number" step="any" min="-1024" max="1024"></label>
+            <label>Z (m)<input id="world-z" type="number" step="any" min="-1024" max="1024"></label>
+            <label>Altitude des pieds (m)<input id="world-y" type="number" step="any" min="-19990" max="19990"></label>
+            <label>Orientation (°)<input id="world-yaw" type="number" step="any" min="-360" max="360"></label>
+          </div>
+          <div class="world-actions">
+            <button type="button" id="world-anchor-save">Ajouter le repère</button>
+            <button type="button" id="world-anchor-remove">Retirer le repère</button>
+          </div>
+        </section>
+        <section>
+          <h3>Liaison</h3>
+          <p id="world-selection"></p>
+          <div class="world-fields">
+            <label>Carte cible<select id="world-target"></select></label>
+            <label>Arrivée<select id="world-destination"></select></label>
+            <label>Déclenchement<select id="world-mode">
+              <option value="portal">Portail visible</option>
+              <option value="discrete">Franchissement invisible</option>
+              <option value="use">Interaction avec la pièce</option>
+            </select></label>
+            <label>Transition<select id="world-transition">
+              <option value="fade">Fondu bref</option>
+              <option value="instant">Instantanée</option>
+            </select></label>
+          </div>
+          <div class="world-actions">
+            <label><input id="world-carry" type="checkbox"> Emporter les objets tenus du catalogue en changeant de carte</label>
+            <button type="button" id="world-link-save">Appliquer à la pièce</button>
+            <button type="button" id="world-link-add">Poser un volume au départ</button>
+            <button type="button" id="world-link-remove">Retirer le lien</button>
+          </div>
+        </section>
+      </div>
+    </div>
+    <footer id="world-status" role="status"></footer>
+  </dialog>
   <dialog id="generator-dialog" aria-labelledby="generator-title">
     <header><h2 id="generator-title">Générateurs de décors</h2><button type="button" id="generator-close">Fermer</button></header>
     <div class="generator-actions">

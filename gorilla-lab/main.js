@@ -1,3 +1,4 @@
+import {parseWorldProject,projectPlayKey,resolveWorldLink} from './world-project.js';
 import {oreDropAsset} from './mining.js';
 import {miningCourse} from './mining-course.js';
 import {createValidationCourse} from './validation-course.js';
@@ -53,12 +54,12 @@ import { createBodySkin } from './body-skin.js';
 import { labMirror,labSpawn } from './lab-layout.js';
 import { readLocalMap } from './map-storage.js';
 import { connectMaps } from './custom-maps.js';
-import { arenaMap, thinSurfaceCourse, sphereTestCourse, makePiece, mapMaterials, surfacePresets, storageKey, materialColors } from './map-format.js';
+import { arenaMap, thinSurfaceCourse, sphereTestCourse, makePiece, mapMaterials, surfacePresets, storageKey, materialColors,parseMap,maxMapBytes } from './map-format.js';
 import { createVrEffects, addRayProbe } from './vr-effects.js';
 import { createVrFovMask } from './vr-fov.js';
 import { addLabFixtures } from './fixtures.js';
 import { buildArena } from './arena.js';
-import { objectPhysicsStats,solve,palmContact,handContact,solveObjects,moveKinematic,colliderFor,distanceToObject,placeObject,boxCollider,playerObjectContact } from './physics.js';
+import { objectPhysicsStats,solve,palmContact,handContact,penetration,solveObjects,moveKinematic,colliderFor,distanceToObject,placeObject,boxCollider,playerObjectContact } from './physics.js';
 
 // scripts/build.mjs injects the release used in the HTML titles and JSON report.
 const labRelease=__LAB_RELEASE__;
@@ -2271,10 +2272,60 @@ for(const material of arena.materials) grade(material);
 scene.traverse(object=>{ if(object.isMesh&&![panel.mesh,wrist.mesh,cursor].includes(object))grade(object.material); });
 applyVisual();
 const mapQuery=new URLSearchParams(location.search);
+let worldProject=null,worldCard=null,worldMap=null,warmedImages=[];
+const worldFade=new T.Mesh(new T.SphereGeometry(.5,16,12),
+  new T.MeshBasicMaterial({color:'#000000',side:T.BackSide,transparent:true,opacity:0,depthTest:false,depthWrite:false,toneMapped:false,fog:false}));
+worldFade.frustumCulled=false;worldFade.renderOrder=10_000;worldFade.visible=false;
+scene.add(worldFade);
+let fadeStart=0,fadeFrom=0,fadeTo=0,fadeDuration=1;
+function animateWorldFade(from,to,duration){
+  fadeStart=performance.now();fadeFrom=from;fadeTo=to;fadeDuration=duration;
+  worldFade.material.opacity=from;worldFade.visible=from>0||to>0;
+  return new Promise(resolve=>setTimeout(resolve,duration));
+}
+function updateWorldFade(){
+  if(!worldFade.visible)return;
+  camera.getWorldPosition(worldFade.position);
+  const fraction=T.MathUtils.clamp((performance.now()-fadeStart)/fadeDuration,0,1);
+  worldFade.material.opacity=T.MathUtils.lerp(fadeFrom,fadeTo,fraction);
+  worldFade.visible=fraction<1||fadeTo>0;
+}
+function warmWorldDestinations(){
+  warmedImages=[];
+  if(!worldProject||worldMap!==maps.currentMap)return;
+  const warmed=new Set();
+  for(const piece of worldMap.pieces){
+    if(piece.worldLink?.mode!=='discrete')continue;
+    let target;
+    try{target=resolveWorldLink(worldProject,worldCard,worldMap,piece.worldLink);}
+    catch{continue;}
+    if(target.same)continue;
+    const near=target.map.pieces.slice().sort((a,b)=>
+      (a.x-target.arrival.x)**2+(a.z-target.arrival.z)**2-(b.x-target.arrival.x)**2-(b.z-target.arrival.z)**2);
+    for(const node of near){
+      const samples=[node.texture,...(node.model?.parts??[]).map(part=>part.texture)];
+      for(const src of samples){
+        if(!src||warmed.has(src)||src.length>750_000)continue;
+        warmed.add(src);
+        const image=new Image();image.src=src;image.decode().catch(()=>{});
+        warmedImages.push(image);
+        if(warmedImages.length>=8)return;
+      }
+    }
+  }
+}
 let startingMap=true;
 async function restoreStartingMap(){
   try{
-    if(mapQuery.has('map'))await maps.loadURL(mapQuery.get('map'));
+    if(mapQuery.get('project')==='1'){
+      const raw=await readLocalMap(projectPlayKey);
+      if(!raw)throw Error('Aucun projet à jouer. Lance-le depuis l’atelier des cartes.');
+      worldProject=parseWorldProject(raw,parseMap,maxMapBytes);
+      const card=worldProject.maps.find(card=>card.id===mapQuery.get('card'))??worldProject.maps.find(card=>card.id===worldProject.entry);
+      maps.loadWorldMap(card.map);
+      worldMap=maps.currentMap;worldCard=card.id;
+      maps.lockWorldLinks();warmWorldDestinations();updateWorldEditorLink();
+    }else if(mapQuery.has('map'))await maps.loadURL(mapQuery.get('map'));
     else if(mapQuery.get('exercise')==='blackwater')maps.load(blackwaterLab());
     else if(mapQuery.get('exercise')==='poolroom')maps.load(poolRoom());
     else if(mapQuery.get('exercise')==='mining')maps.load(miningCourse());
@@ -2378,6 +2429,7 @@ function notifyMapTrigger(event){
     if(!spectator.role)creatureSimulation.signal(option.value,0);
     showGameHint(option.label);
   }
+  if(event.worldLink)useWorldLink(event.worldLink);
   if(event.portal||option?.action==='portal')useMapPortal(event.portal??option.value);
   diagnostics.record('map-trigger',event);
   window.dispatchEvent(new CustomEvent('gorilla-model-trigger',{detail:event}));
@@ -2389,6 +2441,111 @@ function notifyMapTrigger(event){
   const distance=cueOffset.length();
   steps.playCue(cue.name,cue.volume,distance,cueOffset.dot(cueRight)/Math.max(.001,distance));
 }
+function updateWorldEditorLink(){
+  for(const link of document.querySelectorAll('a[href="./editor.html"]'))
+    link.href='./editor.html?project=1&card='+encodeURIComponent(worldCard);
+}
+function positionAtArrival(arrival,headAngle){
+  const destination=T.MathUtils.degToRad(arrival.yaw??0);
+  yaw=destination-(renderer.xr.isPresenting?headAngle:0);
+  pitch=0;rig.rotation.y=yaw;
+  teleportShift.copy(rig.position).negate();
+  rig.position.set(arrival.x,arrival.y,arrival.z);
+  if(renderer.xr.isPresenting){
+    trackedHeadOffset.copy(head).applyAxisAngle(up,yaw);
+    rig.position.x-=trackedHeadOffset.x;rig.position.z-=trackedHeadOffset.z;
+  }
+  teleportShift.add(rig.position);
+  for(const body of new Set([desktopActor.held,...hands.map(hand=>hand.held)].filter(Boolean))){
+    body.mesh.position.add(teleportShift);
+    body.beforePhysics?.add(teleportShift);
+    body.velocity.set(0,0,0);body.angular.set(0,0,0);
+  }
+  velocity.set(0,0,0);grounded=false;jumpBuffer=0;
+  walkingSupport.normal.set(0,0,0);walkingSupport.surface=null;
+  locomotion.reset();hasPreviousHead=false;waterFx.reset();cancelTeleport();
+  for(const hand of hands)waterHandPoints.delete(hand);
+}
+function requireClearArrival(arrival){
+  if(!settings.collisions)return;
+  const point=new T.Vector3(arrival.x,arrival.y,arrival.z),normal=new T.Vector3();
+  const height=Math.max(.9,head.y);
+  for(const [offset,radius] of [[.23,.17],[Math.max(.4,height-.34),.17],[height,.12]]){
+    point.y=arrival.y+offset;
+    for(const box of arena.boxes){
+      if(penetration(point,radius,box,normal)>.008)throw Error('Le repère d’arrivée est obstrué.');
+    }
+  }
+}
+function snapshotHeldForTransfer(){
+  const localTypes=new Set(placedModelTypes.values());
+  return [desktopActor,...hands].flatMap(actor=>{
+    const body=actor.held;
+    if(!body||body.protected||localTypes.has(body.netType))return [];
+    return [{actor,type:body.netType,relativeRotation:body.relativeRotation.clone(),rotation:body.mesh.quaternion.clone(),
+      offset:body.offset.clone(),toolHold:body.toolHold,toolDistance:body.toolDistance,gripDistance:body.gripDistance,
+      itemState:body.mesh.userData.itemState}];
+  });
+}
+function restoreHeldAfterTransfer(items){
+  for(const item of items){
+    const origin=new T.Vector3(0,1.3,-.55).applyAxisAngle(up,yaw).add(rig.position);
+    const body=spawnObject(item.type,origin,null,true);
+    if(!body)continue;
+    body.mesh.quaternion.copy(item.rotation);
+    body.offset.copy(item.offset);body.relativeRotation.copy(item.relativeRotation);
+    body.toolHold=item.toolHold;body.toolDistance=item.toolDistance;body.gripDistance=item.gripDistance;
+    if(item.itemState!=null)setItemState(body,item.itemState);
+    body.frozen=false;body.owner=item.actor;item.actor.held=body;
+  }
+}
+async function useWorldLink(link){
+  if(portalInProgress||performance.now()<portalCooldown||riddenVehicle)return;
+  const sourceMap=maps.currentMap;
+  const inProject=worldProject&&worldMap===maps.currentMap&&!spectator.role;
+  const headAngle=bodyYaw-yaw;
+  let target;
+  try{
+    if(spectator.role&&link.map!=='local')throw Error('Le changement de carte du projet se fait en solo.');
+    target=resolveWorldLink(inProject?worldProject:null,inProject?worldCard:null,maps.currentMap,link);
+  }catch(error){showGameHint(error.message);return;}
+  portalInProgress=true;
+  const fade=link.transition==='fade';
+  try{
+    if(fade)await animateWorldFade(0,1,160);
+    if(maps.currentMap!==sourceMap||(spectator.role&&!target.same))return;
+    if(!target.same){
+      const held=snapshotHeldForTransfer();
+      const snapshot={x:rig.position.x,y:rig.position.y,z:rig.position.z,yaw:T.MathUtils.radToDeg(yaw)},oldPitch=pitch;
+      try{
+        maps.loadWorldMap(target.map);
+        requireClearArrival(target.arrival);
+      }catch(error){
+        if(maps.currentMap!==sourceMap)maps.loadWorldMap(sourceMap);
+        positionAtArrival(snapshot,0);pitch=oldPitch;worldMap=maps.currentMap;
+        maps.lockWorldLinks();restoreHeldAfterTransfer(held);
+        throw error;
+      }
+      worldMap=maps.currentMap;worldCard=target.id;
+      const url=new URL(location.href);url.searchParams.set('card',worldCard);
+      history.replaceState(history.state,'',url);
+      updateWorldEditorLink();warmWorldDestinations();
+      positionAtArrival(target.arrival,headAngle);
+      if(link.carry)restoreHeldAfterTransfer(held);
+    }else{
+      requireClearArrival(target.arrival);
+      positionAtArrival(target.arrival,headAngle);
+    }
+    maps.lockWorldLinks();
+    if(link.mode!=='discrete')showGameHint(target.map.name);
+    window.dispatchEvent(new CustomEvent('gorilla-world-arrival',{detail:{card:target.id,map:target.map.name,anchor:link.anchor}}));
+  }catch(error){showGameHint('Le transfert a échoué. '+error.message);}
+  finally{
+    if(fade)await animateWorldFade(1,0,200);
+    portalInProgress=false;portalCooldown=performance.now()+350;
+  }
+}
+
 function useMapPortal(destination){
   if(spectator.role||portalInProgress||performance.now()<portalCooldown)return;
   portalInProgress=true;
@@ -2511,7 +2668,7 @@ renderer.setAnimationLoop((time,frame)=>{
   const ownsReactionDoors=!spectator.role||spectator.role==='vr';
   if(!spectating)for(const event of maps.checkTriggers(worldHead,ownsReactionDoors)){
     notifyMapTrigger(event);
-    if(event.message||event.phase==='enter')showGameHint(event.message??'Déclencheur · '+event.part);
+    if(!event.worldLink&&(event.message||event.phase==='enter'))showGameHint(event.message??'Déclencheur · '+event.part);
   }
   // En spectateur ou joueur invité, les objets reçus sont dessinés comme répliques du monde VR.
   const remoteWorld=spectating||spectator.guestActive;
@@ -2767,7 +2924,8 @@ renderer.setAnimationLoop((time,frame)=>{
       if(pcAvatar)pcAvatar.bones.head.visible=false;
     }
     try{
-      const useScreenBloom=settings.bloom&&(!mobileScreen||!settings.auto||liveLevel>=4);
+      updateWorldFade();
+      const useScreenBloom=!worldFade.visible&&settings.bloom&&(!mobileScreen||!settings.auto||liveLevel>=4);
       if(inVR||!useScreenBloom||!screenBloom.render(scene,camera,arena.bloomProfile))renderer.render(scene,camera);
     }finally{
       vrFovMask.visible=false;monkey.visible=bodyVisible;
