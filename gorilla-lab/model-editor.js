@@ -15,7 +15,8 @@ import {
 } from './model-pack.js';
 import {createBuiltinModelTemplates} from './model-assets.js';
 import {openTextureStudio} from './texture-studio.js';
-import {normalizeModelStickers,readStickerImage,stickerLimit} from './model-stickers.js';
+import {createModelPaintTool} from './model-paint-tool.js';
+import {encodeModelInk,normalizeModelStickers,previewStickerImage,readStickerSource,stickerLimit} from './model-stickers.js';
 import {createSurfaceMaterialEditor} from './surface-materials.js';
 import {openShapeStudio} from './shape-studio.js';
 import {modelFacePosition,modelGroupTransform,scaleHandleSigns} from './editor-scale.js';
@@ -110,11 +111,46 @@ const partMaterialEditor=createSurfaceMaterialEditor({
     markDirty();updateInspector();updatePreview();
   },
 });
-let pendingSticker=null,stickerIndex=0,stickerImportRequest=0;
+const paintTool=createModelPaintTool({
+  canvas,part:currentPart,mesh:()=>previews.children[partIndex],pick:pickSurface,preview:updatePreview,render,
+  controls:{panel:$('live-paint'),brush:$('paint-brush'),color:$('paint-color'),size:$('paint-size'),
+    status:$('paint-status'),done:$('paint-done')},
+  commit(active,image){
+    const {part,target,settings,sticker}=active;
+    if(currentPart()!==part)return;
+    const previous=sticker?.image??part.paint?.image??'';
+    const data=JSON.stringify(pack);
+    if(data.length+image.length-previous.length+(!sticker&&!part.paint?200:0)>modelLimits.fileBytes)
+      throw Error('La limite de taille du projet est atteinte.');
+    if(image===previous)return;
+    remember();
+    if(target==='paint')part.paint={...settings,image};
+    else sticker.image=image;
+    $('paint-clear').hidden=!part.paint;
+    markDirty();
+  },
+});
+function startPaint(target){
+  if(!renderer||rigPreview||sculptWorkspace)return;
+  cancelStickerPlacement();
+  setTool('select');
+  paintTool.start(target);
+}
+$('paint-model').onclick=()=>startPaint('paint');
+$('sticker-paint').onclick=()=>startPaint(stickerIndex);
+$('paint-clear').onclick=()=>{
+  const part=currentPart();
+  if(!part?.paint)return;
+  paintTool.stop(false);remember();
+  delete part.paint;
+  markDirty();updateInspector();updatePreview();
+};
+let pendingSticker=null,stickerSource=null,stickerIndex=0,stickerImportRequest=0;
 const stickerStatus=$('sticker-status');
 function cancelStickerPlacement(){
   stickerImportRequest++;
-  pendingSticker=null;
+  pendingSticker=stickerSource=null;
+  $('sticker-preparation').hidden=true;
   delete canvas.dataset.stickerPlacement;
   $('sticker-cancel').hidden=true;
   stickerStatus.textContent='';
@@ -134,8 +170,42 @@ function refreshStickers(part){
   $('sticker-angle').value=sticker.angle;
   $('sticker-opacity').value=Math.round(sticker.opacity*100);
 }
+const stickerPreview=$('sticker-preview');
+function updateStickerCutout(){
+  if(!stickerSource)return;
+  const key=$('sticker-remove-color').checked?$('sticker-key').value:null;
+  const tolerance=clamp(Number($('sticker-tolerance').value)||0,0,70);
+  previewStickerImage(stickerSource.canvas,stickerPreview,key,tolerance);
+}
+function armSticker(source){
+  const image=encodeModelInk(source);
+  pendingSticker={image,aspect:source.width/source.height,name:stickerSource.name,owner:modelId};
+  stickerSource=null;
+  $('sticker-preparation').hidden=true;
+  canvas.dataset.stickerPlacement='';
+  $('sticker-cancel').hidden=false;
+  setTool('select');
+  stickerStatus.textContent='Clique sur la face qui doit recevoir l’image.';
+}
 $('sticker-remove-color').onchange=event=>{
   $('sticker-key-options').hidden=!event.target.checked;
+  updateStickerCutout();
+};
+for(const id of ['sticker-key','sticker-tolerance'])$(id).oninput=updateStickerCutout;
+stickerPreview.onclick=event=>{
+  if(!stickerSource||!$('sticker-remove-color').checked)return;
+  const rect=stickerPreview.getBoundingClientRect();
+  const x=clamp(Math.floor((event.clientX-rect.left)*stickerPreview.width/rect.width),0,stickerPreview.width-1);
+  const y=clamp(Math.floor((event.clientY-rect.top)*stickerPreview.height/rect.height),0,stickerPreview.height-1);
+  const pixel=stickerSource.canvas.getContext('2d').getImageData(x,y,1,1).data;
+  if(!pixel[3])return;
+  $('sticker-key').value='#'+Array.from(pixel.slice(0,3),channel=>channel.toString(16).padStart(2,'0')).join('');
+  updateStickerCutout();
+};
+$('sticker-arm').onclick=()=>{
+  if(!stickerSource||stickerSource.owner!==modelId){cancelStickerPlacement();return;}
+  try{armSticker(stickerPreview);}
+  catch(error){stickerStatus.textContent=error.message;}
 };
 $('sticker-import').onclick=()=>$('sticker-file').click();
 $('sticker-cancel').onclick=cancelStickerPlacement;
@@ -143,24 +213,25 @@ $('sticker-file').onchange=async event=>{
   const file=event.target.files?.[0];
   event.target.value='';
   if(!file)return;
+  paintTool.stop();
   cancelStickerPlacement();
   const request=stickerImportRequest,owner=modelId;
   stickerStatus.textContent='Préparation de l’image…';
   try{
-    const key=$('sticker-remove-color').checked?$('sticker-key').value:null;
-    const tolerance=clamp(Number($('sticker-tolerance').value)||0,0,70);
-    const image=await readStickerImage(file,key,tolerance);
+    const source=await readStickerSource(file);
     if(request!==stickerImportRequest||modelId!==owner)return;
-    pendingSticker={...image,name:file.name.replace(/\.[^.]+$/,''),owner};
-    canvas.dataset.stickerPlacement='';
+    stickerSource={canvas:source,name:file.name.replace(/\.[^.]+$/,''),owner};
+    if(!$('sticker-remove-color').checked){armSticker(source);return;}
+    $('sticker-preparation').hidden=false;
     $('sticker-cancel').hidden=false;
-    setTool('select');
-    stickerStatus.textContent='Clique sur la face qui doit recevoir l’image.';
+    updateStickerCutout();
+    stickerStatus.textContent='Clique sur l’image pour prélever la couleur à retirer.';
   }catch(error){
     if(request===stickerImportRequest)stickerStatus.textContent=error.message||'Cette image ne peut pas être ouverte.';
   }
 };
 $('sticker-list').onchange=event=>{
+  paintTool.stop();
   stickerIndex=Number(event.target.value);
   refreshStickers(currentPart());
 };
@@ -185,7 +256,7 @@ for(const [id,direction] of [['sticker-back',-1],['sticker-forward',1]]){
     const part=currentPart(),stickers=part?.stickers;
     const destination=stickerIndex+direction;
     if(!stickers?.[destination])return;
-    remember();
+    paintTool.stop();remember();
     [stickers[stickerIndex],stickers[destination]]=[stickers[destination],stickers[stickerIndex]];
     stickerIndex=destination;
     markDirty();refreshStickers(part);updatePreview();
@@ -194,13 +265,13 @@ for(const [id,direction] of [['sticker-back',-1],['sticker-forward',1]]){
 $('sticker-delete').onclick=()=>{
   const part=currentPart();
   if(!part?.stickers?.[stickerIndex])return;
-  remember();
+  paintTool.stop();remember();
   part.stickers.splice(stickerIndex,1);
   if(!part.stickers.length)delete part.stickers;
   markDirty();refreshStickers(part);updatePreview();
 };
 document.addEventListener('keydown',event=>{
-  if(event.key==='Escape'&&pendingSticker)cancelStickerPlacement();
+  if(event.key==='Escape'&&(pendingSticker||stickerSource))cancelStickerPlacement();
 });
 const selectedIndices=()=>multi.size?[...multi]:currentPart()?[partIndex]:[];
 const selectedMeshes=()=>selectedIndices().map(i=>previews.children[i]).filter(Boolean);
@@ -298,6 +369,7 @@ function updateHistoryButtons(){
   $('redo-action').disabled=!redoStack.length;
 }
 function restore(saved){
+  paintTool.stop(false);
   Object.assign(pack,structuredClone(saved.data));
   modelId=saved.modelId;
   partIndex=saved.partIndex;multi=new Set(saved.multi??[]);
@@ -418,6 +490,8 @@ function updateInspector(){
   $('part-surface-material').hidden=!part;
   partMaterialEditor.refresh();
   refreshStickers(part);
+  $('paint-model').disabled=!part||part.zone==='trigger';
+  $('paint-clear').hidden=!part?.paint;
   $('part-empty').hidden=!!part||['settings','collision','publish','avatar','animation'].includes($('model-inspector').dataset.tab);
   if(model){
     if(document.activeElement!==$('model-name'))$('model-name').value=model.name;
@@ -472,7 +546,8 @@ function updateInspector(){
   updateBooleanInspector();
   $('part-paint').disabled=!part;
   $('part-texture-clear').disabled=!part?.texture;
-  $('part-texture-status').textContent=part?.texture?'Texture peinte appliquée à cette pièce.':'Aucune texture personnalisée.';
+  $('part-texture-import').disabled=!part;
+  $('part-texture-status').textContent=part?.texture?'Texture personnalisée appliquée.':'Motif du matériau.';
   $('center-part').disabled=!part;
   $('delete-part').disabled=!part;
   $('viewport-title').textContent=model
@@ -568,7 +643,7 @@ function setHitboxMode(mode){
   if(mode==='box')setTool('scale');else setTool('select');
 }
 function setPanel(tab){
-  if(tab!=='appearance')cancelStickerPlacement();
+  if(tab!=='appearance'){cancelStickerPlacement();paintTool.stop();}
   if(tab!=='collision'&&hitboxEditing){
     hitboxEditing=false;
     setTool('select');
@@ -1095,9 +1170,11 @@ for(const [key,settings] of Object.entries(limits)){
 }
 
 function partMesh(part){
+  const live=paintTool.active?.part===part?paintTool.active:null;
   const source={...part,position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]};
-  const ownMaterial=modelPartOwnMaterial(part);
-  const partMaterial=ownMaterial?createModelPartMaterial(source):material;
+  if(live?.target==='paint')source.paint=live.settings;
+  const ownMaterial=modelPartOwnMaterial(source);
+  const partMaterial=ownMaterial?createModelPartMaterial(source,live):material;
   if(part.surfaceMaterial){
     if(!materialPreviewEnvironment){
       const room=new RoomEnvironment();
@@ -1214,6 +1291,7 @@ function updateReferencePreview(){
   });
 }
 function updatePreview(frame=false){
+  if(paintTool.active?.part&&paintTool.active.part!==currentPart())paintTool.stop(false);
   gizmo?.detach();
   for(const mesh of [...previews.children]){
     previews.remove(mesh);ghostPreview.set(mesh,false);mesh.geometry.dispose();
@@ -1249,7 +1327,7 @@ function refreshModel(){
   updateParts();updateInspector();updatePreview(true);updateHistoryButtons();
 }
 function selectPart(index,extend=false){
-  if(index!==partIndex)stopHingePreview();
+  if(index!==partIndex){stopHingePreview();paintTool.stop();}
   const parts=currentModel()?.parts,part=parts?.[index];
   if(!part)return;
   const indices=part.group?parts.flatMap((entry,i)=>entry.group===part.group?[i]:[]):[index];
@@ -1302,6 +1380,7 @@ function changeMask(slot){
   updateParts();updatePreview();
 }
 function setTool(tool){
+  if(tool!=='select')paintTool.stop();
   if(hitboxEditing&&!['translate','scale','rotate'].includes(tool))hitboxEditing=false;
   viewMode=tool;
   for(const button of document.querySelectorAll('.rail-btn[data-tool]'))
@@ -1392,7 +1471,7 @@ const menu=$('part-context');
 function closeMenu(){menu.hidden=true;}
 canvas.addEventListener('contextmenu',event=>{
   event.preventDefault();
-  if(sculptWorkspace||!rightStart||Math.hypot(event.clientX-rightStart.x,event.clientY-rightStart.y)>6)return;
+  if(sculptWorkspace||paintTool.active||!rightStart||Math.hypot(event.clientX-rightStart.x,event.clientY-rightStart.y)>6)return;
   const index=pick(event);
   if(index<0)return closeMenu();
   if(!selectedIndices().includes(index))selectPart(index);
@@ -2037,6 +2116,22 @@ $('add-part').onclick=()=>addPart();
 for(const button of document.querySelectorAll('[data-shape]')){
   button.onclick=()=>{$('new-shape').value=button.dataset.shape;addPart(button.dataset.shape);};
 }
+$('part-texture-import').onclick=()=>$('part-texture-file').click();
+$('part-texture-file').onchange=async event=>{
+  const part=currentPart(),file=event.target.files?.[0];
+  event.target.value='';
+  if(!part||!file)return;
+  try{
+    const source=await readStickerSource(file);
+    if(part!==currentPart())return;
+    const texture=encodeModelInk(source,modelLimits.textureBytes);
+    if(JSON.stringify(pack).length+texture.length-(part.texture?.length??0)>modelLimits.fileBytes)
+      throw Error('La limite de taille du projet est atteinte.');
+    remember();
+    part.texture=texture;
+    markDirty();updateInspector();updatePreview();
+  }catch(error){status(error.message||'Cette texture ne peut pas être ouverte.',true);}
+};
 $('part-paint').onclick=()=>{
   const part=currentPart();
   if(!part)return;
@@ -2118,7 +2213,7 @@ for(const button of menu.querySelectorAll('button')){
 window.addEventListener('keydown',event=>{
   if(sculptWorkspace)return;
   const editing=event.target.closest?.('input,select,textarea,[contenteditable]');
-  if(event.key==='Escape'){closeMenu();if(!editing&&!gizmo?.dragging)setTool('select');return;}
+  if(event.key==='Escape'){closeMenu();paintTool.stop();if(!editing&&!gizmo?.dragging)setTool('select');return;}
   if(gizmo?.dragging)return;
   const modifier=event.ctrlKey||event.metaKey;
   if(modifier&&!editing){

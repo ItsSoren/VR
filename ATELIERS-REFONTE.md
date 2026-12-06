@@ -88,7 +88,11 @@ Les outils de transformation agissent sur la sélection. Le point de départ se 
 
 - Dans **Texturer → Stickers**, importe un PNG, un WebP ou un JPEG, puis clique sur une face visible. L’alpha est conservé. Pour un fond uni, sélectionne sa couleur et règle la tolérance avant l’import.
 - Chaque pièce peut recevoir jusqu’à quatre stickers. Tu peux modifier leur largeur, leur angle et leur opacité, changer leur ordre ou les retirer. Ils suivent les transformations de la pièce et sont conservés dans le JSON du modèle et de la carte.
-- La peinture directe et la refonte de l’aperçu des textures restent dans le lot 5.
+## Disponible en R100.1
+
+- **Peindre en 3D** ajoute un calque sur la pièce qui conserve le matériau et les textures de base. La gomme enlève l’encre et un geste correspond à une annulation. **Retoucher en 3D** applique ces outils à l’image du sticker sélectionné.
+- **Texture de base** permet d’importer une image et de régler sa projection, sa répétition et son angle dans la vue du modèle. La retouche d’image en 2D et les décalages restent accessibles dans les réglages avancés.
+- Le détourage d’un sticker affiche la transparence avant la pose. Clique dans l’image pour prélever la couleur à retirer, puis ajuste la tolérance.
 
 ## Validation du flux complet
 
