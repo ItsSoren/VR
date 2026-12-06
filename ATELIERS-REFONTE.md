@@ -37,6 +37,13 @@ Les outils de transformation agissent sur la sélection. Le point de départ se 
 - Garder l’import des textures et normal maps. Partager le rendu entre aperçu, jeu et ateliers. Embarquer les matériaux utilisés dans le fichier de carte. Reprendre les anciens indices de matériau à l’import.
 - Vérifier les différences avec une lumière rasante et comparer la même pièce dans l’atelier et en jeu.
 
+## Disponible en R97
+
+- Le plan et la coupe 3D servent à lire la scène. Les commandes de visibilité des ateliers masquent ou isolent les éléments dans l’aperçu.
+- L’outil **Esquisse** propose **Extrusion**, **Révolution** et **Balayage**. Pour le balayage, dessine le **Profil**, puis le **Trajet** dans le plan X/Z. Le profil reste vertical le long du trajet. Réouvre l’esquisse pour retoucher les deux tracés.
+- Les structures statiques balayées avec collision automatique utilisent des volumes par segment. Cela laisse de l’espace à l’intérieur des virages. Un profil concave peut être simplifié par ces volumes, et les objets saisissables conservent leur collision de modèle.
+- Le mélange de solides et le retrait de matière sont les prochaines opérations de géométrie à intégrer. Les matériaux réutilisables restent dans le lot dédié.
+
 ## Validation du flux complet
 
 - Tracer la passerelle, éditer un angle, contrôler les raccords de collision, sauvegarder et rouvrir.

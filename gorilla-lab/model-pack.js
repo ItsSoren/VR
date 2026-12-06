@@ -6,7 +6,7 @@ import * as T from 'three';
 import {applyModelEffect,normalizeModelEffect} from './model-effect.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
-import {normalizeSketch,createSketchGeometry} from './custom-shape.js';
+import {normalizeSketch,createSketchGeometry,createSweepCollisionGeometries} from './custom-shape.js';
 import {getBuiltinAsset,isBuiltinAsset,isRetiredArenaAsset,isRetiredArenaModel} from './model-assets.js';
 
 const actionIdPattern=/^[a-z0-9-]{1,40}$/i;
@@ -521,6 +521,28 @@ export function modelCollisionGeometry(model,mapDimensions=null){
   geometry.translate(offset.x,offset.y,offset.z);geometry.computeBoundingBox();return geometry;
 }
 
+// A curved static structure should not fill the entire space inside the bend.
+export function modelSweepCollisions(model,dimensions){
+  if(model.kind!=='structure'||model.hitbox?.mode==='custom'||model.hitbox?.mode==='box'||
+      model.parts.some(part=>part.zone==='trigger')||
+      !model.parts.some(part=>part.shape==='custom'&&part.profile?.mode==='sweep'))return null;
+  const bounds=modelBounds(model),center=bounds.getCenter(new T.Vector3());
+  const ratio=dimensions.clone().divide(bounds.getSize(new T.Vector3()).max(new T.Vector3(1e-5,1e-5,1e-5)));
+  return model.parts.filter(part=>part.zone!=='pass').flatMap(part=>{
+    if(part.shape!=='custom'||part.profile?.mode!=='sweep'){
+      const source=createModelPartGeometry(part);
+      const points=sampleHullPoints(source,16);
+      source.dispose();
+      if(points.length<4)return [];
+      return [new ConvexGeometry(points).translate(-center.x,-center.y,-center.z).scale(ratio.x,ratio.y,ratio.z)];
+    }
+    const angles=part.rotation.map(T.MathUtils.degToRad);
+    return createSweepCollisionGeometries(part.profile).map(geometry=>geometry.scale(...part.scale)
+      .rotateX(angles[0]).rotateY(angles[1]).rotateZ(angles[2])
+      .translate(part.position[0]-center.x,part.position[1]-center.y,part.position[2]-center.z)
+      .scale(ratio.x,ratio.y,ratio.z));
+  });
+}
 export function modelCollisionZones(model,mapDimensions=null){
   if(!model.partCollisions||model.kind!=='structure')return null;
   if(model.properties?.collidable===false)return [];

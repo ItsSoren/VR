@@ -2,7 +2,7 @@ import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {
   sketchPresets,startingSketch,normalizeSketch,sketchOutline,
-  validateSketch,createSketchGeometry,maxProfilePoints
+  validateSketch,createSketchGeometry,maxProfilePoints,maxSweepPoints
 } from './custom-shape.js';
 
 // Small 2D sketch workshop: draw a silhouette, edit its vertices and get a
@@ -86,7 +86,11 @@ export function openShapeStudio({initial=startingSketch(),name='Forme libre',onA
     <button data-act="close">✕</button></div></header>
     <div class="sketch-body">
       <section class="sketch-panel">
-        <h3>01 / CONTOUR À LA SOURIS</h3>
+        <h3 data-sketch-heading>Contour</h3>
+        <div class="sketch-tools" data-sketch-pages hidden>
+          <button type="button" data-sketch-page="profile" aria-pressed="true">Profil</button>
+          <button type="button" data-sketch-page="path" aria-pressed="false">Trajet</button>
+        </div>
         <div class="sketch-tools">
         <button data-tool="move" aria-pressed="true">Déplacer</button>
         <button data-tool="add" aria-pressed="false">+ Point</button>
@@ -103,13 +107,14 @@ export function openShapeStudio({initial=startingSketch(),name='Forme libre',onA
       <section class="sketch-options">
         <strong>TYPE DE FORME</strong>
         <label>Construction<select data-field="mode"><option value="extrude">Contour → Extrusion</option>
-          <option value="lathe">Profil → Révolution 360°</option></select></label>
+          <option value="lathe">Profil → Révolution 360°</option><option value="sweep">Balayage d’un profil</option></select></label>
         <label>Commencer avec<select data-field="preset">
           <option value="">Forme en cours</option>
           <option value="shield">Bouclier symétrique</option>
           <option value="panel">Plaque rectangulaire</option>
           <option value="angle">Équerre / forme en L</option>
           <option value="arch">Contour arrondi</option>
+          <option value="sweep">Profil sur trajet courbe</option>
           <option value="bottle">Bouteille / vase</option>
           <option value="bowl">Bol / récipient</option>
         </select></label>
@@ -117,7 +122,7 @@ export function openShapeStudio({initial=startingSketch(),name='Forme libre',onA
         <strong>VOLUME ET FINITION</strong>
         <label data-depth>Profondeur d’extrusion (m)<input data-field="depth" type="range" min=".025" max="1.5" step=".025"></label>
         <label data-bevel>Arrondir les arêtes<input data-field="bevel" type="range" min="0" max=".15" step=".005"></label>
-        <label data-segments>Segments de révolution<input data-field="segments" type="number" min="3" max="128" step="1"></label>
+        <label data-segments><span data-segment-label>Segments de révolution</span><input data-field="segments" type="number" min="3" max="128" step="1"></label>
         <output data-triangles aria-live="polite"></output>
         <strong>PRÉCISION</strong>
         <label class="sketch-check"><input data-field="snap" type="checkbox" checked> Grille aimantée</label>
@@ -127,7 +132,7 @@ export function openShapeStudio({initial=startingSketch(),name='Forme libre',onA
         <div class="sketch-error" data-error></div>
       </section>
     </div>
-    <footer><span>Contour modifiable · profondeur / arrondi / tour · enregistré dans le modèle</span>
+    <footer><span>Le profil et le trajet restent modifiables dans le modèle.</span>
     <div class="sketch-actions"><button data-act="cancel">Annuler</button>
     <button class="sketch-apply" data-act="apply">Utiliser cette forme</button></div></footer>
   </section>`;
@@ -135,7 +140,11 @@ export function openShapeStudio({initial=startingSketch(),name='Forme libre',onA
   const $=query=>shell.querySelector(query);
   $('#sketch-title').textContent='Façonner · '+name;
   let sketch=normalizeSketch(initial),selected=0,tool='move',dragging=false,dragId=null;
-  let touched=false,renderer=null,orbit=null,previewMesh=null;
+  let touched=false,renderer=null,orbit=null,previewMesh=null,page='profile';
+  const editingPath=()=>page==='path'&&sketch.mode==='sweep';
+  const editPoints=()=>editingPath()?sketch.path:sketch.points;
+  const minPoints=()=>editingPath()?2:3;
+  const maxPoints=()=>editingPath()?maxSweepPoints:maxProfilePoints;
   const undoStack=[],redoStack=[],width=600,center=width/2,ppu=width/2.75;
   const canvas=$('#sketch-2d'),ctx=canvas.getContext('2d');
   const scene=new T.Scene(),camera=new T.PerspectiveCamera(44,1,.01,30);
@@ -171,8 +180,8 @@ export function openShapeStudio({initial=startingSketch(),name='Forme libre',onA
     const r=canvas.getBoundingClientRect();
     let x=((event.clientX-r.left)/r.width*width-center)/ppu;
     let y=(center-(event.clientY-r.top)/r.height*width)/ppu;
-    if(sketch.mode==='lathe')x=Math.max(0,x);
-    if(sketch.symmetric)x=Math.min(0,x);
+    if(!editingPath()&&sketch.mode==='lathe')x=Math.max(0,x);
+    if(!editingPath()&&sketch.symmetric)x=Math.min(0,x);
     if($('[data-field=snap]').checked&&!event.altKey){
       const step=Number($('[data-field=step]').value)||.05;
       x=Math.round(x/step)*step;y=Math.round(y/step)*step;
@@ -182,15 +191,15 @@ export function openShapeStudio({initial=startingSketch(),name='Forme libre',onA
   function nearest(p){
     const max=16/ppu;
     let best=-1,d=max;
-    sketch.points.forEach((point,i)=>{
+    editPoints().forEach((point,i)=>{
       const next=dist(p,point);
       if(next<d){best=i;d=next;}
     });
     return best;
   }
   function nearEdge(p){
-    const points=sketch.points;
-    const closed=sketch.mode==='extrude'&&!sketch.symmetric;
+    const points=editPoints();
+    const closed=!editingPath()&&sketch.mode!=='lathe'&&!sketch.symmetric;
     const edges=closed?points.length:points.length-1;
     let index=-1,d=16/ppu;
     for(let i=0;i<edges;i++){
@@ -208,7 +217,7 @@ export function openShapeStudio({initial=startingSketch(),name='Forme libre',onA
   function history(from,to){
     if(!from.length)return;
     to.push(clone(sketch));sketch=from.pop();
-    selected=clamp(selected,0,sketch.points.length-1);
+    selected=clamp(selected,0,editPoints().length-1);
     touched=true;sync();draw();
     $('[data-act=undo]').disabled=!undoStack.length;
     $('[data-act=redo]').disabled=!redoStack.length;
@@ -224,7 +233,7 @@ export function openShapeStudio({initial=startingSketch(),name='Forme libre',onA
       ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,width);ctx.stroke();
       ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(width,y);ctx.stroke();
     }
-    const outline=sketch.mode==='extrude'?sketchOutline(sketch):sketch.points;
+    const outline=editingPath()?sketch.path:sketch.mode==='lathe'?sketch.points:sketchOutline(sketch);
     const trace=(points,fill)=>{
       if(!points.length)return;
       ctx.beginPath();
@@ -232,15 +241,17 @@ export function openShapeStudio({initial=startingSketch(),name='Forme libre',onA
       points.slice(1).forEach(point=>ctx.lineTo(...toPx(point)));
       if(fill)ctx.closePath();
     };
-    if(sketch.mode==='extrude'){
+    if(!editingPath()&&sketch.mode!=='lathe'){
       trace(outline,true);ctx.fillStyle='#65b9c733';ctx.fill();
       ctx.strokeStyle='#8fdce2';ctx.lineWidth=3;ctx.stroke();
     }else{
       trace(outline,false);ctx.strokeStyle='#8fdce2';ctx.lineWidth=3;ctx.stroke();
-      ctx.strokeStyle='#d3a261aa';ctx.setLineDash([8,6]);ctx.beginPath();
-      ctx.moveTo(center,30);ctx.lineTo(center,width-30);ctx.stroke();ctx.setLineDash([]);
+      if(!editingPath()){
+        ctx.strokeStyle='#d3a261aa';ctx.setLineDash([8,6]);ctx.beginPath();
+        ctx.moveTo(center,30);ctx.lineTo(center,width-30);ctx.stroke();ctx.setLineDash([]);
+      }
     }
-    if(sketch.symmetric){
+    if(!editingPath()&&sketch.symmetric){
       ctx.lineWidth=2;ctx.setLineDash([5,4]);ctx.strokeStyle='#daa96e99';
       ctx.beginPath();ctx.moveTo(center,10);ctx.lineTo(center,width-10);ctx.stroke();
       ctx.setLineDash([]);
@@ -274,29 +285,38 @@ export function openShapeStudio({initial=startingSketch(),name='Forme libre',onA
     pending=true;requestAnimationFrame(()=>{pending=false;if(shell.isConnected)updatePreview();});
   }
   function sync(){
+    if(sketch.mode!=='sweep')page='profile';
+    $('[data-sketch-pages]').hidden=sketch.mode!=='sweep';
+    $('[data-sketch-heading]').textContent=editingPath()?'Trajet au sol (X / Z)':'Contour du profil';
+    for(const button of shell.querySelectorAll('[data-sketch-page]'))
+      button.setAttribute('aria-pressed',String(button.dataset.sketchPage===page));
     $('[data-field=mode]').value=sketch.mode;
     $('[data-field=symmetric]').checked=sketch.symmetric;
     $('[data-field=symmetric]').disabled=sketch.mode==='lathe';
     $('[data-field=depth]').value=sketch.depth;
     $('[data-field=bevel]').value=sketch.bevel;
     $('[data-field=segments]').value=sketch.segments;
-    $('[data-depth]').hidden=sketch.mode==='lathe';
-    $('[data-bevel]').hidden=sketch.mode==='lathe';
-    $('[data-segments]').hidden=sketch.mode!=='lathe';
+    $('[data-depth]').hidden=$('[data-bevel]').hidden=sketch.mode!=='extrude';
+    $('[data-segments]').hidden=sketch.mode==='extrude';
+    $('[data-segment-label]').textContent=sketch.mode==='sweep'?'Segments du trajet':'Segments de révolution';
+    $('[data-field=segments]').max=sketch.mode==='sweep'?48:128;
   }
   function changeMode(mode){
     remember();
-    sketch=normalizeSketch(mode==='lathe'?sketchPresets.bottle:sketchPresets.shield);
+    if(mode==='lathe')sketch=normalizeSketch(sketchPresets.bottle);
+    else if(mode==='sweep')sketch=normalizeSketch(sketch.mode==='lathe'?sketchPresets.sweep:{...sketch,mode});
+    else sketch=normalizeSketch(sketch.mode==='lathe'?sketchPresets.shield:{...sketch,mode});
+    page='profile';
     selected=0;sync();draw();schedulePreview();
   }
   function changePreset(key){
     if(!sketchPresets[key])return;
     remember();sketch=normalizeSketch(sketchPresets[key]);
-    selected=0;sync();draw();schedulePreview();
+    page='profile';selected=0;sync();draw();schedulePreview();
   }
   function movePoint(point){
     if(selected<0)return;
-    sketch.points[selected]=point;
+    editPoints()[selected]=point;
     draw();schedulePreview();
   }
   canvas.addEventListener('pointerdown',event=>{
@@ -304,15 +324,15 @@ export function openShapeStudio({initial=startingSketch(),name='Forme libre',onA
     event.preventDefault();
     const p=fromPointer(event),index=nearest(p);
     if(tool==='remove'){
-      if(index>=0&&sketch.points.length>3){remember();sketch.points.splice(index,1);
-        selected=clamp(index,0,sketch.points.length-1);draw();schedulePreview();}
+      if(index>=0&&editPoints().length>minPoints()){remember();editPoints().splice(index,1);
+        selected=clamp(index,0,editPoints().length-1);draw();schedulePreview();}
       return;
     }
-    if(tool==='add'&&sketch.points.length<maxProfilePoints){
+    if(tool==='add'&&editPoints().length<maxPoints()){
       remember();
       const edge=nearEdge(p);
-      selected=edge<0?sketch.points.length:edge+1;
-      sketch.points.splice(selected,0,p);
+      selected=edge<0?editPoints().length:edge+1;
+      editPoints().splice(selected,0,p);
       draw();schedulePreview();return;
     }
     if(index<0)return;
@@ -330,17 +350,17 @@ export function openShapeStudio({initial=startingSketch(),name='Forme libre',onA
   };
   canvas.addEventListener('pointerup',finish);canvas.addEventListener('pointercancel',finish);
   canvas.addEventListener('dblclick',event=>{
-    if(sketch.points.length>=maxProfilePoints)return;
+    if(editPoints().length>=maxPoints())return;
     const point=fromPointer(event),edge=nearEdge(point);
     if(edge<0)return;
-    remember();selected=edge+1;sketch.points.splice(selected,0,point);
+    remember();selected=edge+1;editPoints().splice(selected,0,point);
     draw();schedulePreview();
   });
   canvas.addEventListener('contextmenu',event=>{
     event.preventDefault();
     const i=nearest(fromPointer(event));
-    if(i<0||sketch.points.length<=3)return;
-    remember();sketch.points.splice(i,1);selected=clamp(i,0,sketch.points.length-1);
+    if(i<0||editPoints().length<=minPoints())return;
+    remember();editPoints().splice(i,1);selected=clamp(i,0,editPoints().length-1);
     draw();schedulePreview();
   });
   for(const button of shell.querySelectorAll('[data-tool]')){
@@ -348,6 +368,9 @@ export function openShapeStudio({initial=startingSketch(),name='Forme libre',onA
       tool=button.dataset.tool;
       shell.querySelectorAll('[data-tool]').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
     };
+  }
+  for(const button of shell.querySelectorAll('[data-sketch-page]')){
+    button.onclick=()=>{page=button.dataset.sketchPage;selected=0;sync();draw();};
   }
   $('[data-field=mode]').onchange=e=>changeMode(e.target.value);
   $('[data-field=preset]').onchange=e=>{changePreset(e.target.value);e.target.value='';};
@@ -382,7 +405,7 @@ export function openShapeStudio({initial=startingSketch(),name='Forme libre',onA
   $('[data-field=step]').onchange=draw;
   $('[data-field=snap]').onchange=draw;
   $('[data-act=reset]').onclick=()=>{
-    const key=sketch.mode==='lathe'?'bottle':'shield';changePreset(key);
+    const key=sketch.mode==='lathe'?'bottle':sketch.mode==='sweep'?'sweep':'shield';changePreset(key);
   };
   $('[data-act=undo]').onclick=()=>history(undoStack,redoStack);
   $('[data-act=redo]').onclick=()=>history(redoStack,undoStack);
@@ -396,6 +419,7 @@ export function openShapeStudio({initial=startingSketch(),name='Forme libre',onA
     shell.remove();
   };
   const keys=e=>{
+    e.stopImmediatePropagation();
     if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();close(false);return;}
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){
       e.preventDefault();e.stopImmediatePropagation();
@@ -404,8 +428,8 @@ export function openShapeStudio({initial=startingSketch(),name='Forme libre',onA
     }
     if(e.target.closest('input,select,button'))return;
     if(e.key==='Delete'||e.key==='Backspace'){
-      if(sketch.points.length>3){remember();sketch.points.splice(selected,1);
-        selected=clamp(selected,0,sketch.points.length-1);draw();schedulePreview();}
+      if(editPoints().length>minPoints()){remember();editPoints().splice(selected,1);
+        selected=clamp(selected,0,editPoints().length-1);draw();schedulePreview();}
       e.preventDefault();e.stopImmediatePropagation();
     }
   };

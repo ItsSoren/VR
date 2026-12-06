@@ -17,7 +17,7 @@ import {tiledBox,transformUVs,decorPrimitiveGeometry,rampGeometry} from './textu
 import {terrainGeometry,updateTerrainGeometry,reducedTerrainGeometry,applyTerrainProjection,terrainCollider,terrainVegetation,terrainInstanceBoxes,disposeVegetation,sculptTerrain,normalizeTerrain,resizeTerrain} from './terrain-edit.js';
 import {applyMechanism} from './model-hinge.js';
 import {boxCollider,colliderFor} from './physics.js';
-import {createModelUnitGeometry,createModelMaterial,modelCollisionZones,modelCollisionGeometry,disposeModelMaterial,createMapModelPartGeometry,createModelPartMaterial,modelPartForTextureScale,modelBounds} from './model-pack.js';
+import {createModelUnitGeometry,createModelMaterial,modelCollisionZones,modelSweepCollisions,modelCollisionGeometry,disposeModelMaterial,createMapModelPartGeometry,createModelPartMaterial,modelPartForTextureScale,modelBounds} from './model-pack.js';
 import {mapCode,maxSyncedHinges} from './cloud-link.js';
 import {parseMap,makePiece,snapPlacement,maxPieces,maxMapBytes,storageKey,downloadMap} from './map-format.js';
 
@@ -391,6 +391,20 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
       mesh.userData.mapIndex=index;
       if(piece.model.kind==='prop')mesh.visible=false; // Dynamic prop is spawned by the object physics system.
       group.add(mesh);
+      const sweepHulls=piece.solid?modelSweepCollisions(piece.model,dimensions):null;
+      if(sweepHulls){
+        const colliders=sweepHulls.map(hull=>{
+          hull.computeBoundingBox();
+          const center=hull.boundingBox.getCenter(new T.Vector3()),half=hull.boundingBox.getSize(new T.Vector3()).multiplyScalar(.5);
+          hull.translate(-center.x,-center.y,-center.z);
+          const shape=colliderFor(hull);
+          hull.dispose();
+          return {mesh,position:center.applyQuaternion(mesh.quaternion).add(mesh.position),quaternion:mesh.quaternion,half,
+            min:half.clone().negate(),shape,radius:shape.radius,friction:piece.grip,gravity:piece.gravity,bounce:piece.bounce,
+            zone:true,type:piece.material};
+        });
+        return {mesh,colliders,custom:true,model:true};
+      }
       const zones=modelCollisionZones(piece.model,dimensions);
       if(zones){
         const colliders=[];

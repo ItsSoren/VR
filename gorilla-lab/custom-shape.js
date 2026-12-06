@@ -1,10 +1,14 @@
 import * as T from 'three';
+import {ConvexGeometry} from 'three/addons/geometries/ConvexGeometry.js';
 
 // A Gorilla profile is a small editable 2D sketch. It generates watertight
 // extrusions or revolution solids, and is carried inside the model JSON.
 export const maxProfilePoints=48;
+export const maxSweepPoints=16;
 export const minLatheSegments=3,maxLatheSegments=128;
 export const sketchPresets=Object.freeze({
+  sweep:{mode:'sweep',symmetric:false,points:[[-.16,-.10],[.16,-.10],[.16,.10],[-.16,.10]],
+    path:[[0,-1.2],[0,-.55],[.55,.1],[.55,1.2]],segments:24},
   shield:{mode:'extrude',symmetric:true,points:[[0,-.52],[-.35,-.35],[-.49,.13],[-.37,.45],[0,.55]],depth:.3,bevel:.025,segments:32},
   panel:{mode:'extrude',symmetric:false,points:[[-.5,-.5],[.5,-.5],[.5,.5],[-.5,.5]],depth:.22,bevel:.012,segments:32},
   angle:{mode:'extrude',symmetric:false,points:[[-.5,-.5],[.5,-.5],[.5,-.2],[-.18,-.2],[-.18,.5],[-.5,.5]],depth:.35,bevel:.008,segments:32},
@@ -18,8 +22,8 @@ const num=(value,def,min,max)=>Number.isFinite(value)?clamp(value,min,max):def;
 
 export function normalizeSketch(input){
   const base=input?.mode==='lathe'?sketchPresets.bottle:fallback();
-  const mode=input?.mode==='lathe'?'lathe':'extrude';
-  const symmetric=mode==='extrude'&&input?.symmetric===true;
+  const mode=input?.mode==='lathe'?'lathe':input?.mode==='sweep'?'sweep':'extrude';
+  const symmetric=mode!=='lathe'&&input?.symmetric===true;
   let points=Array.isArray(input?.points)&&input.points.length>=3&&input.points.length<=maxProfilePoints
     ?input.points.map(point=>[num(point?.[0],0,-1.5,1.5),num(point?.[1],0,-1.5,1.5)])
     :structuredClone(base.points);
@@ -28,12 +32,17 @@ export function normalizeSketch(input){
   const result={
     mode,symmetric,points,depth:num(input?.depth,base.depth,.025,1.5),
     bevel:num(input?.bevel,base.bevel,0,.15),
-    segments:Math.round(num(input?.segments,32,minLatheSegments,maxLatheSegments))
+    segments:Math.round(num(input?.segments,mode==='sweep'?24:32,minLatheSegments,mode==='sweep'?48:maxLatheSegments)),
+    ...(mode==='sweep'?{
+      path:Array.isArray(input.path)&&input.path.length>=2&&input.path.length<=maxSweepPoints
+        ?input.path.map(point=>[num(point?.[0],0,-1.5,1.5),num(point?.[1],0,-1.5,1.5)])
+        :structuredClone(sketchPresets.sweep.path),
+    }:{})
   };
   return result;
 }
 export function sketchOutline(sketch){
-  if(!sketch.symmetric||sketch.mode!=='extrude')return sketch.points.map(p=>[...p]);
+  if(!sketch.symmetric||sketch.mode==='lathe')return sketch.points.map(p=>[...p]);
   const left=sketch.points.map(([x,y])=>[-Math.abs(x),y]);
   const right=left.slice().reverse().filter(([x])=>x<-.0001).map(([x,y])=>[-x,y]);
   return [...left,...right];
@@ -67,7 +76,41 @@ export function validateSketch(value){
     }
     if(Math.abs(area)<.001)return 'La forme est trop plate pour créer un volume.';
   }
+  if(sketch.mode==='sweep'){
+    for(let i=1;i<sketch.path.length;i++){
+      const a=sketch.path[i-1],b=sketch.path[i];
+      if(Math.hypot(a[0]-b[0],a[1]-b[1])<.025)return 'Écarte les points du trajet de 2,5 cm au moins.';
+    }
+    for(let i=0;i<sketch.path.length-1;i++)for(let j=i+2;j<sketch.path.length-1;j++){
+      if(intersects(sketch.path[i],sketch.path[i+1],sketch.path[j],sketch.path[j+1]))
+        return 'Le trajet se croise. Écarte les branches.';
+    }
+  }
   return null;
+}
+function sweepCurve(sketch){
+  const points=sketch.path.map(([x,z])=>new T.Vector3(x,0,z));
+  const curve=points.length===2?new T.LineCurve3(...points):new T.CatmullRomCurve3(points,false,'centripetal');
+  // Keep the cross-section upright for routes drawn on the floor plane.
+  curve.computeFrenetFrames=count=>{
+    const tangents=Array.from({length:count+1},(_,i)=>curve.getTangentAt(i/count));
+    return {tangents,normals:tangents.map(t=>new T.Vector3(t.z,0,-t.x)),
+      binormals:tangents.map(()=>new T.Vector3(0,1,0))};
+  };
+  return curve;
+}
+export function createSweepCollisionGeometries(value){
+  const sketch=normalizeSketch(value);
+  if(sketch.mode!=='sweep'||validateSketch(sketch))return [];
+  const curve=sweepCurve(sketch);
+  const centers=curve.getSpacedPoints(sketch.segments);
+  const {normals,binormals}=curve.computeFrenetFrames(sketch.segments,false);
+  const outline=sketchOutline(sketch);
+  const rings=centers.map((center,i)=>outline.map(([x,y])=>center.clone()
+    .addScaledVector(normals[i],x).addScaledVector(binormals[i],y)));
+  const offset=new T.Box3().setFromPoints(rings.flat()).getCenter(new T.Vector3());
+  return rings.slice(1).map((ring,i)=>new ConvexGeometry([...rings[i],...ring])
+    .translate(-offset.x,-offset.y,-offset.z));
 }
 export function createSketchGeometry(value){
   const sketch=normalizeSketch(value);
@@ -95,8 +138,9 @@ export function createSketchGeometry(value){
     for(const point of points.slice(1))shape.lineTo(...point);
     shape.closePath();
     const bevel=Math.min(sketch.bevel,sketch.depth*.42);
+    const path=sketch.mode==='sweep'?sweepCurve(sketch):null;
     geometry=new T.ExtrudeGeometry(shape,{
-      depth:sketch.depth,steps:1,bevelEnabled:bevel>.0001,
+      depth:sketch.depth,steps:path?sketch.segments:1,extrudePath:path,bevelEnabled:!path&&bevel>.0001,
       bevelThickness:bevel,bevelSize:bevel*.65,bevelSegments:2,curveSegments:8
     });
   }

@@ -305,7 +305,7 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
     <button class="rail-btn" data-shape="diamond" title="Ajouter un diamant · 7"><span class="glyph">◇</span><span>Diamant</span></button>
     <button class="rail-btn" data-shape="tetrahedron" title="Ajouter un tétraèdre régulier · 9"><span class="glyph">△</span><span>Tétraèdre</span></button>
     <div class="rail-split"></div>
-    <button class="rail-btn" data-shape="custom" title="Créer une esquisse pour une extrusion ou une révolution · 8"><span class="glyph">✎</span><span>Esquisse</span></button>
+    <button class="rail-btn" data-shape="custom" title="Créer une pièce dans l’atelier d’esquisse · 8"><span class="glyph">✎</span><span>Esquisse</span></button>
     <div class="rail-split"></div>
     <button class="rail-btn" id="mirror" title="Miroir sur X · M"><span class="glyph">⥊</span><span>Miroir X</span></button>
     <button class="rail-btn" id="drop-to-grid" title="Poser sur la grille"><span class="glyph">⤓</span><span>Poser</span></button>
@@ -357,8 +357,8 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
             <option value="all">Principal</option><option value="A">Vue A</option>
             <option value="B">Vue B</option><option value="C">Vue C</option>
           </select></label>
-          <button id="solo-part" title="Masquer toutes les autres pièces">Isoler</button>
-          <button id="show-all-parts" title="Rendre toutes les pièces visibles">Tout voir</button>
+          <button id="solo-part" title="Afficher uniquement les pièces sélectionnées dans ce masque">Isoler</button>
+          <button id="show-all-parts" title="Afficher toutes les pièces dans ce masque">Tout voir</button>
         </div>
         <div class="outline-tools">
           <button id="group-parts" title="Grouper · Ctrl G">Grouper</button>
@@ -431,7 +431,7 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
                   <button id="edit-profile" style="width:100%;background:#455344;border-color:#7eaa88">
                     ✎ Modifier le contour et le volume
                   </button>
-                  <p class="hint">Dessine les points d'un contour, extrude-le ou fais-le tourner sur 360°.</p>
+                  <p class="hint">Dessine un contour et prévisualise son extrusion, sa révolution ou son balayage.</p>
                 </div>
               </div>
               <h3>Actions sur la pièce</h3>

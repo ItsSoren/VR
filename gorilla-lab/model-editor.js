@@ -131,7 +131,8 @@ function storeWorkspace(){
 function activeMask(){return workspace.active[modelId]||'all';}
 function hiddenParts(){
   const indices=workspace.masks[modelId]?.[activeMask()]||[];
-  return new Set(Array.isArray(indices)?indices.filter(x=>Number.isInteger(x)&&x>=0):[]);
+  const count=currentModel()?.parts.length??0;
+  return new Set(Array.isArray(indices)?indices.filter(x=>Number.isInteger(x)&&x>=0&&x<count):[]);
 }
 function setHiddenParts(indices){
   if(!modelId)return;
@@ -255,6 +256,8 @@ function updateParts(){
   const parts=currentModel()?.parts??[];
   $('part-count').textContent=parts.length+' / '+modelLimits.parts;
   $('add-part').disabled=parts.length>=modelLimits.parts||!currentModel();
+  for(const button of document.querySelectorAll('[data-shape]'))
+    button.disabled=$('add-part').disabled;
   const selected=selectedIndices();
   const groups=new Set(selected.map(i=>parts[i]?.group).filter(Boolean));
   $('duplicate-part').disabled=!selected.length||parts.length+selected.length>modelLimits.parts;
@@ -263,7 +266,7 @@ function updateParts(){
   $('selection-count').textContent=selected.length+' sélectionnée'+(selected.length===1?'':'s');
   const hidden=hiddenParts();
   $('mask-set').value=activeMask();
-  $('solo-part').disabled=!parts.length||!currentPart();
+  $('solo-part').disabled=!selected.length;
   $('show-all-parts').disabled=!hidden.size;
   const currentScroll=$('part-list').scrollTop;
   $('part-list').replaceChildren(...parts.map((part,index)=>{
@@ -906,10 +909,10 @@ function showSelection(){
 }
 function frameModel(onlySelected=false){
   if(!orbit)return;
-  const meshes=onlySelected?visibleSelectedMeshes():[];
+  const selected=onlySelected?visibleSelectedMeshes():[];
+  const meshes=selected.length?selected:previews.children.filter(mesh=>mesh.visible);
   const box=new T.Box3();
-  if(meshes.length)for(const mesh of meshes)box.expandByObject(mesh);
-  else box.setFromObject(previews);
+  for(const mesh of meshes)box.expandByObject(mesh);
   if(!onlySelected&&referencePreviews.children.length)
     box.union(new T.Box3().setFromObject(referencePreviews));
   const center=new T.Vector3(),size=new T.Vector3();
@@ -953,11 +956,14 @@ function updatePreview(frame=false){
   });
   updateReferencePreview();
   updateHitboxPreview();
-  $('preview-empty').hidden=Boolean(parts.length&&renderer);
+  $('preview-empty').hidden=Boolean(renderer&&
+    (parts.length>hidden.size||referencePreviews.children.length));
   $('preview-empty').textContent=!renderer?'Prévisualisation 3D indisponible : les valeurs restent modifiables.'
+    :parts.length?'Toutes les pièces sont masquées. Utilise « Tout voir » pour les afficher.'
     :currentModel()?'Ajoute une forme avec la barre à gauche pour commencer.'
     :'Crée un modèle avec + Nouveau modèle puis assemble tes pièces.';
-  $('preview-tag').textContent=parts.length+' PIÈCE'+(parts.length>1?'S':'')+
+  $('preview-tag').textContent=(hidden.size?(parts.length-hidden.size)+'/'+parts.length:parts.length)+
+    ' PIÈCE'+(parts.length>1?'S':'')+
     ' / '+({avatar:'AVATAR',structure:'DÉCOR'}[currentModel()?.kind]??'OBJET')+
     (referencePreviews.children.length?' · '+referencePreviews.children.length+' RÉF.':'');
   showSelection();
@@ -1156,14 +1162,27 @@ function duplicateModel(){
 function addPart(shape=$('new-shape').value){
   const model=currentModel();
   if(!model||model.parts.length>=modelLimits.parts)return;
-  remember();
   const part=currentPart();
   const pos=part?[clamp(part.position[0]+.22,-3,3),...part.position.slice(1)]:[0,0,0];
-  model.parts.push(makePart(shape,modelShapes[shape],pos));
-  partIndex=model.parts.length-1;multi.clear();
-  markDirty();updateParts();updateInspector();updatePreview(model.parts.length===1);
-  setTool('translate');setPanel('geometry');
-  if(shape==='custom')editProfile();
+  const created=makePart(shape,modelShapes[shape],pos);
+  function appendPart(){
+    if(currentModel()!==model||model.parts.length>=modelLimits.parts)
+      throw Error('Impossible d’ajouter une pièce à ce modèle.');
+    remember();
+    model.parts.push(created);
+    partIndex=model.parts.length-1;multi.clear();
+    markDirty();updateParts();updateInspector();updatePreview(model.parts.length===1);
+    setTool('translate');setPanel('geometry');
+  }
+  if(shape!=='custom'){appendPart();return;}
+  openShapeStudio({
+    name:created.name,initial:created.profile,
+    onApply:profile=>{
+      created.profile=profile;
+      appendPart();
+      status('Pièce créée à partir de l’esquisse.');
+    },
+  });
 }
 function duplicatePart(){
   const model=currentModel(),indices=selectedIndices();
@@ -1317,9 +1336,11 @@ $('example').onclick=()=>addModel(true);
 $('models').onchange=event=>switchModel(event.target.value);
 $('mask-set').onchange=event=>changeMask(event.target.value);
 $('solo-part').onclick=()=>{
-  const model=currentModel();if(!model?.parts.length)return;
-  setHiddenParts(new Set(model.parts.map((_,index)=>index).filter(index=>index!==partIndex)));
-  status('Masque '+activeMask()+' : seule la pièce active est affichée.');
+  const model=currentModel(),selected=new Set(selectedIndices());
+  if(!model||!selected.size)return;
+  setHiddenParts(new Set(model.parts.map((_,index)=>index).filter(index=>!selected.has(index))));
+  status(selected.size===1?'Seule la pièce sélectionnée est visible.'
+    :selected.size+' pièces sélectionnées sont visibles.');
 };
 $('show-all-parts').onclick=()=>{
   setHiddenParts(new Set());
@@ -1679,20 +1700,21 @@ for(const key of ['gravity','bounce'])$('model-'+key).onchange=event=>{
   remember();model.physics=modelPhysics({physics:{...modelPhysics(model),[key]:event.target.valueAsNumber}});markDirty();
 };
 
-function editProfile(){
-  const part=currentPart();if(!part||part.shape!=='custom')return;
+function editProfile(part){
+  if(!part)return;
   openShapeStudio({
-    name:part.name,initial:part.profile??startingSketch(),
+    name:part.name,initial:part.shape==='custom'?part.profile??startingSketch():startingSketch(part.shape),
     onApply:profile=>{
       if(!currentModel()?.parts.includes(part))throw Error('La pièce n’existe plus.');
       remember();
+      part.shape='custom';
       part.profile=profile;
-      markDirty();updateInspector();updatePreview();
+      markDirty();updateParts();updateInspector();updatePreview();
       status('Forme personnelle appliquée · modèle prêt à enregistrer.');
     },
   });
 }
-$('edit-profile').onclick=editProfile;
+$('edit-profile').onclick=()=>editProfile(currentPart());
 $('add-part').onclick=()=>addPart();
 for(const button of document.querySelectorAll('[data-shape]')){
   button.onclick=()=>{$('new-shape').value=button.dataset.shape;addPart(button.dataset.shape);};
@@ -1742,16 +1764,17 @@ $('focus-toggle').onclick=()=>{
 for(const key of ['name','shape','color','surface']){
   $('part-'+key).addEventListener(key==='name'||key==='color'?'input':'change',event=>{
     const part=currentPart();if(!part)return;
-    beforeChange(event.target);
     if(key==='shape'&&event.target.value==='custom'&&part.shape!=='custom'){
-      part.profile=startingSketch(part.shape);
+      event.target.value=part.shape;
+      editProfile(part);
+      return;
     }
+    beforeChange(event.target);
     part[key]=event.target.value;
     markDirty();updateParts();
     if(key==='name')updateInspector();
     else {
       updateInspector();updatePreview();
-      if(key==='shape'&&part.shape==='custom')editProfile();
     }
   });
 }

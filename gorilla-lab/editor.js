@@ -22,7 +22,7 @@ import {createArenaObjectSpecs,forEachStartupObject} from './arena-objects.js';
 import {labMirror,labProbe} from './lab-layout.js';
 import {defaultMirrorPiece,shouldKeepArenaAsset} from './arena-map-pieces.js';
 import {tiledBox,transformUVs,decorPrimitiveGeometry,rampGeometry} from './texture-geometry.js';
-import {readModelPack,modelStorageKey,normalizeModelPack,createModelUnitGeometry,createModelMaterial,modelCollisionZones,modelCollisionGeometry,disposeModelMaterial,modelPhysics,modelDimensions,modelBounds} from './model-pack.js';
+import {readModelPack,modelStorageKey,normalizeModelPack,createModelUnitGeometry,createModelMaterial,modelCollisionZones,modelCollisionGeometry,modelSweepCollisions,disposeModelMaterial,modelPhysics,modelDimensions,modelBounds} from './model-pack.js';
 import {createBuiltinModelTemplates,spawnAssetIds} from './model-assets.js';
 import {normalizeTerrain,normalizeTerrainRule,maxTerrainRules,maxTerrainDensity,maxTerrainPropSize,maxTerrainRuleColors,maxTerrainSizeVariation,terrainQuarterYaw,terrainSeam,stitchTerrain,resizeTerrain,sculptTerrain,terrainGeometry,updateTerrainGeometry,applyTerrainProjection,terrainVegetation,disposeVegetation} from './terrain-edit.js';
 import {openTextureStudio} from './texture-studio.js';
@@ -626,8 +626,8 @@ function alignTranslation(piece,raw,axes,free){
   const moving=half(piece);
   if(!moving)return aligned;
   const candidates=[];
-  for(const other of map.pieces){
-    if(other===piece)continue;
+  for(const [index,other] of map.pieces.entries()){
+    if(other===piece||!isPieceVisible(index))continue;
     const fixed=half(other);
     if(!fixed)continue;
     for(const axis of axes){
@@ -641,7 +641,7 @@ function alignTranslation(piece,raw,axes,free){
       if(edgeMode?(!edge||edge.distance>range*1.8):!cross.every(overlaps))continue;
       for(const side of [-1,1]){
         const value=other[axis]+side*(moving[axis]+fixed[axis]);
-        const key=map.pieces.indexOf(other)+':'+axis+':'+side;
+        const key=index+':'+axis+':'+side;
         candidates.push({key,axis,value,edge:edgeMode?edge:null,distance:Math.max(Math.abs(value-raw[axis]),edgeMode?edge.distance:0)});
       }
     }
@@ -720,6 +720,66 @@ const worldUp = new T.Vector3(0, 1, 0);
 const horizontalPlane = new T.Plane(worldUp, 0);
 const normalMatrix = new T.Matrix3();
 const multiSelection=new Set(),extraSelectionBoxes=[];
+// Track piece identity across normalization and undo without writing view state into map JSON.
+let pieceViewIds=[],pieceVisibilityOverrides=new WeakSet();
+const visiblePieceMeshes=[];
+let piecesIsolated=false;
+
+function isPieceVisible(index){
+  // The set marks hidden pieces in the regular view and visible pieces in isolation.
+  return pieceVisibilityOverrides.has(pieceViewIds[index])===piecesIsolated;
+}
+
+function setPieceVisibility(index,visible){
+  if(visible===piecesIsolated)pieceVisibilityOverrides.add(pieceViewIds[index]);
+  else pieceVisibilityOverrides.delete(pieceViewIds[index]);
+}
+
+function selectedPieceIndices(){
+  return multiSelection.size?[...multiSelection]:current()?[selected]:[];
+}
+
+function applyPieceVisibility(){
+  visiblePieceMeshes.length=editorWaters.length=editorWaves.length=0;
+  group.children.forEach((mesh,index)=>{
+    mesh.visible=isPieceVisible(index);
+    if(!mesh.visible)return;
+    visiblePieceMeshes.push(mesh);
+    if(mesh.userData.waterVolume)editorWaters.push(mesh.userData.waterVolume);
+    if(mesh.userData.animatedWater)editorWaves.push(mesh);
+  });
+  mapLights.set(map.pieces.filter((_,index)=>isPieceVisible(index)));
+  arenaBackdrop.visible=Boolean(map.arenaBase)&&!piecesIsolated;
+}
+
+function refreshPieceVisibility(){
+  heldSnap=null;rejectedSnaps.clear();
+  applyPieceVisibility();
+  updateInspector();
+  updateSceneSelection();
+  refreshDiagnostics();
+  if(ghost)showGhost(null);
+  else paintPlan();
+}
+
+$('hide-selection').onclick=()=>{
+  const indices=selectedPieceIndices(),show=indices.every(index=>!isPieceVisible(index));
+  for(const index of indices)setPieceVisibility(index,show);
+  refreshPieceVisibility();
+};
+$('isolate-selection').onclick=()=>{
+  const selection=selectedPieceIndices();
+  if(!selection.length)return;
+  pieceVisibilityOverrides=new WeakSet();
+  piecesIsolated=true;
+  for(const index of selection)setPieceVisibility(index,true);
+  refreshPieceVisibility();
+};
+$('show-all-pieces').onclick=()=>{
+  pieceVisibilityOverrides=new WeakSet();
+  piecesIsolated=false;
+  refreshPieceVisibility();
+};
 let marquee=null;
 let selectionBox = null, renderRequested = false, editorFps=60, previousEditorFrame=-Infinity;
 
@@ -910,6 +970,7 @@ function paintPlan() {
   context.strokeRect(edgeX,edgeZ,limit*2*planRange.scale,limit*2*planRange.scale);
   const layers = map.pieces.map((piece, index) => ({ piece, index })).sort((a, b) => a.piece.y - b.piece.y);
   for (const { piece, index } of layers) {
+    if(!isPieceVisible(index))continue;
     const color = piece.water?.color ?? piece.model?.parts[0]?.color ?? (piece.color === '#ffffff' ? materialColors[piece.material] : piece.color);
     if(piece.model&&group.children[index]&&drawModelFootprint(group.children[index],color,index===selected||multiSelection.has(index)))continue;
     drawFootprint(piece, color, index === selected||multiSelection.has(index) ? '#ffe095' : '#a4bac7', index === selected||multiSelection.has(index) ? 2 : 1, piece.solid ? .86 : .38);
@@ -945,7 +1006,7 @@ function updateSceneSelection() {
   spawnMaterial.color.set(selected===spawnSelection?'#fff0bb':'#ffcd63');
   for(const box of extraSelectionBoxes.splice(0)){scene.remove(box);box.geometry.dispose();box.material.dispose();}
   for(const index of multiSelection){
-    if(index===selected||!group.children[index])continue;
+    if(index===selected||!group.children[index]?.visible)continue;
     const box=new T.BoxHelper(group.children[index],'#ffdf88');extraSelectionBoxes.push(box);scene.add(box);
   }
   if (selectionBox) {
@@ -954,7 +1015,7 @@ function updateSceneSelection() {
     selectionBox.material.dispose();
   }
   const mesh = group.children[selected];
-  selectionBox = mesh ? new T.BoxHelper(mesh, '#ffdf88') : null;
+  selectionBox = mesh?.visible ? new T.BoxHelper(mesh, '#ffdf88') : null;
   if (selectionBox) scene.add(selectionBox);
   attachGizmo();
 }
@@ -963,7 +1024,7 @@ function updateSceneSelection() {
 function attachGizmo() {
   const mesh=selected===spawnSelection&&tool==='translate'?spawn:group.children[selected];
   const terrain=current()?.terrain;
-  const active=transformModes.has(tool)&&Boolean(mesh);
+  const active=transformModes.has(tool)&&Boolean(mesh?.visible);
   gizmo.enabled=active;
   if(!active){
     gizmo.detach();
@@ -1011,7 +1072,7 @@ gizmo.addEventListener('mouseDown',()=>{
   heldSnap=null;
   if(piece||gizmo.object===spawn){
     const scaleSides=tool==='scale'?scaleHandleSigns(gizmo.axis,gizmo.pointStart,gizmo.worldQuaternionStart):undefined;
-    beforeTransform={map:structuredClone(map),selected,scaleSides};
+    beforeTransform={map:structuredClone(map),selected,scaleSides,pieceViewIds:[...pieceViewIds]};
     editorTrace('transformation démarrée',{name:piece?.name??'Départ',axis:gizmo.axis,scaleSides,terrain:Boolean(piece?.terrain)});
   }
   ctrlScaleHeld=Boolean(ctrlScaleHeld||window.event?.ctrlKey);
@@ -1091,8 +1152,6 @@ screen.addEventListener('pointercancel',()=>{if(gizmo.dragging)gizmo.pointerUp(n
 
 // Recrée les maillages éditables à partir du JSON et libère leurs ressources précédentes.
 function rebuildScene() {
-  editorWaters.length=editorWaves.length=0;
-  mapLights.set(map.pieces);
   gizmo.detach();
   for (const mesh of [...group.children]) {
     group.remove(mesh);
@@ -1107,7 +1166,6 @@ function rebuildScene() {
     if(mesh.userData.textureEntry||mesh.userData.normalEntry)mesh.material.dispose();
     else disposeModelMaterial(mesh.material);
   }
-  arenaBackdrop.visible=Boolean(map.arenaBase);
   const mappedAssets=new Set(map.pieces.map(piece=>piece.model?.assetId).filter(Boolean));
   const mappedScenery=new Set(map.pieces.map(piece=>piece.sceneryId).filter(Boolean));
   arenaBackdrop.traverse(node=>{
@@ -1120,8 +1178,7 @@ function rebuildScene() {
       const mesh=makeWaterMesh(piece,mapTextures);
       mesh.userData.mapIndex=group.children.length;
       group.add(mesh);placeMesh(mesh,piece);
-      editorWaters.push(waterVolume(piece));
-      if(mesh.userData.animatedWater)editorWaves.push(mesh);
+      mesh.userData.waterVolume=waterVolume(piece);
       continue;
     }
     if(piece.model) {
@@ -1181,6 +1238,7 @@ function rebuildScene() {
     group.add(mesh);
     placeMesh(mesh, piece);
   }
+  applyPieceVisibility();
   mapTextures.prune();
   collectMeshStats();
   spawn.position.set(map.spawn.x, map.spawn.y+spawnOffset, map.spawn.z);
@@ -1198,7 +1256,7 @@ function notice(message) { $('editor-note').textContent = message; }
 // Prend une photo du modèle avant une action pour Ctrl+Z.
 function remember() {
   if (undoStack.length >= 35) undoStack.shift();
-  undoStack.push({ map: structuredClone(map), selected });
+  undoStack.push({ map: structuredClone(map), selected, pieceViewIds:[...pieceViewIds] });
   $('undo').disabled = false;
 }
 
@@ -1286,7 +1344,10 @@ function updatePieceList() {
   const matches=[];
   map.pieces.forEach((piece,index)=>{
     const kind=piece.model?(piece.model.kind==='prop'?' · Objet saisissable':' · Structure'):'';
-    if(searchName(piece.name+' '+kind).includes(query))matches.push(new Option(piece.name+kind,index,false,index===selected));
+    if(searchName(piece.name+' '+kind).includes(query)){
+      const visibility=isPieceVisible(index)?'':' · Masquée';
+      matches.push(new Option(piece.name+kind+visibility,index,false,index===selected));
+    }
   });
   $('pieces').replaceChildren(...matches);
   $('pieces').value=String(selected);
@@ -1298,6 +1359,14 @@ function updatePieceList() {
 // Rafraîchit les champs compatibles avec la pièce sélectionnée.
 function updateInspector() {
   updatePieceList();
+  const visibilitySelection=selectedPieceIndices();
+  const showSelection=visibilitySelection.length>0&&visibilitySelection.every(index=>!isPieceVisible(index));
+  const hideButton=$('hide-selection');
+  hideButton.disabled=!visibilitySelection.length;
+  hideButton.textContent=showSelection?'Afficher':'Masquer';
+  hideButton.title=hideButton.textContent+' la sélection dans la vue 3D et le plan';
+  $('isolate-selection').disabled=!visibilitySelection.length;
+  $('show-all-pieces').disabled=!piecesIsolated&&pieceViewIds.every((_,index)=>isPieceVisible(index));
   const piece = current();
   $('piece-inspector').hidden=!piece;
   $('selection-help').hidden=Boolean(piece)||selected===spawnSelection;
@@ -1558,6 +1627,10 @@ $('environment-image').onchange=event=>{
 
 // Réconcilie le modèle, la 3D, le plan, le formulaire et le brouillon.
 function sync() {
+  while(pieceViewIds.length<map.pieces.length){
+    pieceViewIds.push({});
+    setPieceVisibility(pieceViewIds.length-1,true);
+  }
   $('map-name').value = map.name;
   $('map-world-size').value=map.worldSize??240;
   $('map-boundary').value=map.boundary?.diameter??0;
@@ -1601,8 +1674,9 @@ function removePiece() {
   if (!current()) return;
   const count=multiSelection.size||1,name=current().name;
   remember();
-  if(multiSelection.size)map.pieces=map.pieces.filter((_,index)=>!multiSelection.has(index));
-  else map.pieces.splice(selected,1);
+  const indices=new Set(selectedPieceIndices());
+  map.pieces=map.pieces.filter((_,index)=>!indices.has(index));
+  pieceViewIds=pieceViewIds.filter((_,index)=>!indices.has(index));
   multiSelection.clear();
   selected = Math.min(selected, map.pieces.length - 1);
   sync();
@@ -1633,6 +1707,7 @@ function undo() {
   const last = undoStack.pop();
   if (!last) return;
   map = last.map;
+  pieceViewIds=last.pieceViewIds;
   multiSelection.clear();
   selected = last.selected;
   showGhost(null);
@@ -1673,7 +1748,8 @@ for (const canvas of [screen, plan]) {
 
 // Cadre les pièces et le départ dans le plan et dans la caméra perspective.
 function fitViews() {
-  const bounds = new T.Box3().setFromObject(group);
+  const bounds = new T.Box3();
+  for(const mesh of visiblePieceMeshes)bounds.expandByObject(mesh);
   bounds.expandByPoint(spawn.position);
   const center = bounds.getCenter(new T.Vector3());
   const size = bounds.getSize(new T.Vector3());
@@ -1718,6 +1794,9 @@ function loadMap(next, message) {
   $('debug-wire').checked=false;
   remember();
   map = next;
+  pieceViewIds=[];
+  pieceVisibilityOverrides=new WeakSet();
+  piecesIsolated=false;
   heldSnap=null;rejectedSnaps.clear();
   multiSelection.clear();
   selected = -1;
@@ -1768,7 +1847,7 @@ function pieceRoot(object){
 }
 function pointUnderPointer(canvas, event, floorOnly=false) {
   setEventRay(canvas, event);
-  const objects=previewHill.visible&&map.arenaBase?[...group.children,previewHill]:group.children;
+  const objects=previewHill.visible&&arenaBackdrop.visible?[...visiblePieceMeshes,previewHill]:visiblePieceMeshes;
   const hits=raycaster.intersectObjects(objects,true);
   if(!floorOnly&&canvas===plan&&$('scene-sidebar').dataset.tab==='lights'){
     const fixture=hits.find(hit=>map.pieces[pieceRoot(hit.object)?.userData.mapIndex]?.lamp);
@@ -1791,17 +1870,18 @@ function pointUnderPointer(canvas, event, floorOnly=false) {
 
 // Cherche une surface solide sous le futur point d’apparition.
 function spawnOnTop(x, z, yaw, selectedMesh = null) {
-  const surfaces=selectedMesh?[selectedMesh]:group.children;
+  const surfaces=selectedMesh?[selectedMesh]:visiblePieceMeshes;
   let highest=0;
   for(const mesh of surfaces){
     if(!mesh.geometry.boundingBox)mesh.geometry.computeBoundingBox();
     const top=new T.Box3().copy(mesh.geometry.boundingBox).applyMatrix4(mesh.matrixWorld).max.y;
     highest=Math.max(highest,top);
   }
-  if(previewHill.visible&&map.arenaBase)highest=Math.max(highest,80);
+  const hasHill=previewHill.visible&&arenaBackdrop.visible;
+  if(hasHill)highest=Math.max(highest,80);
   raycaster.set(new T.Vector3(x, highest+1, z), new T.Vector3(0, -1, 0));
   const ground = selectedMesh ? raycaster.intersectObject(selectedMesh, false)[0]
-    : raycaster.intersectObjects(previewHill.visible&&map.arenaBase?[...group.children,previewHill]:group.children, false).find(hit => hit.object===previewHill||map.pieces[group.children.indexOf(hit.object)]?.solid);
+    : raycaster.intersectObjects(hasHill?[...visiblePieceMeshes,previewHill]:visiblePieceMeshes, false).find(hit => hit.object===previewHill||map.pieces[group.children.indexOf(hit.object)]?.solid);
   if(!ground||Math.abs(ground.point.y+.08)>maxWorldHeight)return null;
   return {x,y:ground.point.y+.08,z,yaw};
 }
@@ -2713,7 +2793,7 @@ $('terrain-reset').onclick=()=>{
 // Modifie le terrain via terrain-edit.js et actualise le maillage de prévisualisation.
 function applyBrush(canvas,event){
   setEventRay(canvas,event);
-  const hit=raycaster.intersectObjects(group.children,false).find(item=>map.pieces[group.children.indexOf(item.object)]?.terrain);
+  const hit=raycaster.intersectObjects(visiblePieceMeshes,false).find(item=>map.pieces[group.children.indexOf(item.object)]?.terrain);
   const index=hit?group.children.indexOf(hit.object):-1;
   const piece=map.pieces[index];
   if(!piece?.terrain)return;
@@ -2817,7 +2897,7 @@ function refreshDiagnostics(){
   const wire=$('debug-wire').checked;
   $('view-wire').setAttribute('aria-pressed',String(wire));
   $('view-wire').textContent=wire?'Quitter le maillage':'Maillage';
-  for(const mesh of group.children){
+  for(const mesh of visiblePieceMeshes){
     if(wire)mesh.traverse(node=>{
       if(!node.isMesh)return;
       for(const material of Array.isArray(node.material)?node.material:[node.material]){
@@ -2828,7 +2908,20 @@ function refreshDiagnostics(){
     if($('debug-hitboxes').checked){
       const index=group.children.indexOf(mesh),piece=map.pieces[index];
       if(piece?.model){
-        const dimensions=new T.Vector3(piece.w,piece.h,piece.d),zones=modelCollisionZones(piece.model,dimensions);
+        const dimensions=new T.Vector3(piece.w,piece.h,piece.d);
+        const sweepHulls=piece.solid&&!piece.model.parts.some(part=>part.hinge||part.reaction)
+          ?modelSweepCollisions(piece.model,dimensions):null;
+        if(sweepHulls){
+          for(const hull of sweepHulls){
+            const wire=new T.LineSegments(new T.WireframeGeometry(hull),new T.LineBasicMaterial({color:'#fa9945'}));
+            hull.dispose();
+            wire.position.copy(mesh.position);
+            wire.quaternion.copy(mesh.quaternion);
+            diagnosticBoxes.add(wire);
+          }
+          continue;
+        }
+        const zones=modelCollisionZones(piece.model,dimensions);
         if(zones){
           for(const zone of zones){
             const geometry=new T.BoxGeometry(...zone.size);
