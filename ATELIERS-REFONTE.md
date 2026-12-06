@@ -42,7 +42,6 @@ Les outils de transformation agissent sur la sélection. Le point de départ se 
 - Le plan et la coupe 3D servent à lire la scène. Les commandes de visibilité des ateliers masquent ou isolent les éléments dans l’aperçu.
 - L’outil **Esquisse** propose **Extrusion**, **Révolution** et **Balayage**. Pour le balayage, dessine le **Profil**, puis le **Trajet** dans le plan X/Z. Le profil reste vertical le long du trajet. Réouvre l’esquisse pour retoucher les deux tracés.
 - Les structures statiques balayées avec collision automatique utilisent des volumes par segment. Cela laisse de l’espace à l’intérieur des virages. Un profil concave peut être simplifié par ces volumes, et les objets saisissables conservent leur collision de modèle.
-- Les matériaux réutilisables restent dans le lot dédié.
 
 ## Disponible en R98
 
@@ -50,6 +49,13 @@ Les outils de transformation agissent sur la sélection. Le point de départ se 
 - L’opérande reste enregistré dans le modèle. Tu peux reprendre ses dimensions et sa transformation, inverser l’opération ou le restaurer comme pièce autonome. L’annulation permet aussi de revenir à l’étape précédente.
 - Les collisions automatiques des structures statiques respectent les ouvertures. Les découpes alignées sur les axes suivent leurs bords, tandis que les surfaces obliques ou courbes sont approximées par des volumes.
 - Les ouvertures d’un modèle existant suivent ses transformations lorsqu’il est placé dans une carte.
+
+## Disponible en R99
+
+- Dans **Texturer** pour une pièce de modèle ou **Matériaux** pour une pièce de carte, choisis béton mat, céramique vernie, métal brossé, caoutchouc ou verre. Tu peux aussi partir d’un matériau neutre.
+- Règle la teinte, la rugosité, la métallité, le vernis, la rugosité du vernis, le brossage et l’opacité. L’import de textures et les réglages de projection restent disponibles.
+- Nomme le matériau et enregistre-le dans **Mes matériaux** pour le réutiliser dans les deux ateliers. Chaque pièce reçoit sa propre copie des réglages.
+- Le JSON de la carte ou du modèle conserve les réglages appliqués. Tu peux partager la carte avec un joueur qui ne possède pas ta bibliothèque locale. Les images restent attachées à leurs surfaces via les contrôles de texture existants.
 
 ## Validation du flux complet
 

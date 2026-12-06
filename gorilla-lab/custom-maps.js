@@ -1,3 +1,4 @@
+import {applySurfaceMaterial} from './surface-materials.js';
 import {createControlLabels,createTerminalScreen,terminalInput,toggleTerminalPower} from './terminal-runtime.js';
 import {digImpactStrength,mineableImpact,recordOreStrike,terrainDigSettings} from './mining.js';
 import {createExcavation} from './excavation.js';
@@ -543,7 +544,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
           row.mesh.geometry=row.lowGeometry;
         }else row.mesh.geometry=row.fullGeometry;
       }
-      if(row.ownTexture||row.model||model.lamp||model.water||model.sceneryId==='transit-field')continue;
+      if(row.ownTexture||row.model||model.lamp||model.water||model.surfaceMaterial&&!map.arenaBase||model.sceneryId==='transit-field')continue;
       const base=arena.mapMaterial(model.material,getLevel());
       if(!row.custom)row.mesh.material=base;
       else if(row.mesh.material.map!==base.map){

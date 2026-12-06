@@ -1,3 +1,4 @@
+import {applySurfaceMaterial,normalizeSurfaceMaterial} from './surface-materials.js';
 import {normalizeInteractionChannel} from './interaction-channel.js';
 import {normalizeDeposit} from './mining.js';
 import {normalizeHinge} from './model-hinge.js';
@@ -168,6 +169,7 @@ export function normalizeModelPack(input) {
       ...(raw.partCollisions===true?{partCollisions:true}:{}),
       parts: raw.parts.filter(part=>!isRetiredArenaAsset(part?.assetId)).map((part, index) => {
         const effect=normalizeModelEffect(part?.effect);
+        const surfaceMaterial=normalizeSurfaceMaterial(part?.surfaceMaterial);
         const actionId=typeof part?.actionId==='string'&&actionIdPattern.test(part.actionId)&&!actionIds.has(part.actionId)?part.actionId:null;
         if(actionId)actionIds.add(actionId);
         const reaction=raw.kind==='structure'?normalizePartReaction(part?.reaction,part?.zone):null;
@@ -178,6 +180,7 @@ export function normalizeModelPack(input) {
         name: label(part?.name, `Pièce ${index + 1}`),
         ...(hinge?{hinge}:{}),
         ...(effect?{effect}:{}),
+        ...(surfaceMaterial?{surfaceMaterial}:{}),
         ...(booleans.length?{booleans}:{}),
         ...(actionId?{actionId}:{}),
         ...(reaction?{reaction}:{}),
@@ -310,7 +313,7 @@ function repeatedSurface(surface){
   return texture;
 }
 export function modelPartOwnMaterial(part){
-  return Boolean(part?.effect||part?.texture||part?.uv||part?.surface==='windows'||part?.shape==='asset'||part?.finish&&part.finish!=='original');
+  return Boolean(part?.surfaceMaterial||part?.effect||part?.texture||part?.uv||part?.surface==='windows'||part?.shape==='asset'||part?.finish&&part.finish!=='original');
 }
 
 function projectModelUv(geometry,part,metricScale,metricTransform){
@@ -381,7 +384,7 @@ export function createModelPartGeometry(part,metricScale=new T.Vector3(...part.s
   geometry.rotateY(angles[1]);
   geometry.rotateZ(angles[2]);
   geometry.translate(...part.position);
-  const tint = new T.Color(part.color);
+  const tint = new T.Color(part.surfaceMaterial?'#ffffff':part.color);
   const count = geometry.attributes.position.count;
   const colors = new Float32Array(count * 3);
   const uv = geometry.attributes.uv;
@@ -403,13 +406,18 @@ export function createModelPartGeometry(part,metricScale=new T.Vector3(...part.s
 }
 
 export function createModelPartMaterial(part){
-  return applyModelEffect(createBasePartMaterial(part),part?.effect);
+  const material=createBasePartMaterial(part);
+  return applyModelEffect(part?.surfaceMaterial?applySurfaceMaterial(material,part.surfaceMaterial):material,part?.effect);
 }
 function createBasePartMaterial(part){
   const asset=part?.shape==='asset'?getBuiltinAsset(part.assetId):null;
   const finish=modelFinishes[part?.finish];
+  const Material=part?.surfaceMaterial?T.MeshPhysicalMaterial:T.MeshStandardMaterial;
   if(asset?.material){
-    const material=asset.material.clone();
+    const material=part.surfaceMaterial?new Material({
+      map:asset.material.map,vertexColors:asset.material.vertexColors,side:asset.material.side,
+      emissive:asset.material.emissive,emissiveMap:asset.material.emissiveMap,emissiveIntensity:asset.material.emissiveIntensity,
+    }):asset.material.clone();
     if(finish&&part.finish!=='original'){material.roughness=finish.roughness;material.metalness=finish.metalness;}
     if(material.map){material.map=material.map.clone();material.map.needsUpdate=true;}
     if(part.texture){
@@ -427,11 +435,14 @@ function createBasePartMaterial(part){
   if(part?.surface==='windows'&&!part.texture)
     return new T.MeshStandardMaterial({vertexColors:true,map:repeatedSurface('windows'),
       emissive:'#ffffff',emissiveMap:facadeLights(),emissiveIntensity:1.3,roughness,metalness});
-  if(!part?.texture)return new T.MeshStandardMaterial({vertexColors:true,map:part?.uv?repeatedSurface(part.surface):surfaceAtlas(),roughness,metalness});
+  if(!part?.texture){
+    const map=part?.surfaceMaterial&&part.surface==='plain'?null:part?.uv?repeatedSurface(part.surface):surfaceAtlas();
+    return new Material({vertexColors:true,map,roughness,metalness});
+  }
   const texture=new T.TextureLoader().load(part.texture);
   texture.colorSpace=T.SRGBColorSpace;
   texture.wrapS=texture.wrapT=T.RepeatWrapping;
-  return new T.MeshStandardMaterial({vertexColors:true,map:texture,roughness,metalness});
+  return new Material({vertexColors:true,map:texture,roughness,metalness});
 }
 export function modelPartForTextureScale(part,mode){
   return mode==='metric'&&part.uv?.projection!=='metric'

@@ -1,3 +1,4 @@
+import {normalizeSurfaceMaterial} from './surface-materials.js';
 import {normalizeWater} from './water.js';
 import {normalizeExcavation} from './excavation.js';
 import {normalizeSoundAssets,normalizeSoundZones,normalizeSurfaceSound} from './map-audio-format.js';
@@ -69,6 +70,7 @@ export function parseMap(input){
       const surfaceSound=normalizeSurfaceSound(p.surfaceSound),lamp=water?null:normalizeLamp(p);
       const terrain=!water&&p.terrain&&typeof p.terrain==='object'?normalizeTerrain(p.terrain,w*d):null;
       const model=!water&&p.model ? normalizeModelPack({version:1,models:[p.model]}).models[0] : null;
+      const surfaceMaterial=!water&&!model&&!lamp?normalizeSurfaceMaterial(p.surfaceMaterial):null;
       const excavation=!water&&!terrain&&!model&&!lamp&&!flight&&p.solid!==false&&(!p.primitive||p.primitive==='box')
         ?normalizeExcavation(p.excavation):null;
       if(model && !model.parts.length)throw Error('Le modèle doit contenir au moins une forme.');
@@ -81,6 +83,7 @@ export function parseMap(input){
         ...(terrain?{terrain}:{}),
         ...(excavation?{excavation}:{}),
         ...(water?{water}:{}),
+        ...(surfaceMaterial?{surfaceMaterial}:{}),
         ...(!water&&!model&&!lamp&&typeof p.normalMap==='string'&&p.normalMap.length<=1_000_000&&
           /^data:image\/(?:png|jpeg|webp);base64,[a-z0-9+/=\r\n]+$/i.test(p.normalMap)?
           {normalMap:p.normalMap,normalStrength:number(p.normalStrength,0,4,1)}:{}),

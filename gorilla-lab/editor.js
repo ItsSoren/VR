@@ -4,6 +4,7 @@ import {ores,terrainDigSettings} from './mining.js';
 import {createExcavation,normalizeExcavation} from './excavation.js';
 import {traceWall} from './wall-trace.js';
 import {createWaterEditor} from './water-editor.js';
+import {applySurfaceMaterial,createSurfaceMaterialEditor} from './surface-materials.js';
 import {poolRoom} from './pool-room.js';
 import {miningCourse} from './mining-course.js';
 import {createValidationCourse} from './validation-course.js';
@@ -495,6 +496,18 @@ entityEditor=createEntityEditor({container:$('entity-options'),scene,getMap:()=>
   return {x,y:terrain?y:y+h*.5,z};
 },remember,save:pendingSave,render:()=>{paintPlan();queueRender();}});
 const editorWaterVision=createWaterVision(),editorWaters=[],editorWaves=[];
+const surfaceMaterialEditor=createSurfaceMaterialEditor({
+  container:$('surface-material-editor'),
+  current:()=>current()?.surfaceMaterial,
+  apply(config){
+    const piece=current();
+    if(!piece||piece.model||piece.water||piece.lamp)return;
+    remember();
+    if(config)piece.surfaceMaterial=config;
+    else delete piece.surfaceMaterial;
+    sync();
+  }
+});
 let dryCamera=null;
 const waterEditor=createWaterEditor({container:$('water-options'),current,
   preview(piece){
@@ -1199,7 +1212,8 @@ function rebuildScene() {
       continue;
     }
     const glass = [10, 11, 12].includes(piece.material);
-    const Material=piece.normalMap?T.MeshStandardMaterial:T.MeshLambertMaterial;
+    const Material=piece.surfaceMaterial?T.MeshPhysicalMaterial:
+      piece.normalMap?T.MeshStandardMaterial:T.MeshLambertMaterial;
     const material = piece.lamp?mapLampMaterial(piece):new Material({
       color: new T.Color(materialColors[piece.material]).multiply(new T.Color(piece.color)),
       side: piece.terrain?T.DoubleSide:T.FrontSide,
@@ -1217,6 +1231,7 @@ function rebuildScene() {
     if(textureEntry)material.color.set(piece.color);
     const normalEntry=piece.normalMap?mapTextures.acquire(piece.normalMap,material,'normalMap'):null;
     if(normalEntry)material.normalScale.setScalar(piece.normalStrength);
+    if(piece.surfaceMaterial&&!piece.lamp)applySurfaceMaterial(material,piece.surfaceMaterial);
     if(piece.terrain){
       if(piece.terrain.projection==='regolith')material.flatShading=false;
       applyTerrainProjection(material,piece);
@@ -1424,6 +1439,7 @@ function updateInspector() {
   $('texture-clear').disabled = !piece?.texture;
   $('texture-paint').disabled = !piece||Boolean(piece.model);
   $('surface-relief').hidden=!piece||Boolean(piece.model||piece.water||piece.lamp);
+  $('surface-material-editor').hidden=!piece||Boolean(piece.model||piece.water||piece.lamp);
   $('normal-map-remove').disabled=$('normal-map-strength').disabled=!piece?.normalMap;
   $('normal-map-strength').value=piece?.normalStrength??1;
   $('flight-controls').hidden=!piece||piece.solid||Boolean(piece.terrain)||piece.model?.kind==='prop';
@@ -1486,6 +1502,7 @@ function updateInspector() {
   document.querySelector('.inspector-tab[data-tab="behavior"]').disabled=!piece;
   document.querySelector('.inspector-tab[data-tab="props"]').hidden=!terrain;
   waterEditor.refresh();
+  surfaceMaterialEditor.refresh();
   audioEditor.refresh();
   trafficEditor.refresh();
   entityEditor.refresh();
@@ -1519,7 +1536,8 @@ function applyEnvironmentPreview(){
   scene.background=show?referenceScene.background:neutralBackground;
   scene.backgroundRotation.copy(referenceScene.backgroundRotation);
   scene.fog=show&&!work&&$('environment-fog-preview').checked?referenceScene.fog:null;
-  scene.environment=show?referenceScene.environment:null;
+  scene.environment=show||map.pieces.some(piece=>piece.surfaceMaterial||piece.model?.parts.some(part=>part.surfaceMaterial))
+    ?referenceScene.environment:null;
   scene.environmentIntensity=referenceScene.environmentIntensity;
   queueRender();
 }

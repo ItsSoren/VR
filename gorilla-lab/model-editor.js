@@ -7,12 +7,14 @@ import {effectChannels,normalizeModelEffect,setModelEffectTime} from './model-ef
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {TransformControls} from 'three/addons/controls/TransformControls.js';
 import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {
   createModelMaterial,createModelPartMaterial,disposeModelMaterial,createModelPartGeometry,createModelUnitGeometry,modelBounds,modelHitbox,modelHitboxGeometry,modelCollisionZones,modelPartOwnMaterial,modelPartUv,modelPhysics,modelPartZones,modelFinishes,defaultModelProperties,
   maxSolidOperations,modelLimits,modelShapes,modelStorageKey,modelSurfaces,normalizeModelPack,readModelPack,validateModelSolid,
 } from './model-pack.js';
 import {createBuiltinModelTemplates} from './model-assets.js';
 import {openTextureStudio} from './texture-studio.js';
+import {createSurfaceMaterialEditor} from './surface-materials.js';
 import {openShapeStudio} from './shape-studio.js';
 import {modelFacePosition,modelGroupTransform,scaleHandleSigns} from './editor-scale.js';
 import {avatarJoints,avatarTemplateParts,avatarReady,createAvatarRig,normalizeAvatarJoint,normalizeAvatarRig} from './avatar-rig.js';
@@ -43,6 +45,7 @@ try{
   }
 }catch{}
 let renderer=null,orbit=null,gizmo=null,viewMode='select',hitboxEditing=false;
+let materialPreviewEnvironment=null;
 let transformMoved=false,sculptWorkspace=null;
 let pendingDraft=0,gestureStart=null,fieldHistory=null;
 const undoStack=[],redoStack=[],maxUndo=48;
@@ -93,6 +96,18 @@ camera.lookAt(0,0,0);
 const clamp=T.MathUtils.clamp;
 const currentModel=()=>pack.models.find(model=>model.id===modelId);
 const currentPart=()=>currentModel()?.parts[partIndex];
+const partMaterialEditor=createSurfaceMaterialEditor({
+  container:$('part-surface-material'),
+  current:()=>currentPart()?.surfaceMaterial,
+  apply(config){
+    const part=currentPart();
+    if(!part)return;
+    remember();
+    if(config)part.surfaceMaterial=config;
+    else delete part.surfaceMaterial;
+    markDirty();updateInspector();updatePreview();
+  },
+});
 const selectedIndices=()=>multi.size?[...multi]:currentPart()?[partIndex]:[];
 const selectedMeshes=()=>selectedIndices().map(i=>previews.children[i]).filter(Boolean);
 const visibleSelectedMeshes=()=>selectedMeshes().filter(mesh=>mesh.visible);
@@ -299,6 +314,8 @@ function updateInspector(){
   const hasBooleans=model?.parts.some(part=>part.booleans?.length);
   $('model-details').hidden=!model;
   $('part-inspector').hidden=!part;
+  $('part-surface-material').hidden=!part;
+  partMaterialEditor.refresh();
   $('part-empty').hidden=!!part||['settings','collision','publish','avatar','animation'].includes($('model-inspector').dataset.tab);
   if(model){
     if(document.activeElement!==$('model-name'))$('model-name').value=model.name;
@@ -326,6 +343,9 @@ function updateInspector(){
   if($('model-inspector').dataset.tab==='collision')updateHitboxControls();
   if(part){
     for(const key of ['name','shape','color','surface'])$('part-'+key).value=part[key];
+    const hasSurfaceMaterial=Boolean(part.surfaceMaterial);
+    $('part-legacy-color').hidden=hasSurfaceMaterial;
+    $('part-legacy-finish').hidden=hasSurfaceMaterial;
     const uv=modelPartUv(part),finish=modelFinishes[part.finish]??modelFinishes.original;
     $('part-finish').value=part.finish??'original';
     $('part-finish-info').textContent='Rugosité '+finish.roughness+' · métallicité '+finish.metalness;
@@ -350,7 +370,7 @@ function updateInspector(){
   updateBooleanInspector();
   $('part-paint').disabled=!part;
   $('part-texture-clear').disabled=!part?.texture;
-  $('part-texture-status').textContent=part?.texture?'Texture peinte appliquée à cette pièce.':'Aucune texture personnalisée. La finition pré-définie reste active.';
+  $('part-texture-status').textContent=part?.texture?'Texture peinte appliquée à cette pièce.':'Aucune texture personnalisée.';
   $('center-part').disabled=!part;
   $('delete-part').disabled=!part;
   $('viewport-title').textContent=model
@@ -975,6 +995,16 @@ function partMesh(part){
   const source={...part,position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]};
   const ownMaterial=modelPartOwnMaterial(part);
   const partMaterial=ownMaterial?createModelPartMaterial(source):material;
+  if(part.surfaceMaterial){
+    if(!materialPreviewEnvironment){
+      const room=new RoomEnvironment();
+      const pmrem=new T.PMREMGenerator(renderer);
+      materialPreviewEnvironment=pmrem.fromScene(room,.04);
+      room.dispose();
+      pmrem.dispose();
+    }
+    partMaterial.envMap=materialPreviewEnvironment.texture;
+  }
   const mesh=new T.Mesh(createModelPartGeometry(source,new T.Vector3(...part.scale)),partMaterial);
   mesh.userData.ownMaterial=ownMaterial;
   const image=partMaterial?.map?.image;
