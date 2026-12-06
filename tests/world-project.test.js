@@ -1,6 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createArrivalGate,parseWorldProject,resolveWorldLink} from '../gorilla-lab/world-project.js';
+import {encodeRoomMapLink,decodeRoomMapDocument} from '../gorilla-lab/room-map-link.js';
+import {prepareProgressiveMap,decodeMapCore} from '../gorilla-lab/progressive-map.js';
+import {mapCode} from '../gorilla-lab/cloud-link.js';
 import {maxMapBytes,parseMap} from '../gorilla-lab/map-format.js';
 
 const map=(name,arrivals=[],link)=>({format:'gorilla-lab-map',version:1,name,
@@ -37,4 +40,25 @@ test('automatic links rearm only once the player has left all arrival volumes',(
   assert.equal(gate.allows(1),false);
   assert.equal(gate.allows(0),false);
   assert.equal(gate.allows(1),true);
+});
+
+test('room route survives relay and progressive transfer without altering authored spawn',async()=>{
+  const base=map('Tunnel');
+  base.pieces.push({name:'Mur',texture:'data:image/png;base64,AAAA'});
+  const arrival={visit:'visit-one',x:8,y:.05,z:-4,yaw:90,transition:'fade'};
+  const route=parseMap({...base,roomArrival:arrival});
+  const payload=await encodeRoomMapLink(route,true);
+  const loaded=parseMap(await decodeRoomMapDocument(payload,maxMapBytes));
+  assert.deepEqual(loaded,route);
+  assert.deepEqual(loaded.roomArrival,arrival);
+  assert.deepEqual(loaded.spawn,base.spawn);
+  const progressive=prepareProgressiveMap(route);
+  const first=await decodeMapCore(await progressive.core);
+  assert.deepEqual(parseMap(first.map).roomArrival,arrival);
+  const repeat=parseMap({...base,roomArrival:{...arrival,visit:'visit-two'}});
+  const signature=map=>mapCode('custom-'+mapCode(JSON.stringify(map)));
+  assert.notEqual(signature(repeat),signature(route));
+  const project=parseWorldProject(containing([{id:'first',map:route}]),parseMap,maxMapBytes);
+  assert.equal(project.maps[0].map.roomArrival,undefined);
+  assert.deepEqual(project.maps[0].map.spawn,base.spawn);
 });

@@ -1,4 +1,4 @@
-import {createArrivalGate} from './world-project.js';
+import {createArrivalGate,projectId} from './world-project.js';
 import {applySurfaceMaterial} from './surface-materials.js';
 import {createControlLabels,createTerminalScreen,terminalInput,toggleTerminalPower} from './terminal-runtime.js';
 import {digImpactStrength,mineableImpact,recordOreStrike,terrainDigSettings} from './mining.js';
@@ -39,6 +39,8 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     parallel:()=>headsetBrowser||isImmersive()?2:8,
     onOversize:()=>inform('Une texture a été ignorée : maximum 2048 px.')});
   let loadRequest=0,roomBase=null,loadedSource=null,progressiveRoom=null,projectMap=false;
+  let packedRoute=null;
+  const activeRoomArrival=()=>(roomBase||projectMap)?map?.roomArrival:null;
   let map=null, signature='', selection=-1,moving=-1,status='', lastGhostKey='';
   const slab=new T.BoxGeometry(1,1,1),ramp=rampGeometry();
   const ghost=new T.Mesh(slab,new T.MeshBasicMaterial({color:'#8be4b9',wireframe:true,transparent:true,opacity:.8,depthWrite:false}));
@@ -656,27 +658,41 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
   function applyMap(value,serialized,preparedSignature,start=performance.now()){
     loadProfile.cancel();
     map=value;selection=moving=-1;
-    boot.set(map?.spawn.x??0,map?.spawn.y??0,map?.spawn.z??3);
-    rebuild(serialized,preparedSignature);onReset(map?.spawn.yaw??0);
+    const arrival=activeRoomArrival(),spawn=arrival??map?.spawn;
+    boot.set(spawn?.x??0,spawn?.y??0,spawn?.z??3);
+    rebuild(serialized,preparedSignature);
+    if(arrival)arrivalGate.lock();
+    onReset(spawn?.yaw??0,roomBase?arrival:null);
     if(map)loadProfile.prepared(map.name,start,map.pieces.length);
   }
   function load(value,start=performance.now()){loadValidated(parseMap(value),start);}
   function loadValidated(validated,start,fromProject=false){
-    projectMap=fromProject;
+    projectMap=fromProject;packedRoute=null;
     loadRequest++;roomBase=null;loadedSource=null;history.length=0;
     applyMap(validated,undefined,undefined,start);
     inform('Map : '+(map?.name??'Arène')+' · '+(map?.pieces.length??0)+' pièces');
   }
-  function loadWorldMap(next){
-    const previous=map,wasProject=projectMap;
-    try{loadValidated(next,performance.now(),true);}
+  async function prepareRoomRoute(next,arrival,transition){
+    const candidate=parseMap({...next,roomArrival:{...arrival,transition,visit:projectId()}});
+    if(!candidate.roomArrival)throw Error('Le repère d’arrivée est invalide.');
+    const encoded=await encodeRoomMapLink(candidate,true);
+    if(!encoded)throw Error('Cette carte dépasse la capacité de transfert du salon.');
+    return {candidate,encoded};
+  }
+  function loadWorldMap(next,encoded){
+    const previous=map,wasProject=projectMap,previousRoute=packedRoute;
+    try{
+      loadValidated(next,performance.now(),true);
+      if(encoded)packedRoute={signature,encoded};
+    }
     catch(error){
       if(previous)loadValidated(previous,performance.now(),wasProject);else reset();
+      packedRoute=previousRoute;
       throw error;
     }
   }
   function reset(){
-    projectMap=false;
+    projectMap=false;packedRoute=null;
     loadRequest++;roomBase=null;loadedSource=null;history.length=0;
     applyMap(null);inform('Arène intégrée');
   }
@@ -833,7 +849,15 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
   }
   function leaveRoomMap(){
     loadRequest++;
-    if(!roomBase)return;
+    if(!roomBase){
+      if(projectMap&&map?.roomArrival){
+        delete map.roomArrival;
+        boot.set(map.spawn.x,map.spawn.y,map.spawn.z);
+        signature='custom-'+mapCode(JSON.stringify(map));
+        packedRoute=null;
+      }
+      return;
+    }
     const previous=roomBase;
     roomBase=null;loadedSource=previous.source;
     history.splice(0,history.length,...previous.history);
@@ -902,6 +926,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     if(!forRoom&&loadedSource?.signature===signature&&loadedSource.url.startsWith('https:'))return loadedSource.url;
     if(typeof CompressionStream==='undefined')return null;
     if(forRoom==='progressive')return prepareProgressiveMap(map);
+    if(forRoom&&packedRoute?.signature===signature)return packedRoute.encoded;
     const packed=await encodeRoomMapLink(map,forRoom);
     return packed;
   }
@@ -954,14 +979,14 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     get loadMetrics(){return loadProfile.last;},
     get currentMap(){return map;},
     lockWorldLinks:()=>arrivalGate.lock(),
-    loadWorldMap,
+    prepareRoomRoute,loadWorldMap,
     updateLights:(position,direction)=>mapLights.update(position,false,direction),get trafficCount(){return traffic.count;},get entities(){return map?.entities;},get soundZones(){return map?.soundZones;},get soundAssets(){return map?.soundAssets;},get boundary(){return map?.boundary??null;},updateFlights,checkTriggers,interactReaction,touchReaction,updateHinges,interactHinge,receiveHingeRequest,hingeSnapshot,receiveHinges,get worldLimits(){return worldLimits;},placedModels:()=>map?.pieces.filter(p=>p.model?.kind==='prop'&&(!p.worldLink||p.worldLink.mode==='use'))??[],modelPieces:()=>map?.pieces.filter(p=>!p.terrain&&p.name!=='Sol')??[],refreshMaterials,queueTerrainImpact,updateDigging,load,loadURL,loadRoomMap,loadRoomCore,loadRoomImage,leaveRoomMap,roomMapSource,reset,blank,undo,save,edit,recenter,inform,
     mirrors:()=>mirrorRows,
     get usesBuiltInMirror(){return !map||map.arenaBase&&!map.editableArena&&!map.pieces.some(piece=>piece.sceneryId==='lab-mirror');},
     clearGhost(){ghost.visible=false;},get active(){return Boolean(map);},get builtIn(){return !map||map.arenaBase===true;},get assetLayer(){return map?.assetLayer===true;},
     hasAsset(assetId){return Boolean(map?.pieces.some(piece=>piece.model?.assetId===assetId));},
     getAssetPiece(assetId){return map?.pieces.find(piece=>piece.model?.assetId===assetId)??null;},
-    get status(){return status;},get yaw(){return map?.spawn.yaw??0;},
+    get status(){return status;},get yaw(){return (activeRoomArrival()??map?.spawn)?.yaw??0;},
     get worldSize(){return map?.worldSize??0;},get fogDistance(){return map?.environment?.fog?map.environment.fogFar:0;},
     get nodes(){return map?.pieces.length??0;},get name(){return map?.name??null;},get roomMapId(){return progressiveRoom?.id??null;},get exercise(){return map?.exercise??null;},get signature(){return signature;},
   };

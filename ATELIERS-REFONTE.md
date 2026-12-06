@@ -107,6 +107,12 @@ Les outils de transformation agissent sur la sélection. Le point de départ se 
 - Les passages automatiques se réarment une fois le joueur sorti de la zone d’arrivée. Les réglages du joueur restent actifs. En solo, une option de liaison emporte les objets tenus du catalogue, hors accessoires propres à la carte.
 - Les transferts entre cartes se jouent en solo. La synchronisation d’un changement de carte pour les participants d’un salon reste à réaliser.
 
+## Disponible en R103
+
+- Quand l’hôte franchit une liaison entre cartes du projet, le salon suit vers le repère choisi. Les invités reçoivent la destination par le transfert habituel du salon, même sans posséder le projet. Un passage local affecte seulement le joueur qui le déclenche.
+- Le passage entre cartes se déclenche côté hôte. Une destination indisponible laisse le salon sur la carte précédente. Le point de départ de la carte reste celui défini dans l’atelier.
+- Les objets de catalogue tenus par l’hôte peuvent suivre selon le réglage de la liaison. Les invités retrouvent les objets de la destination.
+
 ## Validation du flux complet
 
 - Tracer la passerelle, éditer un angle, contrôler les raccords de collision, sauvegarder et rouvrir.

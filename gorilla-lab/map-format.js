@@ -1,4 +1,4 @@
-import {normalizeArrivals,normalizeWorldLink} from './world-project.js';
+import {normalizeArrivals,normalizeRoomArrival,normalizeWorldLink} from './world-project.js';
 import {normalizeMapGenerators} from './decor-generator.js';
 import {normalizeSurfaceMaterial} from './surface-materials.js';
 import {normalizeWater} from './water.js';
@@ -53,7 +53,7 @@ export function parseMap(input){
   const soundZones=normalizeSoundZones(input.soundZones),soundAssets=normalizeSoundAssets(input.soundAssets);
   const traffic=normalizeTraffic(input.traffic),entities=normalizeEntities(input.entities);
   const generators=normalizeMapGenerators(input.generators),generatorIds=new Set(generators.map(entry=>entry.id));
-  const arrivals=normalizeArrivals(input.arrivals);
+  const arrivals=normalizeArrivals(input.arrivals),roomArrival=normalizeRoomArrival(input.roomArrival);
   const pieces=input.pieces.filter(piece=>
     !isRetiredArenaAsset(piece?.sceneryId)&&!isRetiredArenaModel(piece?.model));
   return {
@@ -63,7 +63,8 @@ export function parseMap(input){
     ...(environment?{environment}:{}),
     ...(traffic.length?{traffic}:{}),
     ...(generators.length?{generators}:{}),
-    ...(arrivals.length?{arrivals}:{}),...(entities.length?{entities}:{}),
+    ...(arrivals.length?{arrivals}:{}),
+    ...(roomArrival?{roomArrival}:{}),...(entities.length?{entities}:{}),
     ...(soundZones.length?{soundZones}:{}),...(soundAssets.length?{soundAssets}:{}),
     ...(boundary?.diameter>0?{boundary:{diameter:number(boundary.diameter,12,2048,650),ceiling:number(boundary.ceiling,3,256,128)}}:{}),
     spawn:{x:number(s.x,-maxWorldReach,maxWorldReach,0),y:number(s.y,-maxWorldHeight,maxWorldHeight,.06),z:number(s.z,-maxWorldReach,maxWorldReach,3),yaw:number(s.yaw,-360,360,0)},

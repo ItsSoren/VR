@@ -912,7 +912,8 @@ const localCreaturePlayer={id:0,x:0,y:0,z:0};
   maps=connectMaps({scene,arena,boot,isImmersive:()=>renderer.xr.isPresenting,
     textureAnisotropy:()=>Math.min(renderer.capabilities.getMaxAnisotropy(),
       renderer.xr.isPresenting||mobileScreen?liveLevel>=7?4:2:liveLevel>=8?16:liveLevel>=4?8:4),
-    onReset:angle=>{
+    onReset:(angle,roomArrival)=>{
+  const trackingYaw=bodyYaw-yaw;
   cancelSphereBenchmark('carte changée');
   sphereBenchPair=[];
   clearObjects();spectator.clearMapReplicas();
@@ -934,6 +935,10 @@ const localCreaturePlayer={id:0,x:0,y:0,z:0};
     diagnostics.record('sphere-test-ready',{objects:2});
   }
   spawnPlacedModels();
+  if(roomArrival){
+    positionAtArrival(roomArrival,trackingYaw);
+    if(roomArrival.transition==='fade')animateWorldFade(1,0,220);
+  }
 },onVisual:applyVisual,
   getLevel:()=>liveLevel,lowTerrainDetail:()=>renderer.xr.isPresenting&&liveLevel<=3&&!settings.mapEdit,defaultObjects:[...arena.builtObjects,...scene.children.filter(n=>!beforeFixtures.has(n)),mirrorBacking],
 });
@@ -2502,23 +2507,31 @@ function restoreHeldAfterTransfer(items){
 async function useWorldLink(link){
   if(portalInProgress||performance.now()<portalCooldown||riddenVehicle)return;
   const sourceMap=maps.currentMap;
-  const inProject=worldProject&&worldMap===maps.currentMap&&!spectator.role;
+  const role=spectator.role,room=spectator.roomIdentity;
+  const inProject=worldProject&&worldMap===sourceMap&&(!role||role==='vr');
   const headAngle=bodyYaw-yaw;
   let target;
   try{
-    if(spectator.role&&link.map!=='local')throw Error('Le changement de carte du projet se fait en solo.');
+    if(role&&role!=='vr'&&link.map!=='local')throw Error('L’hôte déclenche les passages entre cartes du salon.');
     target=resolveWorldLink(inProject?worldProject:null,inProject?worldCard:null,maps.currentMap,link);
   }catch(error){showGameHint(error.message);return;}
   portalInProgress=true;
   const fade=link.transition==='fade';
+  let fading=false;
   try{
-    if(fade)await animateWorldFade(0,1,160);
-    if(maps.currentMap!==sourceMap||(spectator.role&&!target.same))return;
+    let route=null;
+    if(!target.same&&role==='vr'){
+      showGameHint('Préparation de la destination du salon…');
+      route=await maps.prepareRoomRoute(target.map,target.arrival,link.transition);
+    }
+    if(maps.currentMap!==sourceMap||spectator.roomIdentity!==room)return;
+    if(fade){fading=true;await animateWorldFade(0,1,160);}
+    if(maps.currentMap!==sourceMap||spectator.roomIdentity!==room)return;
     if(!target.same){
       const held=snapshotHeldForTransfer();
       const snapshot={x:rig.position.x,y:rig.position.y,z:rig.position.z,yaw:T.MathUtils.radToDeg(yaw)},oldPitch=pitch;
       try{
-        maps.loadWorldMap(target.map);
+        maps.loadWorldMap(route?.candidate??target.map,route?.encoded);
         requireClearArrival(target.arrival);
       }catch(error){
         if(maps.currentMap!==sourceMap)maps.loadWorldMap(sourceMap);
@@ -2541,7 +2554,7 @@ async function useWorldLink(link){
     window.dispatchEvent(new CustomEvent('gorilla-world-arrival',{detail:{card:target.id,map:target.map.name,anchor:link.anchor}}));
   }catch(error){showGameHint('Le transfert a échoué. '+error.message);}
   finally{
-    if(fade)await animateWorldFade(1,0,200);
+    if(fading)await animateWorldFade(1,0,200);
     portalInProgress=false;portalCooldown=performance.now()+350;
   }
 }

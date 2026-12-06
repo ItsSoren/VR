@@ -40,7 +40,9 @@ export function parseWorldProject(input,parseMap,maxMapBytes){
     ids.add(card.id);
     const raw=JSON.stringify(card.map);
     if(!raw||encoder.encode(raw).length>maxMapBytes)throw Error('Une carte du projet dépasse 16 Mo.');
-    return {id:card.id,map:parseMap(card.map)};
+    const map=parseMap(card.map);
+    delete map.roomArrival;
+    return {id:card.id,map};
   });
   const result={format:'gorilla-lab-world',version:1,name:title(input.name,'Mon projet'),
     entry:ids.has(input.entry)&&input.entry!=='local'?input.entry:maps[0].id,maps};
@@ -66,4 +68,12 @@ export function createArrivalGate(){
       return false;
     },
   };
+}
+
+export function normalizeRoomArrival(value){
+  if(typeof value?.visit!=='string'||!validId.test(value.visit)
+    ||!['x','y','z','yaw'].every(key=>Number.isFinite(value[key])))return null;
+  return {visit:value.visit,x:bound(value.x,-1024,1024),y:bound(value.y,-19990,19990),
+    z:bound(value.z,-1024,1024),yaw:bound(value.yaw,-360,360),
+    ...(value.transition==='fade'?{transition:'fade'}:{})};
 }
