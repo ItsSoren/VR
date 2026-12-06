@@ -84,6 +84,12 @@ Les outils de transformation agissent sur la sélection. Le point de départ se 
 - **Transparence** dans la hiérarchie des deux ateliers allège la sélection et permet de viser les pièces derrière. La sélection reste récupérable dans la liste. **Tout afficher** rétablit l’aperçu.
 - L’atelier des cartes réunit dans **Créer** la **Bibliothèque**, les **Formes**, le **Sol**, l’**Eau** et le raccourci vers l’atelier d’esquisse.
 
+## Disponible en R100
+
+- Dans **Texturer → Stickers**, importe un PNG, un WebP ou un JPEG, puis clique sur une face visible. L’alpha est conservé. Pour un fond uni, sélectionne sa couleur et règle la tolérance avant l’import.
+- Chaque pièce peut recevoir jusqu’à quatre stickers. Tu peux modifier leur largeur, leur angle et leur opacité, changer leur ordre ou les retirer. Ils suivent les transformations de la pièce et sont conservés dans le JSON du modèle et de la carte.
+- La peinture directe et la refonte de l’aperçu des textures restent dans le lot 5.
+
 ## Validation du flux complet
 
 - Tracer la passerelle, éditer un angle, contrôler les raccords de collision, sauvegarder et rouvrir.

@@ -1,3 +1,4 @@
+import {addModelStickerCoordinates,applyModelStickers,normalizeModelStickers} from './model-stickers.js';
 import {applySurfaceMaterial,normalizeSurfaceMaterial} from './surface-materials.js';
 import {normalizeInteractionChannel} from './interaction-channel.js';
 import {normalizeDeposit} from './mining.js';
@@ -170,6 +171,7 @@ export function normalizeModelPack(input) {
       parts: raw.parts.filter(part=>!isRetiredArenaAsset(part?.assetId)).map((part, index) => {
         const effect=normalizeModelEffect(part?.effect);
         const surfaceMaterial=normalizeSurfaceMaterial(part?.surfaceMaterial);
+        const stickers=normalizeModelStickers(part?.stickers);
         const actionId=typeof part?.actionId==='string'&&actionIdPattern.test(part.actionId)&&!actionIds.has(part.actionId)?part.actionId:null;
         if(actionId)actionIds.add(actionId);
         const reaction=raw.kind==='structure'?normalizePartReaction(part?.reaction,part?.zone):null;
@@ -181,6 +183,7 @@ export function normalizeModelPack(input) {
         ...(hinge?{hinge}:{}),
         ...(effect?{effect}:{}),
         ...(surfaceMaterial?{surfaceMaterial}:{}),
+        ...(stickers.length?{stickers}:{}),
         ...(booleans.length?{booleans}:{}),
         ...(actionId?{actionId}:{}),
         ...(reaction?{reaction}:{}),
@@ -313,7 +316,7 @@ function repeatedSurface(surface){
   return texture;
 }
 export function modelPartOwnMaterial(part){
-  return Boolean(part?.surfaceMaterial||part?.effect||part?.texture||part?.uv||part?.surface==='windows'||part?.shape==='asset'||part?.finish&&part.finish!=='original');
+  return Boolean(part?.stickers?.length||part?.surfaceMaterial||part?.effect||part?.texture||part?.uv||part?.surface==='windows'||part?.shape==='asset'||part?.finish&&part.finish!=='original');
 }
 
 function projectModelUv(geometry,part,metricScale,metricTransform){
@@ -378,6 +381,7 @@ export function createModelPartGeometry(part,metricScale=new T.Vector3(...part.s
       break;
     }finally{operand?.dispose();}
   }
+  if(part.stickers?.length)addModelStickerCoordinates(geometry);
   const angles = part.rotation.map(T.MathUtils.degToRad);
   geometry.scale(...part.scale);
   geometry.rotateX(angles[0]);
@@ -407,7 +411,9 @@ export function createModelPartGeometry(part,metricScale=new T.Vector3(...part.s
 
 export function createModelPartMaterial(part){
   const material=createBasePartMaterial(part);
-  return applyModelEffect(part?.surfaceMaterial?applySurfaceMaterial(material,part.surfaceMaterial):material,part?.effect);
+  if(part?.surfaceMaterial)applySurfaceMaterial(material,part.surfaceMaterial);
+  applyModelEffect(material,part?.effect);
+  return applyModelStickers(material,part?.stickers);
 }
 function createBasePartMaterial(part){
   const asset=part?.shape==='asset'?getBuiltinAsset(part.assetId):null;
@@ -483,6 +489,9 @@ export function createMapModelPartGeometry(part,scale,mode){
 }
 function centeredGeometry(parts,scale=null,mode) {
   const pieces=parts.map(part=>createMapModelPartGeometry(part,scale,mode));
+  if(parts.some(part=>part.stickers?.length)){
+    for(const piece of pieces)if(!piece.hasAttribute('stickerPoint'))addModelStickerCoordinates(piece);
+  }
   const geometry = mergeGeometries(pieces,mode==='metric'||parts.some(modelPartOwnMaterial));
   pieces.forEach(piece => piece.dispose());
   geometry.center();

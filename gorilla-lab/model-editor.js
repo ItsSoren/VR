@@ -15,6 +15,7 @@ import {
 } from './model-pack.js';
 import {createBuiltinModelTemplates} from './model-assets.js';
 import {openTextureStudio} from './texture-studio.js';
+import {normalizeModelStickers,readStickerImage,stickerLimit} from './model-stickers.js';
 import {createSurfaceMaterialEditor} from './surface-materials.js';
 import {openShapeStudio} from './shape-studio.js';
 import {modelFacePosition,modelGroupTransform,scaleHandleSigns} from './editor-scale.js';
@@ -108,6 +109,98 @@ const partMaterialEditor=createSurfaceMaterialEditor({
     else delete part.surfaceMaterial;
     markDirty();updateInspector();updatePreview();
   },
+});
+let pendingSticker=null,stickerIndex=0,stickerImportRequest=0;
+const stickerStatus=$('sticker-status');
+function cancelStickerPlacement(){
+  stickerImportRequest++;
+  pendingSticker=null;
+  delete canvas.dataset.stickerPlacement;
+  $('sticker-cancel').hidden=true;
+  stickerStatus.textContent='';
+}
+function refreshStickers(part){
+  $('part-stickers').hidden=!part;
+  const stickers=part?.stickers??[];
+  $('sticker-properties').hidden=!stickers.length;
+  stickerIndex=clamp(stickerIndex,0,Math.max(0,stickers.length-1));
+  $('sticker-list').replaceChildren(...stickers.map((sticker,index)=>new Option(sticker.name,index)));
+  $('sticker-list').value=String(stickerIndex);
+  $('sticker-back').disabled=stickerIndex===0;
+  $('sticker-forward').disabled=stickerIndex>=stickers.length-1;
+  const sticker=stickers[stickerIndex];
+  if(!sticker)return;
+  $('sticker-width').value=Number(sticker.size[0].toFixed(4));
+  $('sticker-angle').value=sticker.angle;
+  $('sticker-opacity').value=Math.round(sticker.opacity*100);
+}
+$('sticker-remove-color').onchange=event=>{
+  $('sticker-key-options').hidden=!event.target.checked;
+};
+$('sticker-import').onclick=()=>$('sticker-file').click();
+$('sticker-cancel').onclick=cancelStickerPlacement;
+$('sticker-file').onchange=async event=>{
+  const file=event.target.files?.[0];
+  event.target.value='';
+  if(!file)return;
+  cancelStickerPlacement();
+  const request=stickerImportRequest,owner=modelId;
+  stickerStatus.textContent='Préparation de l’image…';
+  try{
+    const key=$('sticker-remove-color').checked?$('sticker-key').value:null;
+    const tolerance=clamp(Number($('sticker-tolerance').value)||0,0,70);
+    const image=await readStickerImage(file,key,tolerance);
+    if(request!==stickerImportRequest||modelId!==owner)return;
+    pendingSticker={...image,name:file.name.replace(/\.[^.]+$/,''),owner};
+    canvas.dataset.stickerPlacement='';
+    $('sticker-cancel').hidden=false;
+    setTool('select');
+    stickerStatus.textContent='Clique sur la face qui doit recevoir l’image.';
+  }catch(error){
+    if(request===stickerImportRequest)stickerStatus.textContent=error.message||'Cette image ne peut pas être ouverte.';
+  }
+};
+$('sticker-list').onchange=event=>{
+  stickerIndex=Number(event.target.value);
+  refreshStickers(currentPart());
+};
+for(const [id,edit] of [
+  ['sticker-width',(sticker,value)=>{
+    const width=clamp(value,.005,128);
+    sticker.size=[width,clamp(sticker.size[1]*width/sticker.size[0],.005,128)];
+  }],
+  ['sticker-angle',(sticker,value)=>{sticker.angle=clamp(value,-180,180);}],
+  ['sticker-opacity',(sticker,value)=>{sticker.opacity=clamp(value/100,0,1);}],
+]){
+  $(id).onchange=event=>{
+    const part=currentPart(),sticker=part?.stickers?.[stickerIndex];
+    if(!sticker||!Number.isFinite(event.target.valueAsNumber))return refreshStickers(part);
+    remember();
+    edit(sticker,event.target.valueAsNumber);
+    markDirty();refreshStickers(part);updatePreview();
+  };
+}
+for(const [id,direction] of [['sticker-back',-1],['sticker-forward',1]]){
+  $(id).onclick=()=>{
+    const part=currentPart(),stickers=part?.stickers;
+    const destination=stickerIndex+direction;
+    if(!stickers?.[destination])return;
+    remember();
+    [stickers[stickerIndex],stickers[destination]]=[stickers[destination],stickers[stickerIndex]];
+    stickerIndex=destination;
+    markDirty();refreshStickers(part);updatePreview();
+  };
+}
+$('sticker-delete').onclick=()=>{
+  const part=currentPart();
+  if(!part?.stickers?.[stickerIndex])return;
+  remember();
+  part.stickers.splice(stickerIndex,1);
+  if(!part.stickers.length)delete part.stickers;
+  markDirty();refreshStickers(part);updatePreview();
+};
+document.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&pendingSticker)cancelStickerPlacement();
 });
 const selectedIndices=()=>multi.size?[...multi]:currentPart()?[partIndex]:[];
 const selectedMeshes=()=>selectedIndices().map(i=>previews.children[i]).filter(Boolean);
@@ -324,6 +417,7 @@ function updateInspector(){
   $('part-inspector').hidden=!part;
   $('part-surface-material').hidden=!part;
   partMaterialEditor.refresh();
+  refreshStickers(part);
   $('part-empty').hidden=!!part||['settings','collision','publish','avatar','animation'].includes($('model-inspector').dataset.tab);
   if(model){
     if(document.activeElement!==$('model-name'))$('model-name').value=model.name;
@@ -474,6 +568,7 @@ function setHitboxMode(mode){
   if(mode==='box')setTool('scale');else setTool('select');
 }
 function setPanel(tab){
+  if(tab!=='appearance')cancelStickerPlacement();
   if(tab!=='collision'&&hitboxEditing){
     hitboxEditing=false;
     setTool('select');
@@ -1015,6 +1110,7 @@ function partMesh(part){
   }
   const mesh=new T.Mesh(createModelPartGeometry(source,new T.Vector3(...part.scale)),partMaterial);
   mesh.userData.ownMaterial=ownMaterial;
+  partMaterial.userData.stickersReady?.then(render);
   const image=partMaterial?.map?.image;
   if(image?.addEventListener&&!image.complete)image.addEventListener('load',render,{once:true});
   mesh.position.fromArray(part.position);
@@ -1220,13 +1316,50 @@ for(const button of document.querySelectorAll('.rail-btn[data-tool]')){
 
 let pickStart=null,rightStart=null;
 const raycaster=new T.Raycaster(),pointer=new T.Vector2();
-function pick(event){
-  if(!renderer||rigPreview)return -1;
+function pickSurface(event){
+  if(!renderer||rigPreview)return null;
   const rect=canvas.getBoundingClientRect();
   pointer.set(2*(event.clientX-rect.left)/rect.width-1,1-2*(event.clientY-rect.top)/rect.height);
   raycaster.setFromCamera(pointer,camera);
-  const hit=raycaster.intersectObjects(previews.children.filter(mesh=>mesh.visible&&!mesh.userData.ghosted),false).find(hit=>modelSection?.contains(hit.point)??true);
+  return raycaster.intersectObjects(previews.children.filter(mesh=>mesh.visible&&!mesh.userData.ghosted),false)
+    .find(hit=>modelSection?.contains(hit.point)??true);
+}
+function pick(event){
+  const hit=pickSurface(event);
   return hit?previews.children.indexOf(hit.object):-1;
+}
+function placeSticker(event){
+  if(pendingSticker.owner!==modelId){cancelStickerPlacement();return;}
+  const hit=pickSurface(event);
+  if(!hit?.face){stickerStatus.textContent='Vise une face visible du modèle.';return;}
+  const index=previews.children.indexOf(hit.object);
+  const part=currentModel()?.parts[index];
+  if(!part||part.zone==='trigger'){stickerStatus.textContent='Vise une pièce visible en jeu.';return;}
+  if((part.stickers?.length??0)>=stickerLimit){
+    stickerStatus.textContent='Cette pièce a déjà quatre stickers. Choisis une autre pièce.';
+    return;
+  }
+  const center=hit.object.worldToLocal(hit.point.clone());
+  const normal=hit.normal??hit.face.normal;
+  const bounds=hit.object.geometry.boundingBox??(hit.object.geometry.computeBoundingBox(),hit.object.geometry.boundingBox);
+  const size=bounds.getSize(new T.Vector3());
+  const up=Math.abs(normal.y)>.92?new T.Vector3(0,0,-1):new T.Vector3(0,1,0);
+  const tangent=up.cross(normal).normalize();
+  const bitangent=new T.Vector3().crossVectors(normal,tangent);
+  const span=axis=>Math.abs(axis.x)*size.x+Math.abs(axis.y)*size.y+Math.abs(axis.z)*size.z;
+  const width=Math.min(span(tangent),span(bitangent)*pendingSticker.aspect)*.55;
+  const [sticker]=normalizeModelStickers([{
+    image:pendingSticker.image,name:pendingSticker.name,center:center.toArray(),
+    normal:normal.toArray(),size:[width,width/pendingSticker.aspect],
+  }]);
+  if(!sticker)return;
+  remember();
+  part.stickers??=[];
+  stickerIndex=part.stickers.push(sticker)-1;
+  cancelStickerPlacement();
+  selectPart(index);
+  markDirty();updatePreview();
+  stickerStatus.textContent='Sticker posé. Ajuste sa taille, son angle ou son opacité.';
 }
 canvas.addEventListener('pointerdown',event=>{
   if(sculptWorkspace)return;
@@ -1239,6 +1372,7 @@ canvas.addEventListener('pointerup',event=>{
   const from=pickStart;pickStart=null;
   if(event.button!==0||from?.id!==event.pointerId
       ||Math.hypot(event.clientX-from.x,event.clientY-from.y)>5)return;
+  if(pendingSticker){placeSticker(event);return;}
   const extend=event.shiftKey||event.ctrlKey||event.metaKey;
   if(rigPreview){
     const rect=canvas.getBoundingClientRect();

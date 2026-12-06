@@ -215,6 +215,11 @@ color:#aabcc4}
 #hitbox-preview-toggle{accent-color:#eab46a}
 
 #part-surface-material{margin-bottom:13px}
+#part-stickers{margin:0 0 14px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+#part-stickers [role=status]{min-height:1em;font-size:11px;color:var(--muted)}
+#part-stickers .sticker-row:not([hidden]){display:flex;gap:6px;flex-wrap:wrap}
+#part-stickers .sticker-row label{flex:1;min-width:65px}
+canvas[data-sticker-placement]{cursor:crosshair!important}
 #part-surface-material .fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 6px}
 #part-surface-material .piece-actions{display:flex;flex-wrap:wrap;gap:5px}
 #part-surface-material .piece-actions button{font-size:11px}
@@ -470,6 +475,33 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
             </div>
             <div class="panel-body" id="appearance-panel">
               <div id="part-surface-material"><h3>Matériau</h3></div>
+              <details id="part-stickers" open>
+                <summary>Stickers</summary>
+                <div class="sticker-row">
+                  <button type="button" id="sticker-import">Importer une image</button>
+                  <button type="button" id="sticker-cancel" hidden>Annuler la pose</button>
+                </div>
+                <input type="file" id="sticker-file" accept="image/png,image/webp,image/jpeg" hidden>
+                <label><input type="checkbox" id="sticker-remove-color"> Rendre une couleur transparente</label>
+                <div class="sticker-row" id="sticker-key-options" hidden>
+                  <label>Couleur <input type="color" id="sticker-key" value="#ffffff"></label>
+                  <label>Tolérance (%) <input type="number" id="sticker-tolerance" min="0" max="70" value="15"></label>
+                </div>
+                <p id="sticker-status" role="status"></p>
+                <div id="sticker-properties" hidden>
+                  <label>Sticker de la pièce <select id="sticker-list"></select></label>
+                  <div class="sticker-row">
+                    <label>Largeur locale <input id="sticker-width" type="number" min=".005" max="128" step=".01"></label>
+                    <label>Angle (°) <input id="sticker-angle" type="number" min="-180" max="180" step="1"></label>
+                    <label>Opacité (%) <input id="sticker-opacity" type="number" min="0" max="100" step="1"></label>
+                  </div>
+                  <div class="sticker-row">
+                    <button type="button" id="sticker-back">Reculer le calque</button>
+                    <button type="button" id="sticker-forward">Avancer le calque</button>
+                    <button type="button" id="sticker-delete">Retirer le sticker</button>
+                  </div>
+                </div>
+              </details>
               <div id="part-legacy-color">
                 <h3>Couleur</h3>
                 <label>Teinte<input id="part-color" type="color"></label>

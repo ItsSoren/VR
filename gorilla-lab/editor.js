@@ -1240,6 +1240,9 @@ function rebuildScene() {
     if(piece.model) {
       const mesh=new T.Mesh(createModelUnitGeometry(piece.model,new T.Vector3(piece.w,piece.h,piece.d),piece.modelTextureScale),
         createModelMaterial(piece.model,piece.modelTextureScale));
+      for(const material of Array.isArray(mesh.material)?mesh.material:[mesh.material]){
+        material.userData.stickersReady?.then(queueRender);
+      }
       mesh.castShadow=mesh.receiveShadow=true;
       // Complex models can contain gaps or thin/back-facing faces. This invisible
       // unit box makes the whole model's bounds reliably clickable in the editor.
