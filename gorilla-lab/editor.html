@@ -376,6 +376,32 @@
   #create-menu summary{cursor:pointer;white-space:nowrap;color:#cde7da;padding:5px 8px}
   #create-menu .precision-options{position:absolute;z-index:12;right:0;min-width:175px;padding:8px;display:grid;gap:4px;background:#24353d;border:1px solid #536775;border-radius:6px}
   #create-menu .precision-options a{color:#cde7da;padding:6px}
+  #generator-dialog{width:min(1060px,96vw);max-height:92dvh;overflow:auto;background:#202d36;color:#eef3ed;
+    border:1px solid #536a76;border-radius:8px;padding:16px}
+  #generator-dialog::backdrop{background:#071019b8}
+  #generator-dialog header,#generator-dialog footer,#generator-dialog .generator-actions{
+    display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+  #generator-dialog header{justify-content:space-between;margin-bottom:12px}
+  #generator-dialog header h2{margin:0;font-size:18px}
+  #generator-dialog input,#generator-dialog select{width:100%;min-width:0}
+  #generator-dialog input[type=checkbox]{width:auto}
+  #generator-dialog .generator-workspace{display:grid;grid-template-columns:1fr 1.05fr;gap:16px;margin:12px 0}
+  #generator-dialog .generator-controls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+  #generator-dialog label{display:block;color:#aabfcb;font-size:11px}
+  #generator-dialog .generator-wide{grid-column:span 2}
+  #generator-plan{width:100%;height:auto;max-height:40vh;border:1px solid #3e5863;border-radius:5px;
+    touch-action:none;cursor:crosshair;margin-top:8px}
+  #generator-dialog th{text-align:left;color:#b5cbd6;font-size:11px;font-weight:600}
+  #generator-dialog table{width:100%;margin-top:8px}
+  #generator-dialog td{font-size:11px}
+  #generator-dialog td input[type=number]{min-width:52px}
+  #generator-dialog .generator-actions select{width:auto;flex:1}
+  #generator-dialog footer{position:sticky;bottom:-16px;background:#202d36;border-top:1px solid #465761;padding:8px 0}
+  #generator-status{flex:1;min-width:210px;margin:0;font-size:12px}
+  #generator-status[data-error=true]{color:#ffb99f}
+  #generator-dialog button[aria-pressed=true]{background:#354f59;border-color:#76c5ba}
+  @media(max-width:780px){#generator-dialog .generator-workspace{grid-template-columns:1fr}
+    #generator-dialog{padding:10px}#generator-dialog footer{bottom:-10px}}
 </style>
 </head>
 <body>
@@ -737,6 +763,63 @@
       </details>
     </aside>
   </main>
+  <dialog id="generator-dialog" aria-labelledby="generator-title">
+    <header><h2 id="generator-title">Générateurs de décors</h2><button type="button" id="generator-close">Fermer</button></header>
+    <div class="generator-actions">
+      <select id="generator-groups" aria-label="Groupe dans la carte"></select>
+      <select id="generator-recipes" aria-label="Bibliothèque de recettes"></select>
+      <button type="button" id="generator-new">Nouvelle recette</button>
+      <button type="button" id="generator-save">Mémoriser</button>
+      <button type="button" id="generator-import">Importer</button>
+      <button type="button" id="generator-export">Exporter</button>
+      <input type="file" id="generator-file" accept=".json,application/json" hidden>
+    </div>
+    <div class="generator-workspace">
+      <section>
+        <div class="generator-controls">
+          <label class="generator-wide">Nom de la recette<input id="generator-name" maxlength="40"></label>
+          <label>Disposition<select id="generator-layout"><option value="grid">Grille</option><option value="rows">Rangées</option><option value="maze">Labyrinthe</option></select></label>
+          <label>Pas (m)<input id="generator-spacing" type="number" min="2" max="64" step=".1"></label>
+          <label>Espacement libre (m)<input id="generator-gap" type="number" min="0" max="32" step=".1"></label>
+          <label>Densité (%)<input id="generator-density" type="number" min="0" max="100"></label>
+          <label class="generator-wide">Graine<input id="generator-seed" maxlength="64"></label>
+          <button type="button" id="generator-seed-random">Nouvelle graine</button>
+          <label class="generator-wide">Un luminaire toutes les N cases · 0 = aucun<input id="generator-lights" type="number" min="0" max="12"></label>
+        </div>
+        <h3>Règles de placement</h3>
+        <div class="generator-actions">
+          <select id="generator-source" aria-label="Modèle à utiliser"></select>
+          <button type="button" id="generator-source-add">Ajouter le modèle</button>
+          <button type="button" id="generator-selection-add">Ajouter la pièce sélectionnée</button>
+        </div>
+        <table>
+          <thead><tr><th>Pièce</th><th>Rôle</th><th>Poids</th><th>Orientation</th><th>Obligatoire</th><th></th></tr></thead>
+          <tbody id="generator-rules"></tbody>
+        </table>
+      </section>
+      <section>
+        <div class="generator-actions">
+          <button type="button" id="generator-draw-zone">Tracer la zone</button>
+          <button type="button" id="generator-draw-reserve">Réserver un espace</button>
+          <button type="button" id="generator-remove-reserve">Retirer la dernière réserve</button>
+        </div>
+        <canvas id="generator-plan" width="640" height="400" aria-label="Aperçu du décor sur le plan"></canvas>
+        <div class="generator-controls">
+          <label>Centre X (m)<input id="generator-x" type="number" step=".1"></label>
+          <label>Centre Z (m)<input id="generator-z" type="number" step=".1"></label>
+          <label>Altitude (m)<input id="generator-y" type="number" step=".1"></label>
+          <label>Largeur (m)<input id="generator-w" type="number" step=".1" min="2" max="512"></label>
+          <label>Longueur (m)<input id="generator-d" type="number" step=".1" min="2" max="512"></label>
+        </div>
+        <p id="generator-reserves" class="hint"></p>
+      </section>
+    </div>
+    <footer>
+      <p role="status" id="generator-status"></p>
+      <button type="button" id="generator-detach">Détacher les pièces</button>
+      <button type="button" id="generator-apply" class="primary">Créer les pièces</button>
+    </footer>
+  </dialog>
   <div id="context-actions" role="menu" hidden aria-label="Actions rapides sur une pièce">
     <strong id="context-title">Pièce</strong>
     <button data-context-action="select">Sélectionner</button>

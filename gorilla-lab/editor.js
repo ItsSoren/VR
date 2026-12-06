@@ -1,3 +1,4 @@
+import {createDecorGeneratorEditor} from './editor-generators.js';
 import {createGhostPreview,toggleGhostTargets} from './ghost-preview.js';
 import {connectSectionView} from './section-view.js';
 import {normalizeWater,makeWaterMesh,waterVolume,waterAt,createWaterVision} from './water.js';
@@ -72,8 +73,7 @@ const requestedEntity=editorParams.get('entity');
 const modelEditKey='gorilla-lab-edit-map-model';
 refreshModelSelectors(requestedModel);
 function selectedModel() { return modelLibrary.find(model => model.id === $('model-library').value); }
-function modelPiece() {
-  const model = selectedModel();
+function modelPiece(model=selectedModel()) {
   if (!model) return null;
   const size = modelDimensions(model);
   return makePiece({
@@ -317,7 +317,14 @@ function buildWorkspaceShell(){
     if(activeExercise)sketchLink.href='./model-editor.html?exercise='+encodeURIComponent(activeExercise);
     createMenu.open=false;
   };
-  createOptions.append(sketchLink);
+  const generatorButton=make('button','','Générateurs');
+  generatorButton.type='button';
+  generatorButton.onclick=()=>{
+    createMenu.open=false;
+    showInsert('close');
+    generatorEditor.open();
+  };
+  createOptions.append(generatorButton,sketchLink);
   createMenu.append(createOptions);
   settings.before(createMenu);
   modelAction.onclick=()=>{
@@ -1738,6 +1745,52 @@ function addPiece(piece) {
   notice(piece.name + ' ajouté à la map.');
 }
 
+const generatorEditor=createDecorGeneratorEditor($('generator-dialog'),{
+  groups:()=>map.generators??[],
+  context:id=>map.pieces.filter(piece=>!id||piece.generatorId!==id),
+  capacity:id=>maxPieces-map.pieces.filter(piece=>!id||piece.generatorId!==id).length,
+  assets:()=>modelLibrary,
+  asset:id=>modelPiece(modelLibrary.find(model=>model.id===id)??null),
+  selection(){
+    const piece=current();
+    return piece&&!piece.water&&!piece.terrain&&!piece.flight&&!piece.excavation?piece:null;
+  },
+  selectionGroup:()=>current()?.generatorId??null,
+  initialZone(){
+    const piece=current();
+    return piece?{x:piece.x,z:piece.z,y:piece.y+piece.h/2,w:24,d:24}:
+      {x:planRange.cx,z:planRange.cz,y:0,w:24,d:24};
+  },
+  apply(id,request,preview){
+    const generatorId=id??'gen-'+crypto.getRandomValues(new Uint32Array(2)).join('-');
+    const generators=(map.generators??[]).filter(entry=>entry.id!==generatorId);
+    generators.push({id:generatorId,...request});
+    const pieces=map.pieces.filter(piece=>piece.generatorId!==generatorId);
+    const viewIds=pieceViewIds.filter((_,index)=>map.pieces[index].generatorId!==generatorId);
+    const added=preview.map(piece=>makePiece({...piece,generatorId}));
+    const candidate={...map,generators,pieces:[...pieces,...added]};
+    const parsed=parseMap(JSON.stringify(candidate));
+    const validated=parsed.pieces.filter(piece=>piece.generatorId===generatorId);
+    if(validated.length!==added.length)throw Error('Certains modules ne sont pas compatibles avec cette carte.');
+    remember();
+    map.generators=parsed.generators;
+    map.pieces=[...pieces,...validated];
+    pieceViewIds=viewIds;
+    multiSelection.clear();
+    selected=pieces.length;
+    sync();
+    notice(validated.length+' pièces générées.');
+  },
+  detach(id){
+    remember();
+    map.generators=map.generators.filter(entry=>entry.id!==id);
+    if(!map.generators.length)delete map.generators;
+    for(const piece of map.pieces)if(piece.generatorId===id)delete piece.generatorId;
+    sync();
+    notice('Le groupe a été détaché. Ses pièces restent dans la carte.');
+  },
+});
+
 // Retire la pièce active et garde une sélection valide.
 function removePiece() {
   if (!current()) return;
@@ -1757,7 +1810,9 @@ function duplicatePiece() {
   const piece = current();
   if (!piece) return;
   const x = T.MathUtils.clamp(piece.x + piece.w + snapStep(), -120, 120);
-  addPiece({ ...structuredClone(piece), name: (piece.name + ' bis').slice(0, 36), x });
+  const copy=structuredClone(piece);
+  delete copy.generatorId;
+  addPiece({...copy,name:(piece.name+' bis').slice(0,36),x});
 }
 
 // Applique le raccourci de formulaire pour pivoter de 45° sur Y.

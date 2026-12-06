@@ -94,6 +94,12 @@ Les outils de transformation agissent sur la sélection. Le point de départ se 
 - **Texture de base** permet d’importer une image et de régler sa projection, sa répétition et son angle dans la vue du modèle. La retouche d’image en 2D et les décalages restent accessibles dans les réglages avancés.
 - Le détourage d’un sticker affiche la transparence avant la pose. Clique dans l’image pour prélever la couleur à retirer, puis ajuste la tolérance.
 
+## Disponible en R101
+
+- **Atelier des cartes → Créer → Générateurs** ouvre la bibliothèque. Les recettes **Rue des façades** et **Labyrinthe de bureaux** peuvent être modifiées, mémorisées ou exportées en JSON.
+- Dessine la zone et les espaces à dégager sur le plan, choisis les modèles de ta bibliothèque ou ajoute une pièce de la carte. Règle le rôle des pièces, leur fréquence, leurs orientations possibles et les modules obligatoires. La graine permet de rejouer la même génération.
+- La création laisse des pièces ordinaires et sélectionnables. Rouvre un groupe pour régénérer ses pièces sans modifier le reste de la carte. **Détacher les pièces** les conserve et retire leur lien avec la recette. Chaque opération s’annule en un geste.
+
 ## Validation du flux complet
 
 - Tracer la passerelle, éditer un angle, contrôler les raccords de collision, sauvegarder et rouvrir.

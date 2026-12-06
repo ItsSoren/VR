@@ -1,3 +1,4 @@
+import {normalizeMapGenerators} from './decor-generator.js';
 import {normalizeSurfaceMaterial} from './surface-materials.js';
 import {normalizeWater} from './water.js';
 import {normalizeExcavation} from './excavation.js';
@@ -50,6 +51,7 @@ export function parseMap(input){
   const s=input.spawn??{},boundary=input.boundary,environment=normalizeEnvironment(input.environment);
   const soundZones=normalizeSoundZones(input.soundZones),soundAssets=normalizeSoundAssets(input.soundAssets);
   const traffic=normalizeTraffic(input.traffic),entities=normalizeEntities(input.entities);
+  const generators=normalizeMapGenerators(input.generators),generatorIds=new Set(generators.map(entry=>entry.id));
   const pieces=input.pieces.filter(piece=>
     !isRetiredArenaAsset(piece?.sceneryId)&&!isRetiredArenaModel(piece?.model));
   return {
@@ -57,7 +59,8 @@ export function parseMap(input){
     worldSize:number(input.worldSize,24,2048,240),
     ...(['boules','mining','validation','lunar'].includes(input.exercise)?{exercise:input.exercise}:{}),
     ...(environment?{environment}:{}),
-    ...(traffic.length?{traffic}:{}),...(entities.length?{entities}:{}),
+    ...(traffic.length?{traffic}:{}),
+    ...(generators.length?{generators}:{}),...(entities.length?{entities}:{}),
     ...(soundZones.length?{soundZones}:{}),...(soundAssets.length?{soundAssets}:{}),
     ...(boundary?.diameter>0?{boundary:{diameter:number(boundary.diameter,12,2048,650),ceiling:number(boundary.ceiling,3,256,128)}}:{}),
     spawn:{x:number(s.x,-maxWorldReach,maxWorldReach,0),y:number(s.y,-maxWorldHeight,maxWorldHeight,.06),z:number(s.z,-maxWorldReach,maxWorldReach,3),yaw:number(s.yaw,-360,360,0)},
@@ -76,6 +79,7 @@ export function parseMap(input){
       if(model && !model.parts.length)throw Error('Le modèle doit contenir au moins une forme.');
       return {
         name:text(p.name,36,'Pièce '+(i+1)),
+        ...(generatorIds.has(p.generatorId)?{generatorId:p.generatorId}:{}),
         ...(typeof p.sceneryId==='string'&&/^[a-z0-9-]{1,48}$/i.test(p.sceneryId)?{sceneryId:p.sceneryId}:{}),
         x:number(p.x,-maxWorldReach,maxWorldReach,0),y:number(p.y,-maxWorldHeight,maxWorldHeight,0),z:number(p.z,-maxWorldReach,maxWorldReach,0),
         w,h:number(p.h,.01,256,.5),d,
