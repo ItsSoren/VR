@@ -1580,7 +1580,7 @@ function startDirectModel(part=null,initialTool=part?'select':'line'){
       onHistory(redoAction){if(redoAction)redo();else undo();},
       onClose(){
         directWorkspace=null;
-        updateModelLists();updateParts();updateInspector();updatePreview();setTool('select');
+        updatePreview();setTool('select');
       }
     });
   }catch(error){directWorkspace=null;status(error.message,true);updatePreview();}
@@ -1595,7 +1595,7 @@ for(const button of document.querySelectorAll('[data-direct-tool]')){
 // Clicking a normal workshop control simply ends the active drawing gesture.
 // The completed topology has already been committed to the model.
 document.addEventListener('pointerdown',event=>{
-  if(!directWorkspace||event.target.closest('#preview,.viewport-controls,[data-direct-tool]'))return;
+  if(!directWorkspace||event.target.closest('#preview,[data-direct-tool]')||event.target.closest('.viewport-controls')&&!event.target.closest('#frame'))return;
   directWorkspace.close();
 },true);
 function addPart(shape=$('new-shape').value){
