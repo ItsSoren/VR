@@ -55,7 +55,7 @@ import { labMirror,labSpawn } from './lab-layout.js';
 import { readLocalMap } from './map-storage.js';
 import { connectMaps } from './custom-maps.js';
 import { arenaMap, thinSurfaceCourse, sphereTestCourse, makePiece, mapMaterials, surfacePresets, storageKey, materialColors,parseMap,maxMapBytes } from './map-format.js';
-import { createVrEffects, addRayProbe } from './vr-effects.js';
+import { addRayProbe } from './vr-effects.js';
 import { createVrFovMask } from './vr-fov.js';
 import { addLabFixtures } from './fixtures.js';
 import { buildArena } from './arena.js';
@@ -97,7 +97,6 @@ const rig=new T.Group(), eye=new T.Group();
 const camera=new T.PerspectiveCamera(70,1,.035,210);
 rig.add(eye);eye.add(camera);scene.add(rig);
 const arena=buildArena(scene,renderer);
-const vrEffects=createVrEffects(renderer);
 const screenBloom=createScreenBloom(renderer);
 const vrFovMask=createVrFovMask();
 scene.add(vrFovMask);
@@ -464,7 +463,7 @@ const renderGroups=[
     ['Carte de lumière','lightmap'],['Reflets','reflections'],['Qualité miroir','mirrorQuality']]],
   ['Performance',[['Préréglage','preset'],['Qualité automatique','auto'],['Qualité manuelle','quality'],
     ['Résolution XR','resolution'],['Textures','textures'],['Max. textures','texturePower']]],
-  ['Effets',[['Bloom HDR (PC et VR)','bloom'],['Post FX VR','post'],['Ray tracing VR','rayTrace'],['Activer le focus','focus'],
+  ['Effets',[['Bloom HDR (PC)','bloom'],['Ray tracing VR','rayTrace'],['Activer le focus','focus'],
     ['Intensité du focus','focusStrength'],['Zone nette du focus','focusSize']]],
 ];
 function currentRows(){return page===2?renderGroups[renderPage][1]:page===3?spawnGroups[spawnPage][1]:page===4?mapGroups[mapPage][1]:sections[page][1];}
@@ -1657,7 +1656,33 @@ function maintainSpectatorCamera(){
 }
 const enter=document.querySelector('#vr');
 const xrStatus=document.querySelector('#status');
-let enteringVR=false,vrStartup=null;
+let enteringVR=false,vrStartup=null,xrStartupTimer=0,xrFailure='';
+function clearXrStartupTimer(){
+  clearTimeout(xrStartupTimer);xrStartupTimer=0;
+}
+function stopVrWithError(message,error){
+  const session=renderer.xr.getSession();
+  if(!session||xrFailure)return;
+  xrFailure=message;
+  xrStatus.textContent=message;
+  clearXrStartupTimer();
+  console.error('[Gorilla Lab WebXR]',message,error??'');
+  diagnostics.record('xr-error',{message,reason:error?.message??null});
+  void session.end().catch(()=>{enter.disabled=false;});
+}
+function watchVrStartup(session){
+  clearXrStartupTimer();
+  xrStartupTimer=setTimeout(()=>{
+    if(!vrStartup||renderer.xr.getSession()!==session)return;
+    if(session.visibilityState&&session.visibilityState!=='visible'){
+      watchVrStartup(session);return;
+    }
+    stopVrWithError('VR : aucune image rendue après 15 s. Réessaie avec le casque actif.');
+  },15000);
+}
+gameCanvas.addEventListener('webglcontextlost',()=>{
+  if(renderer.xr.isPresenting)stopVrWithError('VR : le contexte graphique a été perdu. Recharge la page.');
+});
 navigator.xr?.isSessionSupported('immersive-vr').then(ok=>{
   enter.disabled=!ok;
   if(ok)xrStatus.textContent='WebXR prêt';
@@ -1667,7 +1692,7 @@ enter.onclick=async()=>{
   if(startingMap){xrStatus.textContent='La carte se charge. Réessaie après le premier affichage.';return;}
   let session;
   const started=performance.now();
-  enteringVR=true;
+  enteringVR=true;xrFailure='';
   void steps.unlock().then(()=>waterFx.prepareAudio());
   try{
     enter.disabled=true;
@@ -1683,18 +1708,24 @@ enter.onclick=async()=>{
     fpsGoal=Math.min(90,refreshRate);
     rawFrameMs=[];diagnostics.reset();frameSampleIndex=0;diagAt=0;contactFrames=trackedFrames=launchCount=0;lastLaunch=null;reportHadVR=true;capturedVRThisSession=false;lastVR=null;
     const connected=performance.now();
-    standingHeight=NaN;drop=0;resetPlayer();applyVisual();
+    standingHeight=NaN;drop=0;frameTime=0;resetPlayer();applyVisual();
+    // Une transition ancienne ne doit pas masquer la première image du casque.
+    if(!portalInProgress){worldFade.visible=false;worldFade.material.opacity=0;}
     vrStartup={started,permissionMs:granted-started,rendererMs:connected-granted,setupMs:performance.now()-connected};
+    watchVrStartup(session);
     document.body.classList.add('immersive');
   }catch(error){
+    clearXrStartupTimer();vrStartup=null;
+    xrFailure='VR : '+(error?.message??String(error));
     if(session) await session.end().catch(()=>{});
-    enter.disabled=false;xrStatus.textContent=error.message;
+    enter.disabled=false;xrStatus.textContent=xrFailure;
   }finally{
     enteringVR=false;
   }
 };
 renderer.xr.addEventListener('sessionend',()=>{
-  vrStartup=null;
+  clearXrStartupTimer();vrStartup=null;frameTime=0;
+  xrStatus.textContent=xrFailure||'WebXR prêt';
   cancelTeleport();
   heldItems.stop();
   cancelSphereBenchmark('session VR terminée');
@@ -2288,9 +2319,9 @@ function animateWorldFade(from,to,duration){
   worldFade.material.opacity=from;worldFade.visible=from>0||to>0;
   return new Promise(resolve=>setTimeout(resolve,duration));
 }
-function updateWorldFade(){
+function updateWorldFade(inVR=false){
   if(!worldFade.visible)return;
-  camera.getWorldPosition(worldFade.position);
+  if(inVR)worldFade.position.copy(worldHead);else camera.getWorldPosition(worldFade.position);
   const fraction=T.MathUtils.clamp((performance.now()-fadeStart)/fadeDuration,0,1);
   worldFade.material.opacity=T.MathUtils.lerp(fadeFrom,fadeTo,fraction);
   worldFade.visible=fraction<1||fadeTo>0;
@@ -2583,7 +2614,17 @@ function contactWater(source,x,y,z,speed,time){
 
 // Une image enchaîne les entrées, la simulation locale, la réception des états distants et le rendu.
 let wasGuestActive=false,portalInProgress=false,portalCooldown=0;
+// WebGLAnimation schedules the next XR frame only after this callback returns.
+// Do not allow an exception to silently stop XR's animation loop.
 renderer.setAnimationLoop((time,frame)=>{
+  try{runGameFrame(time,frame);}
+  catch(error){
+    if(!renderer.xr.isPresenting)throw error;
+    stopVrWithError('VR : erreur de rendu. '+(error?.message??String(error)),error);
+  }
+});
+function runGameFrame(time,frame){
+  if(renderer.xr.isPresenting&&xrFailure)return;
   const actual=frameTime?Math.max(0,(time-frameTime)/1000):.014;
   frameTime=time;
   if(startingMap||arena.skyLoading&&gameCanvas.dataset.loading==='true')return;
@@ -2596,11 +2637,8 @@ renderer.setAnimationLoop((time,frame)=>{
   const inVR=renderer.xr.isPresenting;
   const space=renderer.xr.getReferenceSpace(), pose=frame&&space&&frame.getViewerPose(space);
   if(!inVR&&screenSizeDirty)resize();
-  if(inVR&&pose&&vrStartup){
-    const {started,...stages}=vrStartup;
-    diagnostics.record('xr-startup',{...stages,firstTrackedFrameMs:performance.now()-started});
-    xrStatus.textContent='Session VR active';
-    vrStartup=null;
+  if(inVR&&pose&&vrStartup&&vrStartup.firstTrackedFrameMs===undefined){
+    vrStartup.firstTrackedFrameMs=performance.now()-vrStartup.started;
   }
   if(inVR&&(!pose||actual>TRACKING_GAP_SECONDS)){
     locomotion.reset();
@@ -2910,8 +2948,9 @@ renderer.setAnimationLoop((time,frame)=>{
   const renderStart=performance.now();
   const bloomProfile=settings.bloom?arena.bloomProfile:null;
   const vrBloomRequested=inVR&&settings.bloom;
-  const vrBloomProfile=vrEffects.hdrBloomSupported&&bloomProfile?.strength>0?bloomProfile:null;
-  const useVrPost=inVR&&(settings.post||vrBloomProfile!==null);
+  // XR swapchains must be submitted by the native stereo renderer. Keep the
+  // custom HDR eye compositor off until it is qualified on real headsets.
+  const vrPostRendered=false;
   const useVrTrace=inVR&&settings.rayTrace;
   updateRayProbe(useVrTrace,objects);
   if(creatureCameraEffect&&time>=creatureCameraEffect.end)creatureCameraEffect=null;
@@ -2927,8 +2966,7 @@ renderer.setAnimationLoop((time,frame)=>{
   renderWaterReflection(maps.waterSurfaces,lightView,camera,time,!wetView&&!inVR&&!mobileScreen&&settings.reflections&&liveLevel>=5);
   const restoreWaterView=waterVision(scene,wetView,wetDepth,time/1000);
   try{
-  const vrPostRendered=useVrPost&&vrEffects.render(scene,camera,{bloom:vrBloomProfile,visibleField});
-  if(!vrPostRendered){
+
     vrFovMask.material.uniforms.visibleField.value=visibleField;
     vrFovMask.visible=inVR&&visibleField<1;
     const bodyVisible=monkey.visible,rigVisible=pcAvatar?.root.visible;
@@ -2937,14 +2975,18 @@ renderer.setAnimationLoop((time,frame)=>{
       if(pcAvatar)pcAvatar.bones.head.visible=false;
     }
     try{
-      updateWorldFade();
-      const useScreenBloom=!worldFade.visible&&settings.bloom&&(!mobileScreen||!settings.auto||liveLevel>=4);
-      if(inVR||!useScreenBloom||!screenBloom.render(scene,camera,arena.bloomProfile))renderer.render(scene,camera);
+      updateWorldFade(inVR);
+      const useScreenBloom=!inVR&&!worldFade.visible&&settings.bloom&&(!mobileScreen||!settings.auto||liveLevel>=4);
+      if(!useScreenBloom||!screenBloom.render(scene,camera,arena.bloomProfile))renderer.render(scene,camera);
+      if(inVR&&vrStartup){
+        const {started,...stages}=vrStartup;
+        diagnostics.record('xr-startup',{...stages,firstRenderedFrameMs:performance.now()-started});
+        clearXrStartupTimer();vrStartup=null;xrStatus.textContent='Session VR active';
+      }
     }finally{
       vrFovMask.visible=false;monkey.visible=bodyVisible;
       if(pcAvatar){pcAvatar.root.visible=rigVisible;pcAvatar.bones.head.visible=true;}
     }
-  }
   }finally{
     restoreWaterView();
     if(cameraCue&&!inVR)camera.quaternion.copy(reactionCamera);
@@ -2976,10 +3018,10 @@ renderer.setAnimationLoop((time,frame)=>{
     if(inVR)lastVR={
       refreshHz:renderer.xr.getSession()?.frameRate??null,targetFps:fpsGoal,supportedHz:refreshOptions.slice(),
       foveation:renderer.xr.getFoveation()??null,
-      visualEffects:{post:vrPostRendered,bloom:vrPostRendered&&vrBloomProfile!==null,rayTrace:useVrTrace,
-        bloomRequested:vrBloomRequested,bloomSupported:vrEffects.hdrBloomSupported,bloomStrength:bloomProfile?.strength??0},
+      visualEffects:{post:vrPostRendered,bloom:false,rayTrace:useVrTrace,
+        bloomRequested:vrBloomRequested,bloomSupported:false,bloomStrength:bloomProfile?.strength??0,renderPath:'native-xr'},
       eyeViewports:renderer.xr.getCamera().cameras.map(c=>({width:c.viewport?.z??null,height:c.viewport?.w??null})),
     };
     }
   }
-});
+}

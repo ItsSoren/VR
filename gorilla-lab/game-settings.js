@@ -17,7 +17,7 @@ export function createSettings(mobileScreen){
     saturation:5, exposure:5, warmth:5,
     quality:mobileScreen?2:7, auto:true, resolution:7,
     texturePower:7, preset:2, lightmap:true,
-    post:true, rayTrace:false, focus:true,
+    post:false, rayTrace:false, focus:true,
     focusStrength:5, focusSize:5, textures:true,
     reflections:true, mirrorQuality:2, shadows:true, bloom:true,
     // Outils et carte
@@ -36,9 +36,9 @@ export const toolModes=['Saisir','Figer','Supprimer','Dupliquer','Couleur','Mati
 export const shaderNames=['Naturel','Cellulo','Affiche','Rétro'];
 export const visualPresets={
   'Fluide':{shadowQuality:2,lightQuality:2,post:false,rayTrace:false,quality:3,auto:false,texturePower:6,resolution:5,shadows:false,reflections:false,bloom:false,focus:true,focusStrength:6,focusSize:4},
-  'Équilibré':{shadowQuality:10,lightQuality:10,post:true,rayTrace:false,quality:7,auto:true,texturePower:8,resolution:7,shadows:true,reflections:true,bloom:true,focus:true,focusStrength:5,focusSize:5},
-  'Vitrine':{shadowQuality:10,lightQuality:10,post:true,rayTrace:true,quality:10,auto:false,texturePower:12,resolution:10,shadows:true,reflections:true,bloom:true,focus:false},
-  'Benchmark':{shadowQuality:10,lightQuality:10,post:true,rayTrace:true,quality:10,auto:false,texturePower:10,resolution:7,shadows:true,reflections:true,bloom:false,focus:false},
+  'Équilibré':{shadowQuality:10,lightQuality:10,post:false,rayTrace:false,quality:7,auto:true,texturePower:8,resolution:7,shadows:true,reflections:true,bloom:true,focus:true,focusStrength:5,focusSize:5},
+  'Vitrine':{shadowQuality:10,lightQuality:10,post:false,rayTrace:true,quality:10,auto:false,texturePower:12,resolution:10,shadows:true,reflections:true,bloom:true,focus:false},
+  'Benchmark':{shadowQuality:10,lightQuality:10,post:false,rayTrace:true,quality:10,auto:false,texturePower:10,resolution:7,shadows:true,reflections:true,bloom:false,focus:false},
 };
 
 
