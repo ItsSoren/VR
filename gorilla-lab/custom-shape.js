@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {normalizeDirectMesh,createDirectGeometry} from './direct-mesh.js';
 import {ConvexGeometry} from 'three/addons/geometries/ConvexGeometry.js';
 
 // A Gorilla profile is a small editable 2D sketch. It generates watertight
@@ -21,6 +22,11 @@ const fallback=()=>structuredClone(sketchPresets.shield);
 const num=(value,def,min,max)=>Number.isFinite(value)?clamp(value,min,max):def;
 
 export function normalizeSketch(input){
+  if(input?.mode==='mesh'){
+    const mesh=normalizeDirectMesh(input.mesh);
+    if(!mesh?.faces.length)throw Error('Maillage Foundry invalide.');
+    return {mode:'mesh',mesh};
+  }
   const base=input?.mode==='lathe'?sketchPresets.bottle:fallback();
   const mode=input?.mode==='lathe'?'lathe':input?.mode==='sweep'?'sweep':'extrude';
   const symmetric=mode!=='lathe'&&input?.symmetric===true;
@@ -55,6 +61,7 @@ function intersects(a,b,c,d){
 }
 export function validateSketch(value){
   const sketch=normalizeSketch(value);
+  if(sketch.mode==='mesh')return null;
   const poly=sketch.mode==='lathe'?sketch.points:sketchOutline(sketch);
   if(poly.length<3||poly.length>maxProfilePoints*2)return 'Il faut au moins trois points.';
   for(let i=1;i<poly.length;i++)
@@ -114,6 +121,7 @@ export function createSweepCollisionGeometries(value){
 }
 export function createSketchGeometry(value){
   const sketch=normalizeSketch(value);
+  if(sketch.mode==='mesh')return createDirectGeometry(sketch.mesh);
   const failure=validateSketch(sketch);
   if(failure)throw new Error(failure);
   let geometry;

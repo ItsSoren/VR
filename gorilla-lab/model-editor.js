@@ -18,6 +18,8 @@ import {openTextureStudio} from './texture-studio.js';
 import {createModelPaintTool} from './model-paint-tool.js';
 import {encodeModelInk,normalizeModelStickers,previewStickerImage,readStickerSource,stickerLimit} from './model-stickers.js';
 import {createSurfaceMaterialEditor} from './surface-materials.js';
+import {directCube} from './direct-mesh.js';
+import {openDirectStudio} from './direct-studio.js';
 import {openShapeStudio} from './shape-studio.js';
 import {modelFacePosition,modelGroupTransform,scaleHandleSigns} from './editor-scale.js';
 import {avatarJoints,avatarTemplateParts,avatarReady,createAvatarRig,normalizeAvatarJoint,normalizeAvatarRig} from './avatar-rig.js';
@@ -49,7 +51,7 @@ try{
 }catch{}
 let renderer=null,orbit=null,gizmo=null,viewMode='select',hitboxEditing=false;
 let materialPreviewEnvironment=null;
-let transformMoved=false,sculptWorkspace=null;
+let transformMoved=false,sculptWorkspace=null,directWorkspace=null;
 let pendingDraft=0,gestureStart=null,fieldHistory=null;
 const undoStack=[],redoStack=[],maxUndo=48;
 const previews=new T.Group();
@@ -542,8 +544,9 @@ function updateInspector(){
   $('drop-to-grid').disabled=!part;
   $('focus-part').disabled=!part;
   $('reset-part').disabled=!part;
-  $('custom-shape-controls').hidden=part?.shape!=='custom';
-  $('edit-profile').disabled=!part||part.shape!=='custom';
+  $('custom-shape-controls').hidden=!['custom','box'].includes(part?.shape);
+  $('edit-profile').disabled=!part||!['custom','box'].includes(part.shape);
+  $('edit-profile').textContent=part?.shape==='box'||part?.profile?.mode==='mesh'?'Modifier les faces en 3D':'Modifier le profil historique';
   updateBooleanInspector();
   $('part-paint').disabled=!part;
   $('part-texture-clear').disabled=!part?.texture;
@@ -1442,13 +1445,13 @@ function placeSticker(event){
   stickerStatus.textContent='Sticker posé. Ajuste sa taille, son angle ou son opacité.';
 }
 canvas.addEventListener('pointerdown',event=>{
-  if(sculptWorkspace)return;
+  if(sculptWorkspace||directWorkspace)return;
   if(event.button===0)pickStart=viewMode!=='select'&&gizmo?.axis?null:{id:event.pointerId,x:event.clientX,y:event.clientY};
   if(event.button===2)rightStart={x:event.clientX,y:event.clientY};
 });
 canvas.addEventListener('pointercancel',()=>{pickStart=null;rightStart=null;});
 canvas.addEventListener('pointerup',event=>{
-  if(sculptWorkspace||gizmo?.dragging)return;
+  if(sculptWorkspace||directWorkspace||gizmo?.dragging)return;
   const from=pickStart;pickStart=null;
   if(event.button!==0||from?.id!==event.pointerId
       ||Math.hypot(event.clientX-from.x,event.clientY-from.y)>5)return;
@@ -1472,7 +1475,7 @@ const menu=$('part-context');
 function closeMenu(){menu.hidden=true;}
 canvas.addEventListener('contextmenu',event=>{
   event.preventDefault();
-  if(sculptWorkspace||paintTool.active||!rightStart||Math.hypot(event.clientX-rightStart.x,event.clientY-rightStart.y)>6)return;
+  if(sculptWorkspace||directWorkspace||paintTool.active||!rightStart||Math.hypot(event.clientX-rightStart.x,event.clientY-rightStart.y)>6)return;
   const index=pick(event);
   if(index<0)return closeMenu();
   if(!selectedIndices().includes(index))selectPart(index);
@@ -1548,9 +1551,40 @@ function duplicateModel(){
   $('model-title').focus({preventScroll:true});$('model-title').select();
   status('Variante créée : modifie-la sans toucher au modèle original.');
 }
+function startDirectModel(part=null){
+  const model=currentModel();
+  if(!model||!renderer||!orbit||directWorkspace||sculptWorkspace||(!part&&model.parts.length>=modelLimits.parts)){status('Crée ou sélectionne un modèle avec de la place.',true);return;}
+  if(part?.booleans?.length){status('Retire d’abord les opérations booléennes pour éditer le maillage de base.',true);return;}
+  paintTool.stop();cancelStickerPlacement();setTool('select');selection.visible=false;
+  const original=part?previews.children[model.parts.indexOf(part)]:null;
+  if(original)original.visible=false;
+  const locked=[...document.querySelectorAll('header.topbar,.layout>.tool-rail,.layout>.side,#quick-send-to-map')].map(el=>[el,el.inert]);
+  for(const [el] of locked)el.inert=true;
+  try{
+    directWorkspace=openDirectStudio({canvas,camera,scene,orbit,render,part,initial:part?.shape==='box'?directCube():part?.profile?.mesh,
+      onApply(mesh){
+        if(currentModel()!==model||part&&!model.parts.includes(part)||!part&&model.parts.length>=modelLimits.parts)throw Error('Modèle ou pièce indisponible.');
+        const created=part??makePart('custom','Construction '+(model.parts.length+1),[0,0,0],[1,1,1]);
+        const profile={mode:'mesh',mesh};
+        if(JSON.stringify(pack).length+JSON.stringify(profile).length-(part?JSON.stringify(part.profile).length:0)>modelLimits.fileBytes)throw Error('Limite de taille du projet atteinte.');
+        remember();created.shape='custom';created.profile=profile;
+        if(!part)model.parts.push(created);
+        partIndex=model.parts.indexOf(created);multi.clear();markDirty();
+      },
+      onClose(applied){
+        directWorkspace=null;for(const [el,was] of locked)el.inert=was;
+        if(original)original.visible=true;
+        updateParts();updateInspector();updatePreview();setTool('select');
+        if(applied){setPanel('geometry');status('Construction 3D appliquée · Enregistrer pour publier dans le jeu.');}
+        else status('Session de construction annulée.');
+      }
+    });
+  }catch(error){for(const [el,was] of locked)el.inert=was;if(original)original.visible=true;status(error.message,true);updatePreview();}
+}
 function addPart(shape=$('new-shape').value){
   const model=currentModel();
   if(!model||model.parts.length>=modelLimits.parts)return;
+  if(shape==='custom'){startDirectModel();return;}
   const part=currentPart();
   const pos=part?[clamp(part.position[0]+.22,-3,3),...part.position.slice(1)]:[0,0,0];
   const created=makePart(shape,modelShapes[shape],pos);
@@ -1563,15 +1597,7 @@ function addPart(shape=$('new-shape').value){
     markDirty();updateParts();updateInspector();updatePreview(model.parts.length===1);
     setTool('translate');setPanel('geometry');
   }
-  if(shape!=='custom'){appendPart();return;}
-  openShapeStudio({
-    name:created.name,initial:created.profile,
-    onApply:profile=>{
-      created.profile=profile;
-      appendPart();
-      status('Pièce créée à partir de l’esquisse.');
-    },
-  });
+  appendPart();
 }
 function duplicatePart(){
   const model=currentModel(),indices=selectedIndices();
@@ -2100,6 +2126,7 @@ for(const key of ['gravity','bounce'])$('model-'+key).onchange=event=>{
 
 function editProfile(part){
   if(!part)return;
+  if(part.profile?.mode==='mesh'){startDirectModel(part);return;}
   openShapeStudio({
     name:part.name,initial:part.shape==='custom'?part.profile??startingSketch():startingSketch(part.shape),
     onApply:profile=>{
@@ -2112,7 +2139,7 @@ function editProfile(part){
     },
   });
 }
-$('edit-profile').onclick=()=>editProfile(currentPart());
+$('edit-profile').onclick=()=>{const part=currentPart();if(part?.shape==='box')startDirectModel(part);else editProfile(part);};
 $('add-part').onclick=()=>addPart();
 for(const button of document.querySelectorAll('[data-shape]')){
   button.onclick=()=>{$('new-shape').value=button.dataset.shape;addPart(button.dataset.shape);};
@@ -2212,7 +2239,7 @@ for(const button of menu.querySelectorAll('button')){
   };
 }
 window.addEventListener('keydown',event=>{
-  if(sculptWorkspace)return;
+  if(sculptWorkspace||directWorkspace)return;
   const editing=event.target.closest?.('input,select,textarea,[contenteditable]');
   if(event.key==='Escape'){closeMenu();paintTool.stop();if(!editing&&!gizmo?.dragging)setTool('select');return;}
   if(gizmo?.dragging)return;
@@ -2252,7 +2279,7 @@ window.addEventListener('keydown',event=>{
 window.addEventListener('keyup',event=>{
   if(event.key==='Alt')attachGizmo();
 });
-window.addEventListener('beforeunload',event=>{if(dirty)event.preventDefault();});
+window.addEventListener('beforeunload',event=>{if(dirty||directWorkspace)event.preventDefault();});
 if(fromCards&&editorParams.get('instance')==='1'){
   try{
     const edit=JSON.parse(sessionStorage.getItem(mapModelEditKey));

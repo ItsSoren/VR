@@ -1,0 +1,160 @@
+import * as T from 'three';
+
+export const directLimits={vertices:2048,faces:1024,loop:128,extent:12};
+const EPS=1e-6;
+const v=p=>new T.Vector3(...p);
+const copy=x=>structuredClone(x);
+export function faceBasis(data,face){
+  const pts=face.outer.map(i=>v(data.vertices[i]));
+  const origin=pts[0],normal=new T.Vector3();
+  for(let i=0;i<pts.length;i++)normal.add(new T.Vector3().crossVectors(pts[i].clone().sub(origin),pts[(i+1)%pts.length].clone().sub(origin)));
+  if(normal.lengthSq()<EPS*EPS)throw Error('Surface dégénérée.');
+  normal.normalize();
+  const u=pts[1].clone().sub(origin).normalize(),w=normal.clone().cross(u).normalize();
+  return {origin,normal,u,w,project:p=>{const q=v(p).sub(origin);return [q.dot(u),q.dot(w)];},unproject:p=>origin.clone().addScaledVector(u,p[0]).addScaledVector(w,p[1]).toArray()};
+}
+const cross=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+const area=loop=>loop.reduce((sum,p,i)=>sum+p[0]*loop[(i+1)%loop.length][1]-p[1]*loop[(i+1)%loop.length][0],0)/2;
+const near=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])<EPS;
+function on(a,b,p){return Math.abs(cross(a,b,p))<EPS&&p[0]>=Math.min(a[0],b[0])-EPS&&p[0]<=Math.max(a[0],b[0])+EPS&&p[1]>=Math.min(a[1],b[1])-EPS&&p[1]<=Math.max(a[1],b[1])+EPS;}
+function intersects(a,b,c,d){return cross(a,b,c)*cross(a,b,d)<0&&cross(c,d,a)*cross(c,d,b)<0||on(a,b,c)||on(a,b,d)||on(c,d,a)||on(c,d,b);}
+function simple(loop){
+  if(loop.length<3||Math.abs(area(loop))<1e-8)return false;
+  for(let i=0;i<loop.length;i++){
+    const a=loop[i],b=loop[(i+1)%loop.length];if(near(a,b))return false;
+    for(let j=i+2;j<loop.length;j++){if(!i&&j===loop.length-1)continue;if(intersects(a,b,loop[j],loop[(j+1)%loop.length]))return false;}
+  }return true;
+}
+function inside(p,loop){
+  let yes=false;for(let i=0,j=loop.length-1;i<loop.length;j=i++){
+    const a=loop[i],b=loop[j];if(on(a,b,p))return false;
+    if((a[1]>p[1])!==(b[1]>p[1])&&p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0])yes=!yes;
+  }return yes;
+}
+function loopsCross(a,b){return a.some((p,i)=>b.some((q,j)=>intersects(p,a[(i+1)%a.length],q,b[(j+1)%b.length])));}
+export function normalizeDirectMesh(raw){
+  if(!Array.isArray(raw?.vertices)||!Array.isArray(raw?.faces)||raw.vertices.length>directLimits.vertices||raw.faces.length>directLimits.faces)return null;
+  if(!raw.vertices.every(p=>Array.isArray(p)&&p.length===3&&p.every(n=>Number.isFinite(n)&&Math.abs(n)<=directLimits.extent)))return null;
+  const data={vertices:raw.vertices.map(p=>p.slice()),faces:[]};
+  const validLoop=l=>Array.isArray(l)&&l.length>=3&&l.length<=directLimits.loop&&new Set(l).size===l.length&&l.every(i=>Number.isInteger(i)&&i>=0&&i<data.vertices.length);
+  try{
+    for(const f of raw.faces){
+      if(!validLoop(f?.outer)||!Array.isArray(f.holes??[])||(f.holes??[]).length>32||!(f.holes??[]).every(validLoop))return null;
+      const face={outer:f.outer.slice(),holes:(f.holes??[]).map(l=>l.slice())};
+      const basis=faceBasis(data,face),loops=[face.outer,...face.holes];
+      if(loops.flat().some(i=>Math.abs(v(data.vertices[i]).sub(basis.origin).dot(basis.normal))>1e-4))return null;
+      const projected=loops.map(l=>l.map(i=>basis.project(data.vertices[i])));
+      if(!projected.every(simple))return null;
+      for(let i=1;i<projected.length;i++){
+        const hole=projected[i],outer=projected[0];
+        if(!hole.every(p=>inside(p,outer))||loopsCross(hole,outer))return null;
+        for(let j=1;j<i;j++)if(loopsCross(hole,projected[j])||inside(hole[0],projected[j])||inside(projected[j][0],hole))return null;
+        if(area(hole)>0)face.holes[i-1].reverse();
+      }
+      data.faces.push(face);
+    }
+  }catch{return null;}
+  return data;
+}
+function checked(data){const clean=normalizeDirectMesh(data);if(!clean)throw Error('Géométrie invalide, contour croisé ou limite atteinte.');return clean;}
+function appendVertices(data,points){return points.map(p=>data.vertices.push(p.slice())-1);}
+function compact(data){const ids=[...new Set(data.faces.flatMap(f=>[...f.outer,...f.holes.flat()]))],map=new Map(ids.map((id,i)=>[id,i]));return {vertices:ids.map(id=>data.vertices[id]),faces:data.faces.map(f=>({outer:f.outer.map(i=>map.get(i)),holes:f.holes.map(l=>l.map(i=>map.get(i)))}))};}
+export function addDirectFace(source,points,parent=-1,desiredNormal=null){
+  const data=copy(source),outer=appendVertices(data,points),face={outer,holes:[]};
+  if(parent>=0){
+    const base=data.faces[parent];if(!base)throw Error('Face introuvable.');
+    const basis=faceBasis(data,base);
+    if(faceBasis(data,face).normal.dot(basis.normal)<0)outer.reverse();
+    base.holes.push(outer.slice().reverse());
+  }else if(desiredNormal&&faceBasis(data,face).normal.dot(v(desiredNormal))<0)outer.reverse();
+  data.faces.push(face);return checked(data);
+}
+export function extrudeDirectFace(source,index,distance){
+  if(!Number.isFinite(distance)||Math.abs(distance)<.0001)throw Error('Distance trop petite.');
+  const data=copy(source),face=data.faces[index];if(!face)throw Error('Sélectionne une face.');
+  const n=faceBasis(data,face).normal,loops=[face.outer,...face.holes];
+  const shared=loops.flat().some(id=>data.faces.some((f,i)=>i!==index&&[f.outer,...f.holes].some(l=>l.includes(id))));
+  if(!shared&&distance<0){for(const l of loops)l.reverse();n.negate();distance=-distance;}
+  const mapped=new Map(loops.flat().map(id=>[id,data.vertices.push(v(data.vertices[id]).addScaledVector(n,distance).toArray())-1]));
+  data.faces[index]={outer:face.outer.map(i=>mapped.get(i)),holes:face.holes.map(l=>l.map(i=>mapped.get(i)))};
+  if(!shared)data.faces.push({outer:face.outer.slice().reverse(),holes:face.holes.map(l=>l.slice().reverse())});
+  for(const loop of loops)for(let i=0;i<loop.length;i++){const a=loop[i],b=loop[(i+1)%loop.length];data.faces.push({outer:[a,b,mapped.get(b),mapped.get(a)],holes:[]});}
+  return checked(compact(data));
+}
+// Split a simple face with a chord; split the matching edges of its neighbors too.
+export function splitDirectFace(source,index,start,end){
+  const data=copy(source),face=data.faces[index];
+  if(!face||face.holes.length)throw Error('Le découpage par ligne nécessite une face sans trous.');
+  const basis=faceBasis(data,face),polygon=face.outer.map(i=>basis.project(data.vertices[i]));
+  const a=basis.project(start),b=basis.project(end);
+  if(near(a,b)||!inside([(a[0]+b[0])/2,(a[1]+b[1])/2],polygon))throw Error('La ligne doit traverser l’intérieur de la face.');
+  if(!polygon.some((p,i)=>on(p,polygon[(i+1)%polygon.length],a))||!polygon.some((p,i)=>on(p,polygon[(i+1)%polygon.length],b)))throw Error('Accroche les deux extrémités à des arêtes.');
+  for(let i=0;i<polygon.length;i++){const p=polygon[i],q=polygon[(i+1)%polygon.length];if(intersects(a,b,p,q)&&!on(p,q,a)&&!on(p,q,b))throw Error('La ligne quitte la face.');}
+  function insert(point){
+    const f=data.faces[index],xy=basis.project(point);
+    for(const id of f.outer)if(vecDistance(data.vertices[id],point)<EPS)return id;
+    for(let i=0;i<f.outer.length;i++){
+      const x=f.outer[i],y=f.outer[(i+1)%f.outer.length];
+      if(!on(basis.project(data.vertices[x]),basis.project(data.vertices[y]),xy))continue;
+      const id=data.vertices.push(point.slice())-1;
+      for(const item of data.faces)for(const loop of [item.outer,...item.holes]){
+        for(let j=0;j<loop.length;j++){const u=loop[j],w=loop[(j+1)%loop.length];if(u===x&&w===y||u===y&&w===x){loop.splice(j+1,0,id);break;}}
+      }
+      return id;
+    }
+    throw Error('Extrémité hors arête.');
+  }
+  const x=insert(start),y=insert(end),loop=face.outer,ix=loop.indexOf(x),iy=loop.indexOf(y);
+  function walk(i,j){const out=[loop[i]];while(i!==j){i=(i+1)%loop.length;out.push(loop[i]);}return out;}
+  const first=walk(ix,iy),second=walk(iy,ix);
+  if(first.length<3||second.length<3)throw Error('La ligne suit déjà une arête.');
+  data.faces[index]={outer:first,holes:[]};data.faces.push({outer:second,holes:[]});
+  return checked(data);
+}
+const vecDistance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
+export function directCube(){
+  let data=addDirectFace({vertices:[],faces:[]},[[-.5,-.5,-.5],[.5,-.5,-.5],[.5,.5,-.5],[-.5,.5,-.5]],-1,[0,0,1]);
+  return extrudeDirectFace(data,0,1);
+}
+export function insetDirectFace(source,index,distance){
+  const face=source.faces[index];if(!face||!Number.isFinite(distance)||distance<=0)throw Error('Choisis une face et une distance positive.');
+  const basis=faceBasis(source,face),loop=face.outer.map(i=>basis.project(source.vertices[i]));
+  const shifted=loop.map((a,i)=>{const b=loop[(i+1)%loop.length],dx=b[0]-a[0],dy=b[1]-a[1],length=Math.hypot(dx,dy);return [[a[0]-dy/length*distance,a[1]+dx/length*distance],[dx/length,dy/length]];});
+  const points=shifted.map(([b,d],i)=>{const [a,c]=shifted[(i+shifted.length-1)%shifted.length],det=c[0]*d[1]-c[1]*d[0];
+    if(Math.abs(det)<EPS)throw Error('Arêtes parallèles : simplifie le contour.');
+    const k=((b[0]-a[0])*d[1]-(b[1]-a[1])*d[0])/det;return basis.unproject([a[0]+k*c[0],a[1]+k*c[1]]);});
+  return addDirectFace(source,points,index);
+}
+export function scaleDirectFace(source,index,factor){
+  if(!Number.isFinite(factor)||factor<.05||factor>20)throw Error('Facteur entre 0,05 et 20.');
+  const data=copy(source),face=data.faces[index];if(!face)throw Error('Sélectionne une face.');
+  const center=face.outer.reduce((c,id)=>c.add(v(data.vertices[id])),new T.Vector3()).divideScalar(face.outer.length);
+  for(const id of new Set([...face.outer,...face.holes.flat()]))data.vertices[id]=v(data.vertices[id]).sub(center).multiplyScalar(factor).add(center).toArray();
+  return checked(data);
+}
+export function eraseDirectFace(source,index){const data=copy(source);data.faces.splice(index,1);return checked(compact(data));}
+export function createDirectGeometry(data,only=-1){
+  const pos=[],uv=[],triangleFaces=[];
+  for(let k=0;k<data.faces.length;k++){
+    if(only>=0&&only!==k)continue;
+    const face=data.faces[k],basis=faceBasis(data,face);
+    const loops=[face.outer,...face.holes],ids=loops.flat(),p=loops.map(l=>l.map(i=>new T.Vector2(...basis.project(data.vertices[i]))));
+    const minX=Math.min(...p[0].map(v=>v.x)),maxX=Math.max(...p[0].map(v=>v.x)),minY=Math.min(...p[0].map(v=>v.y)),maxY=Math.max(...p[0].map(v=>v.y));
+    const triangles=T.ShapeUtils.triangulateShape(p[0],p.slice(1));
+    for(let tri of triangles){
+      const a=v(data.vertices[ids[tri[0]]]),b=v(data.vertices[ids[tri[1]]]),c=v(data.vertices[ids[tri[2]]]);
+      if(b.sub(a).cross(c.sub(a)).dot(basis.normal)<0)tri=[tri[0],tri[2],tri[1]];
+      for(const i of tri){const point=data.vertices[ids[i]];pos.push(...point);const xy=basis.project(point);uv.push((xy[0]-minX)/Math.max(maxX-minX,EPS),(xy[1]-minY)/Math.max(maxY-minY,EPS));}
+      triangleFaces.push(k);
+    }
+  }
+  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(pos,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.computeVertexNormals();g.userData.triangleFaces=triangleFaces;return g;
+}
+export function arcDirectPoints(a,b,c,segments=16){
+  const d=2*(a[0]*(b[1]-c[1])+b[0]*(c[1]-a[1])+c[0]*(a[1]-b[1]));
+  if(Math.abs(d)<EPS)throw Error('Trois points non alignés sont nécessaires.');
+  const aa=a[0]**2+a[1]**2,bb=b[0]**2+b[1]**2,cc=c[0]**2+c[1]**2;
+  const x=(aa*(b[1]-c[1])+bb*(c[1]-a[1])+cc*(a[1]-b[1]))/d,y=(aa*(c[0]-b[0])+bb*(a[0]-c[0])+cc*(b[0]-a[0]))/d;
+  const ang=p=>Math.atan2(p[1]-y,p[0]-x),start=ang(a),mod=t=>(t%(2*Math.PI)+2*Math.PI)%(2*Math.PI),end=mod(ang(c)-start),middle=mod(ang(b)-start),sweep=middle<=end?end:end-2*Math.PI,r=Math.hypot(a[0]-x,a[1]-y);
+  return Array.from({length:segments+1},(_,i)=>i===0?a.slice():i===segments?c.slice():[x+r*Math.cos(start+sweep*i/segments),y+r*Math.sin(start+sweep*i/segments)]);
+}

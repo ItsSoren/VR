@@ -599,11 +599,11 @@ export function modelCollisionGeometry(model,mapDimensions=null){
 export function modelStaticCollisionGeometries(model,dimensions){
   if(model.kind!=='structure'||model.hitbox?.mode==='custom'||model.hitbox?.mode==='box'||
       model.parts.some(part=>part.zone==='trigger')||
-      !model.parts.some(part=>part.shape==='custom'&&part.profile?.mode==='sweep'||part.booleans?.length))return null;
+      !model.parts.some(part=>part.shape==='custom'&&['sweep','mesh'].includes(part.profile?.mode)||part.booleans?.length))return null;
   const bounds=modelBounds(model),center=bounds.getCenter(new T.Vector3());
   const ratio=dimensions.clone().divide(bounds.getSize(new T.Vector3()).max(new T.Vector3(1e-5,1e-5,1e-5)));
   return model.parts.filter(part=>part.zone!=='pass').flatMap(part=>{
-    if(part.booleans?.length){
+    if(part.booleans?.length||part.shape==='custom'&&part.profile?.mode==='mesh'){
       const shape=createModelPartGeometry(part);
       shape.translate(-center.x,-center.y,-center.z).scale(ratio.x,ratio.y,ratio.z);
       const hulls=solidCollisionGeometries(shape);
