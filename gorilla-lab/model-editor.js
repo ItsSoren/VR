@@ -442,6 +442,7 @@ function updateParts(){
   $('add-part').disabled=parts.length>=modelLimits.parts||!currentModel();
   for(const button of document.querySelectorAll('[data-shape]'))
     button.disabled=$('add-part').disabled;
+  for(const button of document.querySelectorAll('[data-direct-tool]'))button.disabled=!currentModel();
   const selected=selectedIndices();
   const groups=new Set(selected.map(i=>parts[i]?.group).filter(Boolean));
   $('duplicate-part').disabled=!selected.length||parts.length+selected.length>modelLimits.parts;
@@ -1384,6 +1385,7 @@ function changeMask(slot){
   updateParts();updatePreview();
 }
 function setTool(tool){
+  if(directWorkspace)directWorkspace.close();
   if(tool!=='select')paintTool.stop();
   if(hitboxEditing&&!['translate','scale','rotate'].includes(tool))hitboxEditing=false;
   viewMode=tool;
@@ -1551,36 +1553,51 @@ function duplicateModel(){
   $('model-title').focus({preventScroll:true});$('model-title').select();
   status('Variante créée : modifie-la sans toucher au modèle original.');
 }
-function startDirectModel(part=null){
+function startDirectModel(part=null,initialTool=part?'select':'line'){
   const model=currentModel();
-  if(!model||!renderer||!orbit||directWorkspace||sculptWorkspace||(!part&&model.parts.length>=modelLimits.parts)){status('Crée ou sélectionne un modèle avec de la place.',true);return;}
+  if(directWorkspace){directWorkspace.setTool(initialTool);return;}
+  if(!model||!renderer||!orbit||sculptWorkspace||(!part&&model.parts.length>=modelLimits.parts)){status('Crée ou sélectionne un modèle avec de la place.',true);return;}
   if(part?.booleans?.length){status('Retire d’abord les opérations booléennes pour éditer le maillage de base.',true);return;}
   paintTool.stop();cancelStickerPlacement();setTool('select');selection.visible=false;
-  const original=part?previews.children[model.parts.indexOf(part)]:null;
-  if(original)original.visible=false;
-  const locked=[...document.querySelectorAll('header.topbar,.layout>.tool-rail,.layout>.side,#quick-send-to-map')].map(el=>[el,el.inert]);
-  for(const [el] of locked)el.inert=true;
+  for(const button of document.querySelectorAll('.rail-btn[data-tool]'))button.setAttribute('aria-pressed','false');
+  let edited=part;
+  const hideEdited=()=>{const original=edited&&previews.children[model.parts.indexOf(edited)];if(original)original.visible=false;selection.visible=false;};
+  hideEdited();
   try{
-    directWorkspace=openDirectStudio({canvas,camera,scene,orbit,render,part,initial:part?.shape==='box'?directCube():part?.profile?.mesh,
+    directWorkspace=openDirectStudio({canvas,camera,scene,orbit,render,part,initialTool,initial:part?.shape==='box'?directCube():part?.profile?.mesh,
       onApply(mesh){
-        if(currentModel()!==model||part&&!model.parts.includes(part)||!part&&model.parts.length>=modelLimits.parts)throw Error('Modèle ou pièce indisponible.');
-        const created=part??makePart('custom','Construction '+(model.parts.length+1),[0,0,0],[1,1,1]);
+        if(currentModel()!==model||edited&&!model.parts.includes(edited)||!edited&&model.parts.length>=modelLimits.parts)throw Error('Modèle ou pièce indisponible.');
+        if(!mesh.faces.length)throw Error('Pour enlever la dernière surface, utilise Supprimer la pièce.');
+        const created=edited??makePart('custom','Construction '+(model.parts.length+1),[0,0,0],[1,1,1]);
         const profile={mode:'mesh',mesh};
-        if(JSON.stringify(pack).length+JSON.stringify(profile).length-(part?.profile?JSON.stringify(part.profile).length:0)>modelLimits.fileBytes)throw Error('Limite de taille du projet atteinte.');
+        if(JSON.stringify(pack).length+JSON.stringify(profile).length-(edited?.profile?JSON.stringify(edited.profile).length:0)>modelLimits.fileBytes)throw Error('Limite de taille du projet atteinte.');
         remember();created.shape='custom';created.profile=profile;
-        if(!part)model.parts.push(created);
+        if(!edited){model.parts.push(created);edited=created;}
         partIndex=model.parts.indexOf(created);multi.clear();markDirty();
+        updateModelLists();updateParts();updateInspector();updatePreview();hideEdited();
+        status('Opération intégrée au modèle · Ctrl Z pour annuler.');
       },
-      onClose(applied){
-        directWorkspace=null;for(const [el,was] of locked)el.inert=was;
-        if(original)original.visible=true;
+      onHistory(redoAction){if(redoAction)redo();else undo();},
+      onClose(){
+        directWorkspace=null;
         updateModelLists();updateParts();updateInspector();updatePreview();setTool('select');
-        if(applied){setPanel('geometry');status('Construction 3D appliquée · Enregistrer pour publier dans le jeu.');}
-        else status('Session de construction annulée.');
       }
     });
-  }catch(error){for(const [el,was] of locked)el.inert=was;if(original)original.visible=true;status(error.message,true);updatePreview();}
+  }catch(error){directWorkspace=null;status(error.message,true);updatePreview();}
 }
+for(const button of document.querySelectorAll('[data-direct-tool]')){
+  button.onclick=()=>{
+    const tool=button.dataset.directTool;if(directWorkspace){directWorkspace.setTool(tool);return;}
+    const part=currentPart();
+    startDirectModel(part?.shape==='box'||part?.profile?.mode==='mesh'?part:null,tool);
+  };
+}
+// Clicking a normal workshop control simply ends the active drawing gesture.
+// The completed topology has already been committed to the model.
+document.addEventListener('pointerdown',event=>{
+  if(!directWorkspace||event.target.closest('#preview,.viewport-controls,[data-direct-tool]'))return;
+  directWorkspace.close();
+},true);
 function addPart(shape=$('new-shape').value){
   const model=currentModel();
   if(!model||model.parts.length>=modelLimits.parts)return;

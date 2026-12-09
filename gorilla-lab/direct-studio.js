@@ -15,7 +15,7 @@ function parseMeasure(text,scalar=false){
   if(!m||scalar&&m[2])return NaN;
   return +m[1]*({mm:.001,cm:.01,m:1}[m[2]?.toLowerCase()]??1);
 }
-export function openDirectStudio({canvas,camera,scene,orbit,render,initial,part,onApply,onClose}){
+export function openDirectStudio({canvas,camera,scene,orbit,render,initial,part,onApply,onClose,initialTool='line',onHistory}){
   const root=canvas.parentElement,group=new T.Group(),visual=new T.Group(),guides=new T.Group();
   group.add(visual,guides);scene.add(group);
   if(part){group.position.fromArray(part.position);group.rotation.set(...part.rotation.map(T.MathUtils.degToRad),'ZYX');group.scale.fromArray(part.scale);}
@@ -27,17 +27,17 @@ export function openDirectStudio({canvas,camera,scene,orbit,render,initial,part,
   const dotMaterial=new T.PointsMaterial({color:'#ffce86',size:8,sizeAttenuation:false,depthTest:false});
   let data=initial?copy(initial):{vertices:[],faces:[]},mesh=null,selected=-1,hover=-1,tool='line',draft=[],basis=null,parent=-1,arcMiddle=null,operation=null,closed=false,undo=[],redo=[],currentPoint=null,stroke=false,strokeScreen=null;
   const panel=document.createElement('section');panel.className='direct-workspace';
-  panel.innerHTML='<div class="direct-head"><div><strong>FOUNDRY / CONSTRUCTION</strong><small>Modélisation directe · unités locales en mètres</small></div><span class="direct-actions"><button data-direct="undo" title="Ctrl Z">↶</button><button data-direct="redo" title="Ctrl Y">↷</button><button data-direct="cancel">Annuler la session</button><button data-direct="done" class="direct-primary">Utiliser le modèle ✓</button></span></div><div class="direct-tools" role="toolbar" aria-label="Construction 3D"></div><div class="direct-settings"><label>Plan libre <select data-direct="plane"><option value="ground">Sol XZ</option><option value="front">Face XY</option><option value="side">Côté YZ</option></select></label><label>Précision <select data-direct="snap"><option value="0">Libre</option><option value=".001">1 mm</option><option value=".01" selected>1 cm</option><option value=".05">5 cm</option><option value=".1">10 cm</option></select></label><label>Mesure <input data-direct="measure" placeholder="ex. 12 cm" autocomplete="off"></label><button data-direct="apply">Appliquer ↵</button><button data-direct="close-loop">Fermer contour</button><output data-direct="count"></output></div><div class="direct-hint" role="status" aria-live="polite"></div>';
+  panel.innerHTML='<div class="direct-settings"><label>Plan <select data-direct="plane"><option value="ground">Sol XZ</option><option value="front">Face XY</option><option value="side">Côté YZ</option></select></label><label>Aimant <select data-direct="snap"><option value="0">Libre</option><option value=".001">1 mm</option><option value=".01" selected>1 cm</option><option value=".05">5 cm</option><option value=".1">10 cm</option></select></label><label>Cote <input data-direct="measure" placeholder="12 cm" autocomplete="off"></label><button data-direct="apply">↵ Appliquer</button><button data-direct="close-loop">Fermer contour</button><button data-direct="cancel" title="Annuler uniquement le tracé en cours">Échap</button><output data-direct="count"></output></div><div class="direct-hint" role="status" aria-live="polite"></div>';
+
   root.append(panel);root.classList.add('direct-active');
-  const q=id=>panel.querySelector('[data-direct="'+id+'"]'),hint=panel.querySelector('.direct-hint'),toolbar=panel.querySelector('.direct-tools');
-  for(const [id,icon,label,key] of tools){const btn=document.createElement('button');btn.type='button';btn.dataset.directTool=id;btn.title=label+' · '+key;btn.innerHTML='<b>'+icon+'</b><span>'+label+'</span><kbd>'+key+'</kbd>';btn.onclick=()=>switchTool(id);toolbar.append(btn);}
+  const q=id=>panel.querySelector('[data-direct="'+id+'"]'),hint=panel.querySelector('.direct-hint'),toolbar=document.querySelector('.tool-rail:not(.sculpt-rail)');
+
   const oldMouse=orbit.mouseButtons.LEFT;orbit.mouseButtons.LEFT=null;
   const raycaster=new T.Raycaster(),ndc=new T.Vector2();
   function message(s,error=false){hint.textContent=s;hint.dataset.error=String(error);}
   function updateUI(){
-    for(const b of toolbar.children)b.setAttribute('aria-pressed',String(b.dataset.directTool===tool));
-    q('undo').disabled=!undo.length;q('redo').disabled=!redo.length;q('done').disabled=!data.faces.length||!!operation;
-    q('close-loop').textContent=tool==='sweep'?'Terminer le trajet':'Fermer contour';q('close-loop').disabled=draft.length<(tool==='sweep'?2:3);q('done').disabled||=Boolean(draft.length);
+    for(const b of toolbar.querySelectorAll('[data-direct-tool]'))b.setAttribute('aria-pressed',String(b.dataset.directTool===tool));
+    q('close-loop').textContent=tool==='sweep'?'Terminer le trajet':'Fermer contour';q('close-loop').disabled=draft.length<(tool==='sweep'?2:3);
     q('count').textContent=data.faces.length+' faces · '+(mesh?.geometry.attributes.position.count??0)/3+' triangles';
   }
   function clear(g){for(const obj of [...g.children]){g.remove(obj);obj.geometry?.dispose();}}
@@ -70,7 +70,7 @@ export function openDirectStudio({canvas,camera,scene,orbit,render,initial,part,
     render();
   }
   function remember(){undo.push(copy(data));if(undo.length>32)undo.shift();redo=[];}
-  function commit(next,index=-1){remember();data=next;selected=index;hover=-1;draft=[];basis=null;parent=-1;arcMiddle=null;operation=null;currentPoint=null;rebuild();}
+  function commit(next,index=-1){onApply(copy(next));data=next;selected=index;hover=-1;draft=[];basis=null;parent=-1;arcMiddle=null;operation=null;currentPoint=null;rebuild();}
   function restore(stack,other){if(!stack.length)return;other.push(copy(data));data=stack.pop();reset();rebuild();message('Historique restauré.');}
   function reset(){stroke=false;draft=[];basis=null;parent=-1;arcMiddle=null;operation=null;selected=-1;hover=-1;currentPoint=null;drawGuides();updateUI();}
   function switchTool(next){
@@ -214,25 +214,22 @@ export function openDirectStudio({canvas,camera,scene,orbit,render,initial,part,
   function key(event){
     if(closed||!panel.isConnected)return;
     const edit=event.target.closest?.('input,select,textarea');
-    if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();if(operation)data=operation.source;reset();rebuild();message('Action annulée.');return;}
+    if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();if(!operation&&!draft.length&&!basis){close(false);return;}if(operation)data=operation.source;reset();rebuild();message('Action annulée.');return;}
     if(event.key==='Enter'&&(operation||draft.length&&q('measure').value)){event.preventDefault();event.stopImmediatePropagation();applyOperation();return;}
     if(edit)return;
     if(event.key==='Backspace'&&draft.length){event.preventDefault();event.stopImmediatePropagation();draft.pop();arcMiddle=null;currentPoint=null;drawGuides();updateUI();return;}
-    if((event.ctrlKey||event.metaKey)&&['z','y'].includes(event.key.toLowerCase())){event.preventDefault();event.stopImmediatePropagation();if(operation)data=operation.source;operation=null;if(event.key.toLowerCase()==='y'||event.shiftKey)restore(redo,undo);else restore(undo,redo);return;}
+    if((event.ctrlKey||event.metaKey)&&['z','y'].includes(event.key.toLowerCase())){event.preventDefault();event.stopImmediatePropagation();const redo=event.key.toLowerCase()==='y'||event.shiftKey;close(false);onHistory?.(redo);return;}if((event.ctrlKey||event.metaKey)&&['s','d','g'].includes(event.key.toLowerCase())){close(false);return;}
     if(event.ctrlKey||event.metaKey||event.altKey)return;
     const t=tools.find(x=>x[3].toLowerCase()===event.key.toLowerCase());if(t){event.preventDefault();event.stopImmediatePropagation();switchTool(t[0]);}
   }
   function close(applied){
     if(closed)return;closed=true;canvas.removeEventListener('pointerdown',pointerDown,true);canvas.removeEventListener('pointerup',pointerUp,true);canvas.removeEventListener('pointermove',pointerMove);canvas.removeEventListener('pointercancel',cancelStroke);window.removeEventListener('keydown',key,true);
-    orbit.mouseButtons.LEFT=oldMouse;scene.remove(group);clear(visual);clear(guides);for(const m of [meshMaterial,edgeMaterial,lineMaterial,hintMaterial,dotMaterial])m.dispose();panel.remove();root.classList.remove('direct-active');onClose?.(applied);render();
+    orbit.mouseButtons.LEFT=oldMouse;scene.remove(group);clear(visual);clear(guides);for(const m of [meshMaterial,edgeMaterial,lineMaterial,hintMaterial,dotMaterial])m.dispose();panel.remove();root.classList.remove('direct-active');for(const button of toolbar.querySelectorAll('[data-direct-tool]'))button.setAttribute('aria-pressed','false');onClose?.(applied);render();
   }
-  q('undo').onclick=()=>{if(operation){data=operation.source;reset();rebuild();}restore(undo,redo);};
-  q('redo').onclick=()=>{if(operation){data=operation.source;reset();rebuild();}restore(redo,undo);};
   q('apply').onclick=applyOperation;q('close-loop').onclick=closeLoop;
-  q('cancel').onclick=()=>close(false);
-  q('done').onclick=()=>{try{if(data.faces.length){onApply(copy(data));close(true);}}catch(e){message(e.message,true);}};
+  q('cancel').onclick=()=>{if(operation)data=operation.source;reset();rebuild();message('Tracé annulé. Les opérations terminées restent enregistrées.');};
   q('plane').onchange=()=>{if(operation)data=operation.source;reset();rebuild();message('Plan libre changé.');};
   canvas.addEventListener('pointerdown',pointerDown,true);canvas.addEventListener('pointerup',pointerUp,true);canvas.addEventListener('pointermove',pointerMove);canvas.addEventListener('pointercancel',cancelStroke);window.addEventListener('keydown',key,true);
-  rebuild();switchTool(initial?'select':'line');
-  return {close:()=>close(false)};
+  rebuild();switchTool(initialTool);
+  return {close:()=>close(false),setTool:switchTool};
 }
