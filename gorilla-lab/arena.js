@@ -3,7 +3,7 @@ import * as T from 'three';
 import {boxCollider} from './physics.js';
 import {tiledBox} from './texture-geometry.js';
 import {environmentPreset} from './map-environment.js';
-import {createLabSky,reflectionPanorama} from './sky-texture.js';
+import {createLabSky,reflectionPanorama,fogPanorama} from './sky-texture.js';
 import {labBounds,labFloors,labMaterialSample,labProbe,labStructures,labZones,labHillSeed} from './lab-layout.js';
 
 function canvasTexture(w,h,paint) {
@@ -61,6 +61,7 @@ export function buildArena(scene,renderer) {
   let mood=0,environment=null,skyQuality=true,source=null,importedSky=null,skyLoading=false;
   let baseReflection=0,skyRequest=0;
   const direction=new T.Vector3();
+  let clearBackground=null,hazeBackground=null,hazeSource=null,hazeTint=null;
   let tinted=null,tintSource=null,tintColor=null,pixelSky=null,pixelSource=null,retro=false,lastShadowLevel=0;
   function tintPanorama(panorama,color){
     if(color==='#ffffff')return panorama;
@@ -101,6 +102,16 @@ export function buildArena(scene,renderer) {
     Object.assign(sun.shadow.camera,{left:-extent,right:extent,top:extent,bottom:-extent,far:Math.max(72,distance+extent*1.5)});
     sun.shadow.camera.updateProjectionMatrix();
   }
+  function backgroundForFog(enabled){
+    const light=environment??environmentPreset(mood);
+    if(!enabled||!clearBackground)return clearBackground;
+    if(clearBackground.isColor)return new T.Color(light.fogColor);
+    if(hazeSource!==clearBackground||hazeTint!==light.fogColor){
+      hazeBackground?.dispose();hazeBackground=fogPanorama(clearBackground,light.fogColor);
+      hazeSource=clearBackground;hazeTint=light.fogColor;
+    }
+    return hazeBackground;
+  }
   function setTimeOfDay(index){
     mood=[0,1,2].includes(index)?index:0;
     const light=environment??environmentPreset(mood);
@@ -119,7 +130,8 @@ export function buildArena(scene,renderer) {
     labSun.direction.copy(direction);labSun.color.set(light.sunColor);labSun.power=light.sunPower;
     const panorama=light.sky==='image'&&importedSky?importedSky:panoramas[light.preset];
     const colored=tintPanorama(panorama,light.skyTint);
-    scene.background=light.sky==='color'||!skyQuality?backgroundColor.set(light.skyColor):retro&&!colored.isDataTexture?pixelateSky(colored):colored;
+    clearBackground=light.sky==='color'||!skyQuality?backgroundColor.set(light.skyColor):retro&&!colored.isDataTexture?pixelateSky(colored):colored;
+    scene.background=backgroundForFog(light.fog);
     scene.backgroundRotation.y=T.MathUtils.degToRad(light.rotation);
     scene.environmentRotation.y=scene.backgroundRotation.y;
     // A custom panorama receives its own atlas outside XR. Built-in skies
@@ -447,7 +459,7 @@ export function buildArena(scene,renderer) {
     skyQuality=level>=2;
     setTimeOfDay(mood);
   }
-  return {boxes,floors,probe,display,visual,shadow,setTimeOfDay,setEnvironment,centerSky,setRetroSky(value){if(retro!==value){retro=value;setTimeOfDay(mood);}},sunDirection:()=>direction.clone(),centerShadows,lighting:[ambient,sun,sun.target,disk],sunDisk:disk,get bloomProfile(){
+  return {boxes,floors,probe,display,visual,shadow,setTimeOfDay,setEnvironment,centerSky,backgroundForFog,setRetroSky(value){if(retro!==value){retro=value;setTimeOfDay(mood);}},sunDirection:()=>direction.clone(),centerShadows,lighting:[ambient,sun,sun.target,disk],sunDisk:disk,get bloomProfile(){
     const light=environment??environmentPreset(mood);
     return {strength:light.sunHalo*.19,radius:light.bloomRadius,threshold:light.bloomThreshold,
       softness:light.bloomSoftness,resolution:light.bloomResolution};},get skyLoading(){return skyLoading;},get hillSeed(){return hillSeed;},setHillSeed,bakeLightmap,mapMaterial:(i,level)=>level>=4?tiles[i]:alt[i],builtObjects:[...boxes.map(b=>b.mesh).filter(m=>m?.isObject3D),probe,...props],materials:[...tiles,...alt],focus(enabled,intensity,radius){focusAmount.value=enabled?intensity*.75:0;focusRadius.value=.07+radius*.058;}};

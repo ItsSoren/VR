@@ -85,3 +85,25 @@ export function reflectionPanorama(source){
   }
   return panorama(pixels,w,h);
 }
+
+ // Blend the entire lower hemisphere to the same sRGB tint used by Three's fog.
+ export function horizonFogWeight(elevation){return 1-smooth(.015,.30,elevation);}
+ export function fogPanorama(source,color){
+   const {width,height}=source.image;
+   let pixels;
+   if(source.isDataTexture)pixels=new Uint8Array(source.image.data);
+   else{
+     const c=document.createElement('canvas');c.width=width;c.height=height;
+     const ctx=c.getContext('2d');ctx.drawImage(source.image,0,0);pixels=new Uint8Array(ctx.getImageData(0,0,width,height).data);
+   }
+   const rgb=new T.Color(color).getRGB(new T.Color(),T.SRGBColorSpace);
+   const tint=[rgb.r*255,rgb.g*255,rgb.b*255];
+   for(let y=0;y<height;y++){
+     const latitude=((source.flipY?1-y/(height-1):y/(height-1))-.5)*Math.PI;
+     const weight=horizonFogWeight(Math.sin(latitude));
+     for(let x=0;x<width;x++)for(let c=0;c<3;c++){
+       const i=4*(x+y*width)+c;pixels[i]=Math.round(mix(pixels[i],tint[c],weight));
+     }
+   }
+   const result=panorama(pixels,width,height);result.flipY=source.flipY;return result;
+ }

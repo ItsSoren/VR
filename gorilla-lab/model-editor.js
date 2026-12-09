@@ -1574,7 +1574,7 @@ function startDirectModel(part=null){
       onClose(applied){
         directWorkspace=null;for(const [el,was] of locked)el.inert=was;
         if(original)original.visible=true;
-        updateParts();updateInspector();updatePreview();setTool('select');
+        updateModelLists();updateParts();updateInspector();updatePreview();setTool('select');
         if(applied){setPanel('geometry');status('Construction 3D appliquée · Enregistrer pour publier dans le jeu.');}
         else status('Session de construction annulée.');
       }

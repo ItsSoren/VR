@@ -158,3 +158,81 @@ export function arcDirectPoints(a,b,c,segments=16){
   const ang=p=>Math.atan2(p[1]-y,p[0]-x),start=ang(a),mod=t=>(t%(2*Math.PI)+2*Math.PI)%(2*Math.PI),end=mod(ang(c)-start),middle=mod(ang(b)-start),sweep=middle<=end?end:end-2*Math.PI,r=Math.hypot(a[0]-x,a[1]-y);
   return Array.from({length:segments+1},(_,i)=>i===0?a.slice():i===segments?c.slice():[x+r*Math.cos(start+sweep*i/segments),y+r*Math.sin(start+sweep*i/segments)]);
 }
+
+function standaloneProfile(data,index){
+  const face=data.faces[index];
+  if(!face||face.holes.length||data.faces.some((f,i)=>i!==index&&[f.outer,...f.holes].flat().some(id=>face.outer.includes(id))))throw Error('Choisis une surface de profil indépendante, sans trou.');
+  return face;
+}
+function ringSolid(source,index,rings,closed){
+  const data=copy(source),face=data.faces[index];data.faces.splice(index,1);
+  const ids=rings.map(r=>r.map(p=>{
+    // Weld only within the generated solid, including points on a revolution axis.
+    return data.vertices.push(p)-1;
+  }));
+  const weld=new Map();
+  for(const ring of ids)for(let i=0;i<ring.length;i++){
+    const id=ring[i],key=data.vertices[id].map(n=>Math.round(n*1e7)).join(':');
+    if(weld.has(key))ring[i]=weld.get(key);else weld.set(key,id);
+  }
+  function emit(loop){
+    loop=[...new Set(loop)];if(loop.length<3)return;
+    const f={outer:loop,holes:[]};
+    try{const b=faceBasis(data,f);if(loop.every(id=>Math.abs(v(data.vertices[id]).sub(b.origin).dot(b.normal))<1e-4)){data.faces.push(f);return;}}catch{}
+    if(loop.length===4){emit([loop[0],loop[1],loop[2]]);emit([loop[0],loop[2],loop[3]]);}
+  }
+  for(let i=0;i<(closed?ids.length:ids.length-1);i++){
+    const a=ids[i],b=ids[(i+1)%ids.length];
+    for(let j=0;j<a.length;j++){const k=(j+1)%a.length;emit([a[j],a[k],b[k],b[j]]);}
+  }
+  if(!closed){emit(ids[0].slice().reverse());emit(ids.at(-1));}
+  const result=checked(compact(data));
+  // Orient the generated solid outward (independent of clockwise path/axis).
+  const generated=result.faces.slice(source.faces.length-1);
+  let volume=0;
+  for(const f of generated){const a=v(result.vertices[f.outer[0]]);for(let i=1;i<f.outer.length-1;i++)volume+=a.dot(v(result.vertices[f.outer[i]]).cross(v(result.vertices[f.outer[i+1]])))/6;}
+  if(volume<0)for(const f of generated)f.outer.reverse();
+  return result;
+}
+export function revolveDirectFace(data,index,a,b,segments=32){
+  const face=standaloneProfile(data,index),basis=faceBasis(data,face),origin=v(a),axis=v(b).sub(origin);
+  if(axis.length()<.001||Math.abs(axis.clone().normalize().dot(basis.normal))>1e-4||Math.abs(origin.clone().sub(basis.origin).dot(basis.normal))>1e-4)throw Error('Trace un axe dans le plan du profil.');
+  axis.normalize();const side=basis.normal.clone().cross(axis);
+  const points=face.outer.map(id=>v(data.vertices[id]));
+  const radii=points.map(p=>p.clone().sub(origin).dot(side));
+  if(Math.min(...radii)<-1e-5&&Math.max(...radii)>1e-5)throw Error('Le profil ne doit pas traverser son axe.');
+  segments=Math.max(8,Math.min(48,Math.round(segments)));
+  const rings=Array.from({length:segments},(_,i)=>points.map(p=>p.clone().sub(origin).applyAxisAngle(axis,2*Math.PI*i/segments).add(origin).toArray()));
+  return ringSolid(data,index,rings,true);
+}
+export function sweepDirectFace(data,index,path,smoothPath=true){
+  const face=standaloneProfile(data,index),basis=faceBasis(data,face);
+  if(path.length<2||path.length>32)throw Error('Trace un trajet de 2 à 32 points.');
+  const points=path.map(v);if(points.some((p,i)=>i&&p.distanceTo(points[i-1])<.001))throw Error('Points du trajet trop proches.');
+  const center=face.outer.reduce((p,id)=>p.add(v(data.vertices[id])),new T.Vector3()).divideScalar(face.outer.length);
+  const curve=new T.CatmullRomCurve3(points,false,'centripetal');
+  const samples=smoothPath&&points.length>2?curve.getSpacedPoints(Math.min(40,(points.length-1)*6)):points;
+  let normal=basis.normal.clone(),q=new T.Quaternion(),rings=[];
+  for(let i=0;i<samples.length;i++){
+    const tangent=samples[Math.min(i+1,samples.length-1)].clone().sub(samples[Math.max(0,i-1)]).normalize();
+    q.premultiply(new T.Quaternion().setFromUnitVectors(normal,tangent));normal=tangent;
+    rings.push(face.outer.map(id=>v(data.vertices[id]).sub(center).applyQuaternion(q).add(samples[i]).toArray()));
+  }
+  return ringSolid(data,index,rings,false);
+}
+
+export function insertDirectEdgePoint(source,faceIndex,point){
+  const data=copy(source),f=data.faces[faceIndex];if(!f)throw Error('Sélectionne une arête.');
+  const p=v(point);
+  for(const loop of [f.outer,...f.holes])for(let i=0;i<loop.length;i++){
+    const a=loop[i],b=loop[(i+1)%loop.length],start=v(data.vertices[a]),delta=v(data.vertices[b]).sub(start);
+    const t=p.clone().sub(start).dot(delta)/delta.lengthSq();
+    if(t<=.001||t>=.999||start.clone().addScaledVector(delta,t).distanceTo(p)>1e-5)continue;
+    const id=data.vertices.push(start.addScaledVector(delta,t).toArray())-1;
+    for(const face of data.faces)for(const l of [face.outer,...face.holes])for(let j=0;j<l.length;j++){
+      const x=l[j],y=l[(j+1)%l.length];if(x===a&&y===b||x===b&&y===a){l.splice(j+1,0,id);break;}
+    }
+    return checked(data);
+  }
+  throw Error('Vise un point intérieur sur une arête.');
+}

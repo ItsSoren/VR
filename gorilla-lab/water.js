@@ -358,17 +358,22 @@ export function makeWaterMesh(piece,textures){
           // Advected foam gathers on the high parts of the swell and breaks into irregular pockets.
           vec2 foamPoint=(surfacePoint-heading*t*pace*.18+driftField*.22)/max(.35,wavelength);
           float pockets=waterNoise(foamPoint*2.6+vec2(17.3,5.1));
-          float crest=smoothstep(foamThreshold-.10,foamThreshold+.16,swell+(pockets-.5)*.36);
+          float crest=smoothstep(foamThreshold+.10,foamThreshold+.40,swell+(pockets-.5)*.16);
           float lace=waterNoise(foamPoint*18.+vec2(5.7,9.4)+driftField*.55);
           float grain=smoothstep(.33,.73,lace);
-          float mask=foam*crest*smoothstep(.22,.58,pockets)*mix(.18,1.,grain)*smoothstep(.002,.035,waveMeters);
-          result=mix(result,vec3(.86,.95,.97),mask);
+          float mask=foam*crest*smoothstep(.48,.72,pockets)*mix(.08,.68,grain)*smoothstep(.025,.18,waveMeters)*(1.-smoothstep(25.,90.,distance(cameraPosition,worldPoint)));
+          result=mix(result,vec3(.76,.85,.88),mask);
           surfaceAlpha=mix(surfaceAlpha,1.,mask);
         }
         gl_FragColor=vec4(result,surfaceAlpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         #include <fog_fragment>
+        #ifdef USE_FOG
+          #ifndef FOG_EXP2
+            gl_FragColor.a=mix(gl_FragColor.a,1.,smoothstep(fogNear,fogFar,vFogDepth));
+          #endif
+        #endif
       }`,
   });
   const mesh=new T.Mesh(geometry,material);
