@@ -35,7 +35,7 @@ export function buildArena(scene,renderer) {
       diffuseColor.a=mix(clamp(diffuseColor.a*uHaloAmount,0.,1.),diffuseColor.a,smoothstep(.6,.95,diffuseColor.a));`);
   };
   disk.material.customProgramCacheKey=()=> 'lab-solar-halo-v1';
-  scene.add(disk);
+  scene.add(disk);scene.userData.labSunDisk=disk;
   // Prepare the three cheap reflection atlases before XR; switching weather
   // must never trigger an offscreen convolution inside an immersive frame.
   const pmrem=new T.PMREMGenerator(renderer);

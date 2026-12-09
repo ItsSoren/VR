@@ -1622,6 +1622,7 @@ function applyEnvironmentPreview(){
   scene.environmentIntensity=referenceScene.environmentIntensity;
   scene.environmentRotation.copy(referenceScene.environmentRotation);
   scene.userData.labSun=referenceScene.userData.labSun;
+  scene.userData.labSunDisk=previewArena.sunDisk;
   queueRender();
 }
 function refreshEnvironment(){

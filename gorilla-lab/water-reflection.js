@@ -1,9 +1,9 @@
-import {MathUtils,Matrix4,PlaneGeometry,CubeCamera,WebGLCubeRenderTarget,PMREMGenerator} from 'three';
+import {Color,MathUtils,Matrix4,PlaneGeometry,CubeCamera,WebGLCubeRenderTarget,PMREMGenerator} from 'three';
 import {Reflector} from 'three/addons/objects/Reflector.js';
 
 export function createWaterReflection(renderer,scene,mirror){
   let reflector,active,lastRender=-Infinity,previousWidth=0;
-  const inverse=new Matrix4();
+  const inverse=new Matrix4(),clearColor=new Color();
   let probeOwner=null,probeTarget=null,probeAttempt=null,activeSince=0,probeEnvironment=null;
   function discardProbe(){
     if(probeOwner)delete probeOwner.mesh.userData.bakedReflection;
@@ -83,11 +83,14 @@ export function createWaterReflection(renderer,scene,mirror){
     camera.updateWorldMatrix(true,false);
     const visibility=surfaces.map(({mesh})=>mesh.visible),mirrorVisible=mirror?.visible;
     const target=renderer.getRenderTarget(),xrEnabled=renderer.xr.enabled;
+    const background=scene.background,clearAlpha=renderer.getClearAlpha(),sunDisk=scene.userData.labSunDisk,sunVisible=sunDisk?.visible;
+    renderer.getClearColor(clearColor);
     const {autoUpdate,needsUpdate}=renderer.shadowMap;
     if(mirror)mirror.visible=false;
     for(const {mesh} of surfaces)mesh.visible=false;
     renderer.shadowMap.needsUpdate=false;
     try{
+      scene.background=null;renderer.setClearColor(0x000000,0);if(sunDisk)sunDisk.visible=false;
       reflector.onBeforeRender(renderer,scene,camera);
 
       uniforms.sceneReflection.value=reflector.getRenderTarget().texture;
@@ -95,6 +98,7 @@ export function createWaterReflection(renderer,scene,mirror){
       uniforms.sceneReflectionMatrix.value.multiplyMatrices(reflector.material.uniforms.textureMatrix.value,inverse);
       uniforms.sceneReflectionMix.value=.96*nearWater;
     }finally{
+      scene.background=background;renderer.setClearColor(clearColor,clearAlpha);if(sunDisk)sunDisk.visible=sunVisible;
       renderer.xr.enabled=xrEnabled;
       renderer.shadowMap.autoUpdate=autoUpdate;
       renderer.shadowMap.needsUpdate=needsUpdate;

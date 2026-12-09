@@ -339,8 +339,10 @@ export function makeWaterMesh(piece,textures){
             vec2 interior=smoothstep(vec2(.015),vec2(.09),uv)*(1.-smoothstep(vec2(.91),vec2(.985),uv));
             // One planar lookup; rough surfaces blend towards the already
             // prefiltered environment instead of sampling three planar texels.
-            reflected=mix(reflected,texture2D(sceneReflection,uv).rgb,
-              sceneReflectionMix*interior.x*interior.y*(1.-roughness*.58));
+            vec4 localReflected=texture2D(sceneReflection,uv);
+            // Sky and sun remain per-frame analytic reflections; the planar target contains only geometry.
+            reflected=mix(reflected,localReflected.rgb/max(localReflected.a,.001),
+              localReflected.a*sceneReflectionMix*interior.x*interior.y*(1.-roughness*.58));
           }
         }
         float mirrorWeight=clamp(reflection*(.10+.90*fresnel),0.,1.);
@@ -355,14 +357,19 @@ export function makeWaterMesh(piece,textures){
         vec3 result=(base*absorbed+reflected*mirrorWeight)/max(.001,surfaceAlpha);
         result+=sunTint*reflection*highlight*.62+reflectionTint*reflection*panelGlow;
         if(gl_FrontFacing&&foam>0.&&waveMeters>0.){
-          // Advected foam gathers on the high parts of the swell and breaks into irregular pockets.
-          vec2 foamPoint=(surfacePoint-heading*t*pace*.18+driftField*.22)/max(.35,wavelength);
-          float pockets=waterNoise(foamPoint*2.6+vec2(17.3,5.1));
-          float crest=smoothstep(foamThreshold+.10,foamThreshold+.40,swell+(pockets-.5)*.16);
-          float lace=waterNoise(foamPoint*18.+vec2(5.7,9.4)+driftField*.55);
-          float grain=smoothstep(.33,.73,lace);
-          float mask=foam*crest*smoothstep(.48,.72,pockets)*mix(.08,.68,grain)*smoothstep(.025,.18,waveMeters)*(1.-smoothstep(25.,90.,distance(cameraPosition,worldPoint)));
-          result=mix(result,vec3(.76,.85,.88),mask);
+          // Broken, elongated whitecaps follow the wave crest rather than floating
+          // as circular white stamps. Two anisotropic noise samples, no extra pass.
+          vec2 across=vec2(-heading.y,heading.x);
+          vec2 foamPoint=vec2(dot(surfacePoint,heading),dot(surfacePoint,across))/max(.35,wavelength);
+          foamPoint+=vec2(-t*pace*.18,t*pace*.025);
+          float patch=waterNoise(foamPoint*vec2(2.0,.83)+vec2(17.3,5.1));
+          float crest=smoothstep(foamThreshold+.04,foamThreshold+.32,swell+(patch-.5)*.12);
+          float strand=waterNoise(foamPoint*vec2(25.,4.8)+driftField*.45);
+          float lace=1.-smoothstep(.06,.24,abs(strand-.50));
+          float breakup=smoothstep(.42,.72,patch);
+          float mask=foam*crest*breakup*mix(.17,.86,lace)*smoothstep(.025,.18,waveMeters)
+            *(1.-smoothstep(30.,100.,distance(cameraPosition,worldPoint)));
+          result=mix(result,vec3(.80,.88,.88),mask);
           surfaceAlpha=mix(surfaceAlpha,1.,mask);
         }
         gl_FragColor=vec4(result,surfaceAlpha);
@@ -422,7 +429,7 @@ export function createWaterVision(){
         vec2 p=vUv-.5;
         float edge=smoothstep(.18,.70,length(p));
         float sway=sin(p.x*19.+p.y*7.+elapsed*1.1)*sin(p.y*24.-elapsed*.83);
-        float alpha=(.19+.23*edge+.022*sway)*wetAmount;
+        float alpha=(.25+.20*edge+.012*sway)*wetAmount;
         gl_FragColor=vec4(waterTint,alpha);
         #include <colorspace_fragment>
       }
@@ -431,45 +438,49 @@ export function createWaterVision(){
   veil.name='Underwater absorption';
   veil.frustumCulled=false;
   veil.renderOrder=8;
-  const priorColor=new T.Color();
-  let fog,near,far,density;
+  // The far-field background and marine fog must use the same color.
+  // Use dedicated objects, never mutate the map's atmosphere or reflection atlas.
+  const marineColor=new T.Color(),marineFog=new T.Fog('#367d85',.15,10),
+    marineExpFog=new T.FogExp2('#367d85',.1);
+  let activeScene=null,priorFog=null,priorBackground=null,priorSun=null,priorSunVisible=false;
   const restore=()=>{
     veil.visible=false;
-    if(!fog)return;
-    fog.color.copy(priorColor);
-    if(fog.isFog){fog.near=near;fog.far=far;}
-    else fog.density=density;
-    fog=null;
+    if(!activeScene)return;
+    activeScene.fog=priorFog;
+    activeScene.background=priorBackground;
+    if(priorSun)priorSun.visible=priorSunVisible;
+    priorSun=null;
+    activeScene=null;priorFog=null;priorBackground=null;
   };
   return (scene,volume,depth=.45,time=0)=>{
-    if(veil.parent!==scene){
-      scene.add(veil);
-      // Link the small overlay shader on a dry frame before its first use.
-      veil.visible=true;
-    }
+    restore();
+    const first=veil.parent!==scene;
+    if(first)scene.add(veil);
     uniforms.wetAmount.value=0;
-    if(!volume)return restore;
-    const strength=T.MathUtils.smoothstep(depth,0,.45);
+    if(!volume){if(first)veil.visible=true;return restore;}
+    const strength=T.MathUtils.smoothstep(Math.max(0,depth),0,.45);
     const {filter,clarity}=volume.config;
     uniforms.waterTint.value.set(filter);
     uniforms.wetAmount.value=strength;
     uniforms.elapsed.value=time;
     veil.visible=true;
-    fog=scene.fog;
-    // Keep the existing fog type so immersion doesn't switch material shader variants.
-    if(fog){
-      priorColor.copy(fog.color);
-      fog.color.lerp(uniforms.waterTint.value,strength);
-      if(fog.isFog){
-        near=fog.near;far=fog.far;
-        const waterFar=Math.max(.2,clarity*.65);
-        fog.near=T.MathUtils.lerp(near,Math.min(.4,waterFar*.2),strength);
-        fog.far=T.MathUtils.lerp(far,waterFar,strength);
-      }else{
-        density=fog.density;
-        fog.density=T.MathUtils.lerp(density,1.65/clarity,strength);
-      }
+    activeScene=scene;priorFog=scene.fog;priorBackground=scene.background;
+    priorSun=scene.userData.labSunDisk??null;
+    if(priorSun){priorSunVisible=priorSun.visible;priorSun.visible=false;}
+    // At the surface the air tint transitions to the water tint, but the fog
+    // range is marine as soon as the eye is submerged. Distant openings and
+    // finite surface edges cannot reveal an unrelated terrestrial panorama.
+    marineColor.copy(priorFog?.color??uniforms.waterTint.value)
+      .lerp(uniforms.waterTint.value,T.MathUtils.smoothstep(Math.max(0,depth),0,.18));
+    const waterFar=Math.max(.2,clarity*.65);
+    if(priorFog?.isFogExp2){
+      marineExpFog.color.copy(marineColor);marineExpFog.density=1.65/clarity;
+      scene.fog=marineExpFog;
+    }else{
+      marineFog.color.copy(marineColor);marineFog.near=Math.min(.4,waterFar*.2);marineFog.far=waterFar;
+      scene.fog=marineFog;
     }
+    scene.background=marineColor;
     return restore;
   };
 }
