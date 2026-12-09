@@ -111,7 +111,13 @@ Les outils de transformation agissent sur la sélection. Le point de départ se 
 
 - Quand l’hôte franchit une liaison entre cartes du projet, le salon suit vers le repère choisi. Les invités reçoivent la destination par le transfert habituel du salon, même sans posséder le projet. Un passage local affecte seulement le joueur qui le déclenche.
 - Le passage entre cartes se déclenche côté hôte. Une destination indisponible laisse le salon sur la carte précédente. Le point de départ de la carte reste celui défini dans l’atelier.
-- Les objets de catalogue tenus par l’hôte peuvent suivre selon le réglage de la liaison. Les invités retrouvent les objets de la destination.
+- Les objets de catalogue tenus par l’hôte peuvent suivre selon le réglage de la liaison. Les objets des invités sont reconstruits avec la nouvelle carte.
+
+## Disponible en R104
+
+- **Ateliers_R104.gorilla.json** est un projet de validation à importer dans l'atelier. Il relie un bassin avec passerelle balayée à une galerie procédurale, avec un mur percé, une gourde et des stickers embarqués.
+- La liste **Ateliers_R104_essais.md** propose 24 vérifications. Les cartes et recettes restent éditables dans les ateliers.
+- Les petites rides de l'eau croisent leurs directions et se déforment progressivement. L'écume utilise un bruit spatial continu pour éviter les motifs réguliers.
 
 ## Validation du flux complet
 

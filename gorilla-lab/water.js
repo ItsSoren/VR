@@ -264,6 +264,18 @@ export function makeWaterMesh(piece,textures){
       #define CUBEUV_TEXEL_HEIGHT reflectionAtlas.y
       #define CUBEUV_MAX_MIP reflectionAtlas.z
       #include <cube_uv_reflection_fragment>
+      // Smooth lattice noise is evaluated in metres; adjacent crests never share a tiled mask.
+      float waterHash(vec2 p){
+        vec3 q=fract(vec3(p.xyx)*.1031);
+        q+=dot(q,q.yzx+33.33);
+        return fract((q.x+q.y)*q.z);
+      }
+      float waterNoise(vec2 p){
+        vec2 i=floor(p),f=fract(p);
+        f=f*f*(3.-2.*f);
+        return mix(mix(waterHash(i),waterHash(i+vec2(1.,0.)),f.x),
+          mix(waterHash(i+vec2(0.,1.)),waterHash(i+vec2(1.,1.)),f.x),f.y);
+      }
       void main(){
         #include <clipping_planes_fragment>
         float a=dot(surfacePoint,heading)*6.28318/wavelength-t*pace;
@@ -271,11 +283,17 @@ export function makeWaterMesh(piece,textures){
         vec3 waves=swellAt(surfacePoint);
         vec2 slope=clamp(waves.yz*waveMeters,vec2(-.9),vec2(.9));
         // Fade fine ripples when they become smaller than the screen can resolve.
-        vec2 smallRipples=vec2(
-          sin(dot(surfacePoint,vec2(12.,7.1))-t*pace*1.6)+.4*sin(dot(surfacePoint,vec2(-18.1,10.8))+t*pace*.9),
-          cos(dot(surfacePoint,vec2(-7.3,15.2))+t*pace*1.2));
         float nearRipples=1.-smoothstep(6.,33.,distance(cameraPosition,worldPoint));
-        vec2 opticalSlope=slope+smallRipples*amount*nearRipples*.032;
+        vec2 driftField=vec2(
+          sin(dot(surfacePoint,vec2(.83,-.47))+t*pace*.42+waves.x*2.4),
+          cos(dot(surfacePoint,vec2(.39,.91))-t*pace*.29+waves.y*.6));
+        vec2 ripplePoint=surfacePoint+driftField*.26*irregularity;
+        float r1=dot(ripplePoint,vec2(12.,7.1))-t*pace*1.6;
+        float r2=dot(ripplePoint,vec2(-18.1,10.8))+t*pace*.9;
+        float r3=dot(ripplePoint,vec2(-7.3,15.2))+t*pace*1.2;
+        vec2 smallRipples=vec2(.78,.46)*sin(r1)+vec2(-.64,.38)*sin(r2)+vec2(-.32,.75)*sin(r3);
+        float resolved=1.-smoothstep(.6,2.7,max(fwidth(r1),max(fwidth(r2),fwidth(r3))));
+        vec2 opticalSlope=slope+smallRipples*amount*nearRipples*resolved*.055;
         vec3 normal=normalize(vec3(0.,1.,0.)-worldAxisX*opticalSlope.x-worldAxisZ*opticalSlope.y);
         vec3 view=normalize(cameraPosition-worldPoint);
         float grazing=1.-clamp(abs(dot(view,normal)),0.,1.);
@@ -319,13 +337,13 @@ export function makeWaterMesh(piece,textures){
         vec3 result=mix(base,reflected,mirrorWeight)+reflectionTint*reflection*(.27*highlight+panelGlow);
         float surfaceAlpha=clamp(opacity+reflection*(.13+.20*fresnel),0.,1.);
         if(gl_FrontFacing&&foam>0.&&waveMeters>0.){
-          // Break up the crests into patches, with a finer texture inside each patch.
-          vec2 foamPoint=surfacePoint-heading*t*pace*.18;
-          float patches=sin(dot(foamPoint,vec2(2.7,1.9)))*cos(dot(foamPoint,vec2(-1.4,3.8))+t*.38);
-          float crest=smoothstep(foamThreshold,foamThreshold+.18,swell+patches*.13);
-          float grain=sin(dot(foamPoint,vec2(28.7,15.2))+ripples)*sin(dot(foamPoint,vec2(-17.2,31.4)));
-          float textureDetail=mix(.63,1.,smoothstep(-.30,.64,grain));
-          float mask=foam*crest*textureDetail*smoothstep(.002,.035,waveMeters);
+          // Advected foam gathers on the high parts of the swell and breaks into irregular pockets.
+          vec2 foamPoint=(surfacePoint-heading*t*pace*.18+driftField*.22)/max(.35,wavelength);
+          float pockets=waterNoise(foamPoint*2.6+vec2(17.3,5.1));
+          float crest=smoothstep(foamThreshold-.10,foamThreshold+.16,swell+(pockets-.5)*.36);
+          float lace=waterNoise(foamPoint*18.+vec2(5.7,9.4)+driftField*.55);
+          float grain=smoothstep(.33,.73,lace);
+          float mask=foam*crest*mix(.40,1.,grain)*smoothstep(.002,.035,waveMeters);
           result=mix(result,vec3(.86,.95,.97),mask);
           surfaceAlpha=mix(surfaceAlpha,1.,mask);
         }
