@@ -1,10 +1,10 @@
 export const environmentPresets=['Jour','Coucher de soleil','Nuit'];
 export const defaultEnvironment={
-  preset:0,sky:'preset',rotation:0,skyTint:'#ffffff',skyColor:'#a6d4ea',skyImage:null,
-  fog:true,fogColor:'#a6d4ea',fogNear:55,fogFar:135,
-  azimuth:-131,elevation:50,sunColor:'#fff0d0',sunPower:3,sunDiameter:3.3,sunHalo:1,sunRadiance:7.5,shadowRange:0,
+  preset:0,sky:'preset',rotation:0,skyTint:'#ffffff',skyColor:'#bfd7e2',skyImage:null,
+  fog:true,fogColor:'#c2d6df',fogNear:55,fogFar:135,
+  azimuth:-131,elevation:50,sunColor:'#fff0d0',sunPower:3.8,sunDiameter:1.4,sunHalo:1,sunRadiance:9.5,shadowRange:0,
   bloomRadius:.43,bloomThreshold:1.25,bloomSoftness:.01,bloomResolution:.64,
-  ambientColor:'#daeaff',groundColor:'#88724c',ambientPower:2.25,
+  ambientColor:'#dce9ff',groundColor:'#a59780',ambientPower:1.38,environmentStrength:1,
 };
 const presets=[
   defaultEnvironment,
@@ -42,5 +42,6 @@ export function normalizeEnvironment(value){
     shadowRange:number(value.shadowRange,0,160,defaults.shadowRange),
     ambientColor:color(value.ambientColor,defaults.ambientColor),groundColor:color(value.groundColor,defaults.groundColor),
     ambientPower:number(value.ambientPower,0,12,defaults.ambientPower),
+    environmentStrength:number(value.environmentStrength,0,2,defaults.environmentStrength),
   };
 }

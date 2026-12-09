@@ -3,7 +3,7 @@ import * as T from 'three';
 import {boxCollider} from './physics.js';
 import {tiledBox} from './texture-geometry.js';
 import {environmentPreset} from './map-environment.js';
-import {createLabSky} from './sky-texture.js';
+import {createLabSky,reflectionPanorama} from './sky-texture.js';
 import {labBounds,labFloors,labMaterialSample,labProbe,labStructures,labZones,labHillSeed} from './lab-layout.js';
 
 function canvasTexture(w,h,paint) {
@@ -16,19 +16,37 @@ function canvasTexture(w,h,paint) {
 export function buildArena(scene,renderer) {
   const {day:sky,sunset,night:nightSky}=createLabSky();
   const panoramas=[sky,sunset,nightSky],backgroundColor=new T.Color(),fog=new T.Fog('#a6d4ea',55,135);
-  const diskTexture=canvasTexture(64,64,(ctx,w)=>{
-    const g=ctx.createRadialGradient(w/2,w/2,w*.22,w/2,w/2,w*.5);
-    g.addColorStop(0,'#fff');g.addColorStop(.65,'#fff');g.addColorStop(.88,'rgba(255,255,255,.72)');g.addColorStop(1,'rgba(255,255,255,0)');
+  // The solar disk and its optical halo share one sprite and one texture.
+  const diskTexture=canvasTexture(128,128,(ctx,w)=>{
+    const g=ctx.createRadialGradient(w/2,w/2,0,w/2,w/2,w*.5);
+    g.addColorStop(0,'#fff');g.addColorStop(.083,'#fff');
+    g.addColorStop(.095,'rgba(255,255,255,.48)');
+    g.addColorStop(.22,'rgba(255,255,255,.24)');
+    g.addColorStop(.5,'rgba(255,255,255,.075)');
+    g.addColorStop(1,'rgba(255,255,255,0)');
     ctx.fillStyle=g;ctx.fillRect(0,0,w,w);
   });
-  const disk=new T.Sprite(new T.SpriteMaterial({map:diskTexture,alphaTest:.15,depthWrite:false,fog:false}));
+  const haloAmount={value:1};
+  const disk=new T.Sprite(new T.SpriteMaterial({map:diskTexture,transparent:true,alphaTest:.002,depthWrite:false,fog:false}));
+  disk.material.onBeforeCompile=shader=>{
+    shader.uniforms.uHaloAmount=haloAmount;
+    shader.fragmentShader='uniform float uHaloAmount;\n'+shader.fragmentShader;
+    shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
+      diffuseColor.a=mix(clamp(diffuseColor.a*uHaloAmount,0.,1.),diffuseColor.a,smoothstep(.6,.95,diffuseColor.a));`);
+  };
+  disk.material.customProgramCacheKey=()=> 'lab-solar-halo-v1';
   scene.add(disk);
-  const skyEnvironment=sky.clone();
-  skyEnvironment.mapping=T.EquirectangularReflectionMapping;
-  skyEnvironment.needsUpdate=true;
+  // Prepare the three cheap reflection atlases before XR; switching weather
+  // must never trigger an offscreen convolution inside an immersive frame.
   const pmrem=new T.PMREMGenerator(renderer);
-  scene.environment=pmrem.fromEquirectangular(skyEnvironment).texture;
+  const reflections=panoramas.map(panorama=>{
+    const small=reflectionPanorama(panorama),target=pmrem.fromEquirectangular(small);small.dispose();return target;
+  });
   pmrem.dispose();
+  let importedReflection=null,reflectionSource=null;
+  scene.environment=reflections[0].texture;
+  const labSun={direction:new T.Vector3(),color:new T.Color(),power:0};
+  scene.userData.labSun=labSun;
   const ambient=new T.HemisphereLight('#daeaff','#88724c',2.25);
   const sun=new T.DirectionalLight('#fff0d0',3);
   sun.position.set(-14,25,-16);
@@ -96,16 +114,35 @@ export function buildArena(scene,renderer) {
     sun.intensity=light.sunPower;
     sun.position.copy(sun.target.position).add(lightOffset);
     disk.material.color.set(light.sunColor).multiplyScalar(light.sunRadiance??Math.max(1,light.sunPower*2.5));
-    disk.visible=light.sunPower>0;
+    disk.visible=light.sunPower>0&&light.elevation>0;
+    haloAmount.value=light.sunHalo;
+    labSun.direction.copy(direction);labSun.color.set(light.sunColor);labSun.power=light.sunPower;
     const panorama=light.sky==='image'&&importedSky?importedSky:panoramas[light.preset];
     const colored=tintPanorama(panorama,light.skyTint);
     scene.background=light.sky==='color'||!skyQuality?backgroundColor.set(light.skyColor):retro&&!colored.isDataTexture?pixelateSky(colored):colored;
     scene.backgroundRotation.y=T.MathUtils.degToRad(light.rotation);
+    scene.environmentRotation.y=scene.backgroundRotation.y;
+    // A custom panorama receives its own atlas outside XR. Built-in skies
+    // always have a matching atlas ready, including when in VR.
+    const custom=light.sky==='image'&&importedSky?colored:light.sky!=='color'&&colored!==panorama?colored:null;
+    if(custom&&custom!==reflectionSource&&!renderer.xr.isPresenting){
+      const generator=new T.PMREMGenerator(renderer);
+      const old=importedReflection;
+      try{
+        const reduced=canvasTexture(512,256,(ctx,w,h)=>ctx.drawImage(custom.image,0,0,w,h));
+        reduced.mapping=T.EquirectangularReflectionMapping;reduced.flipY=custom.flipY;
+        try{importedReflection=generator.fromEquirectangular(reduced);reflectionSource=custom;old?.dispose();}
+        finally{reduced.dispose();}
+      }
+      finally{generator.dispose();}
+    }
+    scene.environment=custom&&custom===reflectionSource?importedReflection.texture:reflections[light.preset].texture;
+    if(!custom&&importedReflection){importedReflection.dispose();importedReflection=null;reflectionSource=null;}
     fog.color.set(light.fogColor);
     fog.near=light.fogNear;
     fog.far=light.fogFar;
     scene.fog=light.fog?fog:null;
-    scene.environmentIntensity=baseReflection*[1,.56,.09][light.preset];
+    scene.environmentIntensity=baseReflection*light.environmentStrength*(light.sky==='color'?.48:1);
   }
   function setEnvironment(value,onReady=()=>{}){
     environment=value;
@@ -126,7 +163,7 @@ export function buildArena(scene,renderer) {
     const light=environment??environmentPreset(mood),distance=far*.96;
     const size=2*distance*Math.tan(T.MathUtils.degToRad(light.sunDiameter/2));
     disk.position.copy(point).addScaledVector(direction,distance);
-    disk.scale.setScalar(size);
+    disk.scale.setScalar(size*12);
   }
   // Centre la zone d’ombres près du joueur par pas de quatre mètres pour stabiliser la projection.
   function centerShadows(point){
@@ -219,21 +256,34 @@ export function buildArena(scene,renderer) {
   let textureSize=512;
   const alt=tiles.map(m=>new T.MeshLambertMaterial({map:m.map,flatShading:true,opacity:m.opacity,transparent:m.transparent,depthWrite:m.depthWrite}));
   const focusAmount={value:0}, focusRadius={value:.24};
-  const lightmap={value:null}, bakedStrength={value:0};
+  const lightmap={value:null}, bakedStrength={value:0},bakedBounds={value:new T.Vector4(-26,-54,52,64)};
   // Cette texture d’occlusion approximative est réutilisée jusqu’à la prochaine modification de carte.
   function bakeLightmap(){
     lightmap.value?.dispose();
+    const candidates=boxes.filter(b=>b.position&&b.half&&!b.zone&&b.half.y>.18&&b.half.y>Math.min(b.half.x,b.half.z)*.1&&b.position.y-b.half.y<2.8&&b.position.y+b.half.y>.22);
+    let minX=Infinity,minZ=Infinity,maxX=-Infinity,maxZ=-Infinity;
+    for(const b of candidates){
+      const radius=Math.hypot(b.half.x,b.half.z)+2;
+      minX=Math.min(minX,b.position.x-radius);maxX=Math.max(maxX,b.position.x+radius);
+      minZ=Math.min(minZ,b.position.z-radius);maxZ=Math.max(maxZ,b.position.z+radius);
+    }
+    if(!candidates.length){minX=-26;minZ=-54;maxX=26;maxZ=10;}
+    const spanX=Math.max(1,maxX-minX),spanZ=Math.max(1,maxZ-minZ);
+    bakedBounds.value.set(minX,minZ,spanX,spanZ);
     lightmap.value=canvasTexture(512,512,(ctx,w)=>{
       ctx.fillStyle='#ffffff';ctx.fillRect(0,0,w,w);
-      const sx=w/52,sz=w/64;
-      for(const b of boxes){
-        if(!b.position||!b.half||b.position.y+b.half.y<.22)continue;
-        const x=(b.position.x+26)*sx,z=(b.position.z+54)*sz;
-        const rx=Math.min(55,b.half.x*sx+5),rz=Math.min(72,b.half.z*sz+6);
-        ctx.save();
-        ctx.translate(x+b.half.y*sx*.20,z+b.half.y*sz*.24);ctx.scale(rx,rz);
-        const g=ctx.createRadialGradient(0,0,.15,0,0,1);
-        g.addColorStop(0,'rgba(22,37,65,.54)');g.addColorStop(.58,'rgba(36,54,76,.29)');g.addColorStop(1,'rgba(38,48,57,0)');
+      const sx=w/spanX,sz=w/spanZ;
+      for(const b of candidates){
+        const x=(b.position.x-minX)*sx,z=(b.position.z-minZ)*sz;
+        const rx=Math.max(2,(b.half.x+.65)*sx),rz=Math.max(2,(b.half.z+.65)*sz);
+        ctx.save();ctx.translate(x,z);ctx.scale(rx,rz);
+        if(b.quaternion){
+          const q=b.quaternion;const angle=Math.atan2(2*(q.w*q.y+q.x*q.z),1-2*(q.y*q.y+q.z*q.z));
+          // Canvas rotation is only an approximation for rotated footprints.
+          ctx.rotate(-angle);
+        }
+        const g=ctx.createRadialGradient(0,0,.12,0,0,1);
+        g.addColorStop(0,'rgba(24,26,30,.68)');g.addColorStop(.55,'rgba(30,33,38,.35)');g.addColorStop(1,'rgba(35,38,42,0)');
         ctx.fillStyle=g;ctx.fillRect(-1,-1,2,2);ctx.restore();
       }
     });
@@ -245,9 +295,10 @@ export function buildArena(scene,renderer) {
       shader.uniforms.uFocusRadius=focusRadius;
       shader.uniforms.uLabLightmap=lightmap;
       shader.uniforms.uLabBakedStrength=bakedStrength;
+      shader.uniforms.uLabBakedBounds=bakedBounds;
       shader.vertexShader='varying vec3 vLabPosition;\n'+shader.vertexShader;
       shader.vertexShader=shader.vertexShader.replace('#include <worldpos_vertex>','#include <worldpos_vertex>\nvLabPosition=(modelMatrix*vec4(transformed,1.)).xyz;');
-      shader.fragmentShader='uniform float uFocusAmount; uniform float uFocusRadius; uniform sampler2D uLabLightmap; uniform float uLabBakedStrength; varying vec3 vLabPosition;\n'+shader.fragmentShader;
+      shader.fragmentShader='uniform float uFocusAmount; uniform float uFocusRadius; uniform sampler2D uLabLightmap; uniform float uLabBakedStrength; uniform vec4 uLabBakedBounds; varying vec3 vLabPosition;\n'+shader.fragmentShader;
       shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
         #ifdef USE_MAP
           float eccentricity=length(vViewPosition.xy)/max(.01,vViewPosition.z);
@@ -255,13 +306,14 @@ export function buildArena(scene,renderer) {
           diffuseColor *= texture2D(map,vMapUv,fade*uFocusAmount);
         #endif
         if(uLabBakedStrength>.001){
-          vec2 bakedUV=vec2((vLabPosition.x+26.)/52.,1.-(vLabPosition.z+54.)/64.);
+          vec2 localUV=(vLabPosition.xz-uLabBakedBounds.xy)/uLabBakedBounds.zw;
+          vec2 bakedUV=vec2(localUV.x,1.-localUV.y);
           float floorWeight=1.-smoothstep(.03,2.8,max(vLabPosition.y,0.));
-          diffuseColor.rgb*=mix(vec3(1.),texture2D(uLabLightmap,bakedUV).rgb,uLabBakedStrength*floorWeight);
+          diffuseColor.rgb*=mix(vec3(1.),texture2D(uLabLightmap,bakedUV).rgb,uLabBakedStrength*floorWeight*step(0.,min(localUV.x,localUV.y))*step(max(localUV.x,localUV.y),1.));
         }
       `);
     };
-    material.customProgramCacheKey=()=> 'gorilla-lab-focus-lightmap-v3';
+    material.customProgramCacheKey=()=> 'gorilla-lab-focus-lightmap-v4';
   }
   const boxes=[], props=[];
   function box(name,x,y,z,w,h,d,type=0,angle=0,friction=1,gravity=1,showTexture=false) {
@@ -385,9 +437,9 @@ export function buildArena(scene,renderer) {
     for(let i=0;i<display.length;i++)display[i].material=standard?tiles[i]:alt[i];
     tiles.forEach((m,i)=>{for(const material of [m,alt[i]]) {
       if(!material.userData.texture) material.userData.texture=material.map;
-      material.map=textures?material.userData.texture:null;
+      const nextMap=textures?material.userData.texture:null;
+      if(material.map!==nextMap){material.map=nextMap;material.needsUpdate=true;}
       material.color.set(textures?'#ffffff':palette[i][1]);
-      material.needsUpdate=true;
     }});
     baseReflection=reflections?(.21+lighting*.067):0;
     chrome.metalness=reflections?.95:.1;

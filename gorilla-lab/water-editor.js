@@ -60,6 +60,8 @@ export function createWaterEditor({container,current,preview,remember,sync,trian
   const props=make('input');props.type='checkbox';
   const propsLabel=make('label','Le courant et la flottabilité affectent les objets');propsLabel.prepend(props);
   const ceiling=make('input');ceiling.type='checkbox';
+  const localReflection=make('input');localReflection.type='checkbox';
+  const localReflectionLabel=make('label','Reflets locaux précalculés (VR, coût initial)');localReflectionLabel.prepend(localReflection);
   const contactSound=make('select'),contactSoundLabel=make('label','Son au contact');
   contactSound.dataset.water='contactSound';
   contactSound.append(new Option('Piscine','pool'),new Option('Ruisseau','stream'),
@@ -95,7 +97,7 @@ export function createWaterEditor({container,current,preview,remember,sync,trian
     section.append(group);
     if(i===0)section.append(diagonalLabel);
     if(i===1){
-      const label=make('label',' Rehaut lumineux en intérieur');label.prepend(ceiling);section.append(label,textureLabel,removeTexture);
+      const label=make('label',' Rehaut lumineux en intérieur');label.prepend(ceiling);section.append(label,localReflectionLabel,textureLabel,removeTexture);
     }
     if(title==='Nage')section.append(propsLabel);
     if(title==='Effets au contact')section.append(contactSoundLabel);
@@ -140,6 +142,10 @@ export function createWaterEditor({container,current,preview,remember,sync,trian
     if(!piece?.water)return;
     remember();piece.water.affectProps=props.checked;sync();
   };
+  localReflection.onchange=()=>{
+    const piece=current();if(!piece?.water)return;
+    remember();piece.water=normalizeWater({...piece.water,localReflection:localReflection.checked});sync();
+  };
   ceiling.onchange=()=>{
     const piece=current();if(!piece?.water)return;
     remember();piece.water.ceiling=ceiling.checked;sync();
@@ -163,7 +169,7 @@ export function createWaterEditor({container,current,preview,remember,sync,trian
     advanced.checked=Boolean(water.advanced);removeTexture.disabled=!water.surfaceImage;
     props.checked=Boolean(water.affectProps);
     contactSound.value=water.contactSound??'pool';
-    ceiling.checked=water.ceiling;diagonal.value=water.diagonal;
+    ceiling.checked=water.ceiling;localReflection.checked=Boolean(water.localReflection);diagonal.value=water.diagonal;
     info.textContent=triangles()+' triangles pour cette surface. La profondeur délimite la zone de nage.';
   }
   return {refresh,resetPreview(){test.textContent='Plonger dans l’aperçu';}};

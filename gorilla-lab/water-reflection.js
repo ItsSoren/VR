@@ -1,10 +1,48 @@
-import {MathUtils,Matrix4,PlaneGeometry} from 'three';
+import {MathUtils,Matrix4,PlaneGeometry,CubeCamera,WebGLCubeRenderTarget,PMREMGenerator} from 'three';
 import {Reflector} from 'three/addons/objects/Reflector.js';
 
 export function createWaterReflection(renderer,scene,mirror){
   let reflector,active,lastRender=-Infinity,previousWidth=0;
   const inverse=new Matrix4();
+  let probeOwner=null,probeTarget=null,probeAttempt=null,activeSince=0,probeEnvironment=null;
+  function discardProbe(){
+    if(probeOwner)delete probeOwner.mesh.userData.bakedReflection;
+    probeTarget?.dispose();probeOwner=probeTarget=null;
+  }
+  function bakeProbe(surface,surfaces){
+    // Never issue extra render passes while WebXR presents. This single
+    // low-resolution capture is reused as an ordinary environment lookup.
+    if(renderer.xr.isPresenting)return;
+    const previous=renderer.getRenderTarget(),xr=renderer.xr.enabled;
+    const {autoUpdate,needsUpdate}=renderer.shadowMap;
+    const visibility=surfaces.map(({mesh})=>mesh.visible),mirrorVisible=mirror?.visible;
+    let cube,generator,target;
+    try{
+      cube=new WebGLCubeRenderTarget(64);
+      const probeCamera=new CubeCamera(.12,90,cube);
+      const {piece,top}=surface.volume;
+      probeCamera.position.set(piece.x,top+.25,piece.z);
+      for(const {mesh} of surfaces)mesh.visible=false;
+      if(mirror)mirror.visible=false;
+      renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=false;
+      probeCamera.update(renderer,scene);
+      generator=new PMREMGenerator(renderer);
+      target=generator.fromCubemap(cube.texture);
+      discardProbe();probeOwner=surface;probeTarget=target;
+      probeEnvironment=scene.environment;
+      surface.mesh.userData.bakedReflection=target.texture;
+    }catch(error){target?.dispose();console.warn('Water probe unavailable',error);}
+    finally{
+      generator?.dispose();cube?.dispose();
+      renderer.xr.enabled=xr;renderer.shadowMap.autoUpdate=autoUpdate;renderer.shadowMap.needsUpdate=needsUpdate;
+      renderer.setRenderTarget(previous);
+      surfaces.forEach(({mesh},i)=>{mesh.visible=visibility[i];});
+      if(mirror)mirror.visible=mirrorVisible;
+    }
+  }
   return (surfaces,position,camera,time,enabled,quality=7)=>{
+    if(probeOwner&&(!surfaces.includes(probeOwner)||probeEnvironment!==scene.environment)){discardProbe();probeAttempt=null;}
+    if(probeAttempt&&!surfaces.includes(probeAttempt))probeAttempt=null;
     let next=null,minDistance=100;
     if(enabled)for(const surface of surfaces){
       const {piece,config,top,sin,cos}=surface.volume;
@@ -17,10 +55,13 @@ export function createWaterReflection(renderer,scene,mirror){
     }
     if(next!==active){
       if(active)active.mesh.material.uniforms.sceneReflectionMix.value=0;
-      active=next;
+      active=next;activeSince=time;
       lastRender=-Infinity;
     }
     if(!active)return;
+    if(!renderer.xr.isPresenting&&quality>=5&&active.volume.config.localReflection&&!probeOwner&&probeAttempt!==active&&time-activeSince>850){
+      probeAttempt=active;bakeProbe(active,surfaces);
+    }
     const uniforms=active.mesh.material.uniforms;
     const nearWater=MathUtils.smoothstep(position.y-active.volume.top,.025,.19);
     if(uniforms.sceneReflection.value)uniforms.sceneReflectionMix.value=.96*nearWater;

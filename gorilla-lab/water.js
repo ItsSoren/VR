@@ -31,6 +31,7 @@ export function normalizeWater(raw){
     ...(raw.verticalCurrent?{verticalCurrent:number(raw.verticalCurrent,...advancedWaterLimits.verticalCurrent,0)}:{}),
     ...(raw.affectProps===true?{affectProps:true}:{}),
     ceiling:raw.ceiling===true,
+    ...(raw.localReflection===true?{localReflection:true}:{}),
     ...(raw.advanced===true?{advanced:true}:{}),
     ...(typeof raw.surfaceImage==='string'&&raw.surfaceImage.length<=850_000&&
       /^data:image\/(?:png|jpeg|webp);base64,[a-z0-9+/=\r\n]+$/i.test(raw.surfaceImage)?{surfaceImage:raw.surfaceImage}:{}),
@@ -217,7 +218,7 @@ export function makeWaterMesh(piece,textures){
       pace:{value:w.speed},wavelength:{value:w.wavelength},opacity:{value:w.opacity},reflection:{value:w.reflection},
       waveMeters:{value:amplitude},foam:{value:w.foam},foamThreshold:{value:w.foamThreshold},rippleStrength:{value:w.rippleStrength},rippleScale:{value:w.rippleScale},reflectionTint:{value:new T.Color(w.reflectionColor??'#688b9e')},roughness:{value:w.roughness??.35},
       ceiling:{value:Number(w.ceiling)},
-      waterEnvironment:{value:null},reflectionAtlas:{value:new T.Vector3(1,1,4)},useEnvironment:{value:0},
+      sunDirection:{value:new T.Vector3(.42,.85,.25).normalize()},sunTint:{value:new T.Color(1,1,1)},sunPower:{value:2},envRotation:{value:new T.Vector2(1,0)},environmentWeight:{value:1},localEnvironment:{value:0},waterEnvironment:{value:null},reflectionAtlas:{value:new T.Vector3(1,1,4)},useEnvironment:{value:0},
       sceneReflection:{value:null},sceneReflectionMatrix:{value:new T.Matrix4()},sceneReflectionMix:{value:0},
     },
     vertexShader:`
@@ -262,7 +263,9 @@ export function makeWaterMesh(piece,textures){
       uniform float surfaceScale, surfaceMix;
       uniform sampler2D waterEnvironment;
       uniform vec3 reflectionAtlas;
-      uniform float useEnvironment;
+      uniform float useEnvironment, environmentWeight, sunPower, localEnvironment;
+      uniform vec3 sunDirection, sunTint;
+      uniform vec2 envRotation;
       uniform sampler2D sceneReflection;
       uniform mat4 sceneReflectionMatrix;
       uniform float sceneReflectionMix;
@@ -306,12 +309,12 @@ export function makeWaterMesh(piece,textures){
         vec3 normal=normalize(vec3(0.,1.,0.)-worldAxisX*opticalSlope.x-worldAxisZ*opticalSlope.y);
         vec3 view=normalize(cameraPosition-worldPoint);
         float grazing=1.-clamp(abs(dot(view,normal)),0.,1.);
-        float fresnel=.0204+.9796*pow(grazing,5.);
+        float fresnel=.0204+.9796*pow(grazing,3.6);
         float swell=waves.x;
         vec2 drift=vec2(sin(b*.53+swell*2.7),cos(a*.31-swell*2.1))*.12;
         vec2 grainUv=surfacePoint/surfaceScale+drift;
-        float ripples=sin(dot(surfacePoint,vec2(11.13,-8.7))+a*.54)*cos(dot(surfacePoint,vec2(29.35,21.6))-b*.69);
-        vec3 base=mix(deep,tint,clamp(.68-grazing*.28+(swell*.12+ripples*.016)*amount,0.,1.));
+        float ripples=(ripplePatch-.5)*2.;
+        vec3 base=mix(deep,tint,clamp(.43-grazing*.26+(swell*.12+ripples*.016)*amount,0.,1.));
         if(surfaceMix>0.){
           vec3 big=texture2D(surfaceImage,grainUv+heading*t*.027*pace).rgb;
           vec3 fine=texture2D(surfaceImage,mat2(.8,.6,-.6,.8)*grainUv*2.7-heading*t*.018*pace).rgb;
@@ -321,11 +324,12 @@ export function makeWaterMesh(piece,textures){
         float horizon=1.-clamp(reflectedDirection.y,0.,1.);
         vec3 reflected=mix(reflectionTint*.76,reflectionTint*.34,horizon);
         if(useEnvironment>0.){
-          vec3 sky=textureCubeUV(waterEnvironment,reflectedDirection,roughness).rgb;
+          vec3 envDir=vec3(reflectedDirection.x*envRotation.x-reflectedDirection.z*envRotation.y,reflectedDirection.y,reflectedDirection.z*envRotation.x+reflectedDirection.x*envRotation.y);
+          vec3 sky=textureCubeUV(waterEnvironment,envDir,roughness).rgb;
           // Keep sky luminance and cloud detail instead of multiplying by a dark blue tint.
-          reflected=mix(reflected,sky*mix(vec3(1.),reflectionTint,.26),mix(.96,.12,ceiling));
+          reflected=mix(reflected,sky*mix(vec3(1.),reflectionTint,.26),mix(mix(.96,.12,ceiling),.98,localEnvironment)*environmentWeight);
         }
-        float highlight=pow(max(0.,dot(reflectedDirection,normalize(vec3(.42,.85,.25)))),mix(140.,28.,roughness));
+        float highlight=pow(max(0.,dot(reflectedDirection,sunDirection)),mix(240.,24.,roughness))*min(4.,sunPower*.65)*(1.-ceiling*.86);
         float panelGlow=ceiling*max(0.,reflectedDirection.y)*.32
           *smoothstep(.15,.55,reflectedDirection.y)*(.24+.12*swell);
         if(gl_FrontFacing&&sceneReflectionMix>0.){
@@ -333,10 +337,10 @@ export function makeWaterMesh(piece,textures){
           if(projected.w>0.){
             vec2 uv=projected.xy/projected.w+opticalSlope*.013+vec2(ripples,swell)*amount*.0025;
             vec2 interior=smoothstep(vec2(.015),vec2(.09),uv)*(1.-smoothstep(vec2(.91),vec2(.985),uv));
-            reflected=mix(reflected,mix(texture2D(sceneReflection,uv).rgb,
-                .5*(texture2D(sceneReflection,uv+vec2(.005,.003)*roughness).rgb+
-                    texture2D(sceneReflection,uv-vec2(.005,.003)*roughness).rgb),roughness),
-              sceneReflectionMix*interior.x*interior.y);
+            // One planar lookup; rough surfaces blend towards the already
+            // prefiltered environment instead of sampling three planar texels.
+            reflected=mix(reflected,texture2D(sceneReflection,uv).rgb,
+              sceneReflectionMix*interior.x*interior.y*(1.-roughness*.58));
           }
         }
         float mirrorWeight=clamp(reflection*(.10+.90*fresnel),0.,1.);
@@ -349,7 +353,7 @@ export function makeWaterMesh(piece,textures){
         float absorbed=(1.-mirrorWeight)*opacity;
         float surfaceAlpha=clamp(absorbed+mirrorWeight,0.,1.);
         vec3 result=(base*absorbed+reflected*mirrorWeight)/max(.001,surfaceAlpha);
-        result+=reflectionTint*reflection*(.34*highlight+panelGlow);
+        result+=sunTint*reflection*highlight*.62+reflectionTint*reflection*panelGlow;
         if(gl_FrontFacing&&foam>0.&&waveMeters>0.){
           // Advected foam gathers on the high parts of the swell and breaks into irregular pockets.
           vec2 foamPoint=(surfacePoint-heading*t*pace*.18+driftField*.22)/max(.35,wavelength);
@@ -377,7 +381,14 @@ export function makeWaterMesh(piece,textures){
     material.uniforms.surfaceImage.value=entry.texture;
   }
   mesh.onBeforeRender=(renderer,scene)=>{
-    const environment=scene.environment;
+    const probe=mesh.userData.bakedReflection;
+    const local=Boolean(probe&&(renderer.xr.isPresenting||uniforms.sceneReflectionMix.value<.01));
+    const environment=local?probe:scene.environment;
+    const sun=scene.userData.labSun;
+    if(sun){uniforms.sunDirection.value.copy(sun.direction);uniforms.sunTint.value.copy(sun.color);uniforms.sunPower.value=sun.power;}
+    const yaw=local?0:scene.environmentRotation?.y??0;uniforms.envRotation.value.set(Math.cos(yaw),Math.sin(yaw));
+    uniforms.localEnvironment.value=Number(local);
+    uniforms.environmentWeight.value=T.MathUtils.clamp(scene.environmentIntensity??1,0,1);
     const image=environment?.image;
     const usable=environment?.mapping===T.CubeUVReflectionMapping&&image?.width>0&&image.height>=64;
     uniforms.useEnvironment.value=Number(Boolean(usable));

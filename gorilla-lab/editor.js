@@ -1612,13 +1612,15 @@ function applyEnvironmentPreview(){
   sun.visible=ambient.visible=!show||work;
   for(const light of previewArena.lighting)light.visible=show&&!work;
   const {sunDisk}=previewArena;
-  sunDisk.visible=show&&!work&&(map.environment?.sunPower??3)>0;
+  sunDisk.visible=show&&!work&&(map.environment?.sunPower??3)>0&&(map.environment?.elevation??50)>0;
   scene.background=show?referenceScene.background:neutralBackground;
   scene.backgroundRotation.copy(referenceScene.backgroundRotation);
   scene.fog=show&&!work&&$('environment-fog-preview').checked?referenceScene.fog:null;
   scene.environment=show||map.pieces.some(piece=>piece.water||piece.surfaceMaterial||piece.model?.parts.some(part=>part.surfaceMaterial))
     ?referenceScene.environment:null;
   scene.environmentIntensity=referenceScene.environmentIntensity;
+  scene.environmentRotation.copy(referenceScene.environmentRotation);
+  scene.userData.labSun=referenceScene.userData.labSun;
   queueRender();
 }
 function refreshEnvironment(){
