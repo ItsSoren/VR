@@ -1,8 +1,8 @@
 // Shared, allocation-free rules for player calibration and collision response.
 const standingEyeBase=.43, sizeStep=.088;
-export const vrTorsoStretch=.35;
+export const vrTorsoStretch=.27;
 export function standingEyeHeight(size,inVR=false) {
-  return standingEyeBase+sizeStep*size-(inVR?.064:0);
+  return standingEyeBase+sizeStep*size-(inVR?.13:0);
 }
 export function avatarWidth(size) {
   return .72+size*.05;
@@ -30,4 +30,14 @@ export function removeInwardVelocity(velocity, normal) {
 export function bodyProxyOffset(inVR, back, distance, out) {
   // A PC view rotation must never move the feet or torso collision axes.
   return out.copy(back).multiplyScalar(inVR ? distance : 0);
+}
+
+// Compact VR body; keep the lower sphere tangent to the floor and preserve PC dimensions.
+export function bodyProxyRadius(index,inVR){
+  return index===2?.105:index===0?(inVR?.135:.18):(inVR?.13:.17);
+}
+export function bodyProxyHeight(index,headHeight,inVR){
+  if(index===2)return headHeight;
+  if(index===0)return bodyProxyRadius(0,inVR);
+  return inVR?Math.max(.135,headHeight-.24):Math.max(.26,headHeight*.57);
 }

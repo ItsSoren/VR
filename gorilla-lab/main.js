@@ -7,6 +7,7 @@ import {createPlayerStep} from './player-step.js';
 import {createWaterReflection} from './water-reflection.js';
 import {createWaterContactFx} from './water-contact-fx.js';
 import {applyWaterMotion,applyPropWater,createWaterVision} from './water.js';
+import {applySwimStroke} from './swim-stroke.js';
 import {poolRoom} from './pool-room.js';
 import {blackwaterLab} from './blackwater-lab.js';
 import {createLarryAudio} from './larry-audio.js';
@@ -23,7 +24,7 @@ import {drawQuickSettings,panelButtonAt} from './vr-settings-panel.js';
 import {createDiagnostics} from './diagnostics.js';
 import {createSphereBenchmark} from './sphere-benchmark.js';
 import {restoreObject,outsideObjectWorld} from './object-lifecycle.js';
-import {calibratedHeight,torsoBend,removeInwardVelocity,bodyProxyOffset,standingEyeHeight,avatarWidth,vrTorsoStretch} from './player-pose.js';
+import {calibratedHeight,torsoBend,removeInwardVelocity,bodyProxyOffset,standingEyeHeight,avatarWidth,vrTorsoStretch,bodyProxyRadius,bodyProxyHeight} from './player-pose.js';
 
 import * as T from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
@@ -779,10 +780,10 @@ function display(w,h,width,height,parent){
 }
 const panel=display(640,652,.98,.98*652/640,scene);
 panel.mesh.visible=false;
-panel.mesh.material.depthTest=false;
+panel.mesh.material.depthTest=true;
 panel.mesh.renderOrder=12;
 const panelHover=new T.Mesh(new T.PlaneGeometry(1,1),
-  new T.MeshBasicMaterial({color:'#c6ffed',transparent:true,opacity:.22,depthTest:false,depthWrite:false,toneMapped:false}));
+  new T.MeshBasicMaterial({color:'#c6ffed',transparent:true,opacity:.22,depthTest:true,depthWrite:false,toneMapped:false}));
 panelHover.position.z=.002;panelHover.renderOrder=13;panelHover.visible=false;
 panel.mesh.add(panelHover);
 const wrist=display(416,84,.32,.065,scene);
@@ -812,7 +813,7 @@ let mirrorSource=null,mirrorResolution=0,mirrorCpuMs=0;
 function updateMirror(now,pose){
   mirrorCpuMs=0;
   mirrorFace.visible=false;
-  if(!settings.reflections||settings.mirrorQuality===1){lastMirrorRender=-Infinity;return;}
+  if(!settings.reflections||settings.mirrorQuality===1||renderer.xr.isPresenting&&settings.auto&&liveLevel<=3){lastMirrorRender=-Infinity;return;}
   reflectionView.position.copy(worldHead);
   if(pose){
     const q=pose.transform.orientation;
@@ -1371,7 +1372,13 @@ function aimFixture(frame,space,input,activate){
   fixtureRay(raySource,forward,activate);
 }
 const cursor=shape(scene,new T.MeshBasicMaterial({color:'#f5dfa0'}),0,0,0,.009,.009,.009);
-cursor.visible=false;
+const panelRayGeometry=new T.BufferGeometry();
+const panelRayPositions=new T.Float32BufferAttribute(6,3).setUsage(T.DynamicDrawUsage);
+panelRayGeometry.setAttribute('position',panelRayPositions);
+const panelRayMesh=new T.Line(panelRayGeometry,new T.LineBasicMaterial({color:'#9df6e1',transparent:true,opacity:.65,depthTest:true,depthWrite:false,toneMapped:false}));
+panelRayMesh.frustumCulled=false;panelRayMesh.visible=false;panelRayMesh.renderOrder=12;scene.add(panelRayMesh);
+const panelRayEnd=new T.Vector3();
+cursor.visible=false;cursor.castShadow=false;
 let hitAreas=[], pendingAim=null,vrQuickOpen=true;
 function drawPanel(){
   const c=panel.ctx;hitAreas=[];
@@ -1506,7 +1513,7 @@ function positionVrPanel(){
   panelHover.visible=false;
 }
 function aim(frame,space,input,trig){
-  const pose=frame.getPose(input.targetRaySpace,space);
+  const pose=input.targetRaySpace&&frame.getPose(input.targetRaySpace,space);
   if(!pose) return;
   const p=pose.transform.position,q=pose.transform.orientation;
   raySource.set(p.x,p.y-drop,p.z).applyAxisAngle(up,yaw).add(rig.position);
@@ -1514,9 +1521,13 @@ function aim(frame,space,input,trig){
   forward.set(0,0,-1).applyQuaternion(spin).applyAxisAngle(up,yaw);
   ray.set(raySource,forward);
   const hit=ray.intersectObject(panel.mesh,false)[0];
-  if(!hit) return;
-  cursor.visible=true;cursor.position.copy(hit.point).addScaledVector(forward,-.012);
-  cursor.material.depthTest=false;cursor.renderOrder=14;
+  panelRayEnd.copy(hit?.point??raySource).addScaledVector(forward,hit?-.018:1.8);
+  panelRayPositions.setXYZ(0,raySource.x,raySource.y,raySource.z);
+  panelRayPositions.setXYZ(1,panelRayEnd.x,panelRayEnd.y,panelRayEnd.z);
+  panelRayPositions.needsUpdate=true;panelRayMesh.visible=true;
+  if(!hit)return;
+  cursor.visible=true;cursor.position.copy(panelRayEnd);cursor.scale.setScalar(.022);
+  cursor.material.depthTest=true;cursor.renderOrder=14;
   const target=panelButtonAt(hitAreas,hit.uv.x*panel.w,(1-hit.uv.y)*panel.h);
   if(target){
     const {width,height}=panel.mesh.geometry.parameters;
@@ -2054,13 +2065,12 @@ function character(frame,space,pose,dt,inputDt=dt){
     if(swimming){
       for(const [i,h] of hands.entries()){
         const sample=swimSamples[i];
-        const wet=h.valid?maps.waterAt(h.target.x,h.target.z,h.target.y):null;
+        const wet=h.valid&&!menu?maps.waterAt(h.target.x,h.target.z,h.target.y):null;
         if(wet){
           swimPoint.copy(h.target).sub(rig.position);
           if(sample.volume===wet&&inputDt>0&&inputDt<.12){
             swimStroke.copy(sample.point).sub(swimPoint).multiplyScalar(1/inputDt);
-            if(swimStroke.lengthSq()>.06&&swimStroke.lengthSq()<81)
-              velocity.addScaledVector(swimStroke,wet.config.propulsion*2.2*dt);
+            applySwimStroke(velocity,swimStroke,bodyYaw,h.side,wet.config.propulsion,dt,headForward.y);
           }
           sample.point.copy(swimPoint);
         }
@@ -2178,11 +2188,10 @@ function character(frame,space,pose,dt,inputDt=dt){
     bodyCollisionBack.y=0;
     bodyCollisionBack.addScaledVector(bodyBack.set(0,0,1).applyAxisAngle(up,bodyYaw),.12);
     for(let i=0;i<3;i++){
-      const torsoHeight=inVR?head.y-.34:head.y*.57;
-      const height=i===0?.18:i===1?Math.max(.26,torsoHeight):head.y;
-      const {radius}=bodyProxies[i];
+      const radius=bodyProxyRadius(i,inVR),height=bodyProxyHeight(i,head.y,inVR);
+      bodyProxies[i].radius=radius;
       point.set(worldHead.x,rig.position.y+height,worldHead.z);
-      if(i<2)point.add(bodyProxyOffset(inVR,bodyCollisionBack,Math.max(0,head.y-height),scratch));
+      if(i<2)point.add(bodyProxyOffset(inVR,bodyCollisionBack,Math.min(.30,Math.max(0,head.y-height)),scratch));
       prior.copy(point);
       const supported=solve(point,radius,arena.boxes,velocity,0,3+settings.grip,dt,i===0?walkingSupport:null);
       grounded=grounded||i===0&&supported;
@@ -2205,7 +2214,7 @@ function character(frame,space,pose,dt,inputDt=dt){
   steps.update({dt:inputDt,inVR,hands,grounded,travel:Math.hypot(appliedMove.x,appliedMove.z),
     volume:settings.stepVolume,enabled:settings.stepAudio&&!landedWithSound&&!swimming,surface:walkingSupport.surface??floor,
     position:rig.position,playSurface:mapAudio.playSurface});
-  if(inVR&&settings.vrTravel===1){
+  if(inVR&&settings.vrTravel===1&&!swimming){
     // L'impulsion utilise le déplacement réalisé, une fois les collisions du corps résolues.
     const bracedUnderSurface=locomotion.hands.some(({hand,normal})=>hand.surface&&normal.y<-.55);
     const previousCrouch=underSurfaceCrouch;
@@ -2256,13 +2265,13 @@ function updateFps(dt,inVR){
   fps=Math.round(windowFrames/windowElapsed);
   windowFrames=0;windowElapsed=0;hudDirty=true;
   readings.textContent=fps+' FPS · qualité '+liveLevel+'/10 · '+(settings.auto?'auto':'manuel');
-  if(!settings.auto||qualityTimer<5)return;
+  if(!settings.auto||qualityTimer<(inVR?2:5))return;
   qualityTimer=0;
   const target=inVR?Math.min(90,renderer.xr.getSession()?.frameRate||refreshRate):mobileScreen?45:60;
   if(inVR)fpsGoal=target;
   lowCount=fps<target-4?lowCount+1:0;
   highCount=fps>=target-1?highCount+1:0;
-  const next=T.MathUtils.clamp(liveLevel+(lowCount>=1?-1:highCount>=2?1:0),1,10);
+  const next=T.MathUtils.clamp(liveLevel+(lowCount>=1?-1:highCount>=(inVR?4:2)?1:0),1,10);
   if(next!==liveLevel){
     liveLevel=next;qualityTimer=lowCount=highCount=0;applyVisual();
   }
@@ -2383,7 +2392,7 @@ function captureNetworkAvatar(){
   return {
     head:avatarHead.quaternion,hands:inVR?hands.map(h=>h.valid?{position:h.mesh.position,quaternion:h.mesh.quaternion,pressure:h.pressure}:null):[null,toolState.mode?desktopHand:null],
     height:head.y,bodySize:inVR?settings.size:0,armSpan:armSegmentLength()*2,light:settings.timeOfDay-1,
-    color:avatarColor,
+    color:avatarColor,menuOpen:inVR&&menu,
     tool:toolState.mode?toolState:null,gun:blaster.gun,
   };
 }
@@ -2700,7 +2709,7 @@ function runGameFrame(time,frame){
   maps.updateFlights(time*.001);
   maps.updateHinges(dt,!spectator.role||spectator.role==='vr',spectator.role==='player'||spectator.role==='pc');
   if(hintUntil&&time>hintUntil){hint.hidden=true;hintUntil=0;vrHint='';}
-  cursor.visible=false;cursor.material.depthTest=true;cursor.renderOrder=0;panelHover.visible=false;toolVisual.hide();toolState.mode=0;
+  cursor.visible=false;cursor.scale.setScalar(.009);cursor.material.depthTest=true;cursor.renderOrder=0;panelHover.visible=false;panelRayMesh.visible=false;toolVisual.hide();toolState.mode=0;
   activeBoxes=settings.collisions?arena.boxes:blocked;
   pendingAim=null;fixtureAim=null;toolLook=null;mapLook=null;
   maps.clearGhost();
@@ -2790,7 +2799,11 @@ function runGameFrame(time,frame){
   updateFps(Math.min(.3,actual),inVR);
   panel.mesh.visible=inVR&&menu;
   if(panel.mesh.visible&&hudDirty)drawPanel();
-  if(panel.mesh.visible&&pendingAim) aim(frame,space,pendingAim.source,pendingAim.click);
+  if(panel.mesh.visible){
+    // Point continuously, even when a controller has no valid grip pose.
+    const source=pendingAim?.source??Array.from(frame.session.inputSources).find(input=>input.targetRaySpace&&input.handedness!==panelHand)??Array.from(frame.session.inputSources).find(input=>input.targetRaySpace);
+    if(source)aim(frame,space,source,Boolean(pendingAim?.click));
+  }
   else if(inVR&&mapLook)aimMap(frame,space,mapLook);
   else if(inVR&&toolLook)aimTool(frame,space,toolLook);
   else if(inVR&&fixtureAim)aimFixture(frame,space,fixtureAim.source,fixtureAim.click);
@@ -2923,7 +2936,7 @@ function runGameFrame(time,frame){
   if(camera.far!==far){camera.far=far;camera.updateProjectionMatrix();}
   arena.centerSky(lightView,camera.far);
   arena.centerShadows(lightView);
-  const interval=25+(10-shadowLevel())*(inVR?7:4);
+  const interval=inVR?Math.max(50,120-shadowLevel()*7):25+(10-shadowLevel())*4;
   if(renderer.shadowMap.enabled&&time-lastShadowRender>=interval){
     renderer.shadowMap.needsUpdate=true;lastShadowRender=time;
   }

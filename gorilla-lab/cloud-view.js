@@ -49,11 +49,40 @@ function makeAvatar(localColor){
   const tool=createToolVisual(toolRoot);
   let gun=null;
   const handPoint=new T.Vector3(),handPoses=[null,null],look=new T.Vector3();
+  const panelAnchor=new T.Vector3(),panelForward=new T.Vector3(),panelRotation=new T.Quaternion();
+  let remotePanel=null,panelWasOpen=false;
+  function createRemotePanel(){
+    const canvas=document.createElement('canvas');canvas.width=320;canvas.height=220;
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle='#122631';ctx.fillRect(0,0,320,220);
+    ctx.strokeStyle='#75cdb5';ctx.lineWidth=5;ctx.strokeRect(5,5,310,210);
+    ctx.fillStyle='#75cdb5';ctx.fillRect(12,12,296,7);
+    ctx.font='bold 34px system-ui';ctx.textAlign='center';ctx.fillStyle='#effaf5';
+    ctx.fillText('RÉGLAGES',160,94);
+    ctx.font='21px system-ui';ctx.fillStyle='#a9c9c8';ctx.fillText('Joueur en pause',160,140);
+    const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;
+    const mesh=new T.Mesh(new T.PlaneGeometry(.98,.68),new T.MeshBasicMaterial({map,side:T.DoubleSide,toneMapped:false}));
+    model.add(mesh);return mesh;
+  }
+  function displayRemotePanel(pose,data){
+    if(!data?.menuOpen){if(remotePanel)remotePanel.visible=false;panelWasOpen=false;return;}
+    if(!remotePanel)remotePanel=createRemotePanel();
+    if(!panelWasOpen){
+      panelForward.set(0,0,-1).applyQuaternion(data.head);panelForward.y=0;
+      if(panelForward.lengthSq()<.001)panelForward.set(-Math.sin(pose.yaw),0,-Math.cos(pose.yaw));
+      panelForward.normalize();panelAnchor.copy(pose).addScaledVector(panelForward,1.25);panelAnchor.y+=.08;
+      panelRotation.setFromAxisAngle(up,Math.atan2(-panelForward.x,-panelForward.z));
+    }
+    panelWasOpen=true;remotePanel.visible=true;
+    remotePanel.position.copy(panelAnchor).sub(model.position).applyQuaternion(relative);
+    remotePanel.quaternion.copy(relative).multiply(panelRotation);
+  }
   const relative=new T.Quaternion(),torsoRelative=new T.Quaternion(),goal=new T.Quaternion();
   const toolState={mode:0,position:new T.Vector3(),quaternion:new T.Quaternion(),end:new T.Vector3()};
   function draw(pose,time,dt){
     const data=pose.avatar,smooth=1-Math.exp(-dt*32);
     if(!data){
+      displayRemotePanel(pose,null);
       body.position.set(0,-.46,0);body.rotation.x=0;
       handPoses.fill(null);
       skin.pose(handPoses,.42,.97,.68,true);
@@ -62,6 +91,7 @@ function makeAvatar(localColor){
       return;
     }
     relative.copy(model.quaternion).invert();
+    displayRemotePanel(pose,data);
     goal.copy(data.head).premultiply(relative);
     head.quaternion.slerp(goal,smooth);
     look.set(0,0,-1).applyQuaternion(head.quaternion);
@@ -106,6 +136,7 @@ function makeAvatar(localColor){
   return {model,toolRoot,draw,dispose(){
     for(const h of hands)h.skin.mesh.geometry.dispose();
     style.hand.dispose();
+    remotePanel?.material.map?.dispose();
   }};
 }
 

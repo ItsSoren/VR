@@ -205,7 +205,7 @@ test('a six-player room carries captures and maps in the same entity packet',asy
 
 test('a taller VR player keeps the same short torso and low hand reach',()=>{
   assert.ok(Math.abs(standingEyeHeight(5)-standingEyeHeight(3)-.176)<1e-9);
-  assert.ok(Math.abs(standingEyeHeight(3)-standingEyeHeight(3,true)-.064)<1e-9);
+  assert.ok(Math.abs(standingEyeHeight(3)-standingEyeHeight(3,true)-.13)<1e-9);
   assert.ok(avatarWidth(5)>avatarWidth(3));
   assert.ok(vrTorsoStretch<avatarWidth(3)*.59);
   const hand={mesh:{quaternion:new Quaternion()},valid:true,target:new Vector3()};
