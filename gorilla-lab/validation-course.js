@@ -221,12 +221,12 @@ export function createValidationCourse(){
   ])wall(...w,-2.20,-.034,{texture:tile[0],uvScale:.68});
   box('Eau calme',11,-.84,-1,10,1.42,6,8,{solid:false,water:{
     color:'#316673',deep:'#102f39',filter:'#305e70',waves:0,waveHeight:0,clarity:5.5,
-    reflectionColor:'#689aab',roughness:.38,reflection:.50,opacity:.73,
+    reflectionColor:'#689aab',roughness:.12,reflection:.85,opacity:.46,
     affectProps:true,contactSound:'pool',contactVolume:.55,contactParticles:.65,
   }});
   box('Eau agitée',11,-1.27,-9.5,10,1.88,7,8,{solid:false,water:{
     color:'#286a86',deep:'#092c46',filter:'#264b66',waves:.72,waveHeight:.21,wavelength:3.1,
-    reflectionColor:'#5888a7',roughness:.27,reflection:.62,opacity:.81,
+    reflectionColor:'#5888a7',roughness:.2,reflection:.88,opacity:.78,foam:.75,foamThreshold:.31,rippleStrength:.85,rippleScale:.48,spread:1,irregularity:1,
     direction:62,speed:1.65,current:1.23,currentDirection:180,verticalCurrent:.14,affectProps:true,
     contactSound:'heavy',contactVolume:.9,contactParticles:1.65,surfaceImage:waterDetail,surfaceMix:.28,surfaceScale:5,
   }});

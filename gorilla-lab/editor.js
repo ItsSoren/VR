@@ -2,7 +2,8 @@ import {createWorldEditor} from './editor-world.js';
 import {createDecorGeneratorEditor} from './editor-generators.js';
 import {createGhostPreview,toggleGhostTargets} from './ghost-preview.js';
 import {connectSectionView} from './section-view.js';
-import {normalizeWater,makeWaterMesh,waterVolume,waterAt,createWaterVision} from './water.js';
+import {normalizeWater,makeWaterMesh,waterVolume,waterAt,waterSurfaceHeight,createWaterVision} from './water.js';
+import {createWaterReflection} from './water-reflection.js';
 import {ores,terrainDigSettings} from './mining.js';
 import {createExcavation,normalizeExcavation} from './excavation.js';
 import {traceWall} from './wall-trace.js';
@@ -532,7 +533,7 @@ entityEditor=createEntityEditor({container:$('entity-options'),scene,getMap:()=>
   const {x,y,z,h,terrain}=selectedPiece;
   return {x,y:terrain?y:y+h*.5,z};
 },remember,save:pendingSave,render:()=>{paintPlan();queueRender();}});
-const editorWaterVision=createWaterVision(),editorWaters=[],editorWaves=[];
+const editorWaterVision=createWaterVision(),editorWaters=[],editorWaves=[],editorWaterSurfaces=[];
 const surfaceMaterialEditor=createSurfaceMaterialEditor({
   container:$('surface-material-editor'),
   current:()=>current()?.surfaceMaterial,
@@ -625,6 +626,7 @@ const environmentFields=[...document.querySelectorAll("[data-env]")];
 const environmentStatus=$('environment-status');
 
 const grid = new T.GridHelper(60, 60, '#d7e2e5', '#5e7b8a');
+const editorWaterReflection=createWaterReflection(renderer,scene,grid);
 grid.material.transparent = true;
 grid.material.opacity = .35;
 scene.add(grid);
@@ -793,7 +795,7 @@ function selectedPieceIndices(){
 }
 
 function applyPieceVisibility(){
-  visiblePieceMeshes.length=pickablePieces.length=editorWaters.length=editorWaves.length=0;
+  visiblePieceMeshes.length=pickablePieces.length=editorWaters.length=editorWaves.length=editorWaterSurfaces.length=0;
   group.children.forEach((mesh,index)=>{
     mesh.visible=isPieceVisible(index);
     const ghosted=isPieceGhosted(index);
@@ -803,7 +805,7 @@ function applyPieceVisibility(){
     visiblePieceMeshes.push(mesh);
     if(ghosted)return;
     pickablePieces.push(mesh);
-    if(mesh.userData.waterVolume)editorWaters.push(mesh.userData.waterVolume);
+    if(mesh.userData.waterVolume){editorWaters.push(mesh.userData.waterVolume);editorWaterSurfaces.push({mesh,volume:mesh.userData.waterVolume});}
     if(mesh.userData.animatedWater)editorWaves.push(mesh);
   });
   mapLights.set(map.pieces.filter((_,index)=>isPieceVisible(index)&&!isPieceGhosted(index)));
@@ -868,7 +870,10 @@ function queueRender() {
     previewArena.centerSky(camera.position,camera.far);
     mapLights.update(camera.position,true,camera.getWorldDirection(editorLightGaze));
     for(const mesh of editorWaves)mesh.material.uniforms.t.value=time/1000;
-    const restoreWaterView=editorWaterVision(scene,waterAt(editorWaters,camera.position.x,camera.position.z,camera.position.y,camera.position.y,time/1000));
+    const wet=waterAt(editorWaters,camera.position.x,camera.position.z,camera.position.y,camera.position.y,time/1000);
+    editorWaterReflection(editorWaterSurfaces,camera.position,camera,time,!wet&&!$('debug-wire').checked&&weight>.25,5);
+    const depth=wet?waterSurfaceHeight(wet,camera.position.x,camera.position.z,time/1000)-camera.position.y:0;
+    const restoreWaterView=editorWaterVision(scene,wet,depth,time/1000);
     const started=performance.now();
     try{
     if(!previewBloom.render(scene,camera,$('environment-bloom-preview').checked&&previewArena.sunDisk.visible?previewArena.bloomProfile:null))renderer.render(scene,camera);
@@ -1611,7 +1616,7 @@ function applyEnvironmentPreview(){
   scene.background=show?referenceScene.background:neutralBackground;
   scene.backgroundRotation.copy(referenceScene.backgroundRotation);
   scene.fog=show&&!work&&$('environment-fog-preview').checked?referenceScene.fog:null;
-  scene.environment=show||map.pieces.some(piece=>piece.surfaceMaterial||piece.model?.parts.some(part=>part.surfaceMaterial))
+  scene.environment=show||map.pieces.some(piece=>piece.water||piece.surfaceMaterial||piece.model?.parts.some(part=>part.surfaceMaterial))
     ?referenceScene.environment:null;
   scene.environmentIntensity=referenceScene.environmentIntensity;
   queueRender();

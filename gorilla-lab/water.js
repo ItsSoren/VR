@@ -1,9 +1,10 @@
 import * as T from 'three';
 
 export const waterPresets={
-  calme:{waves:0,waveHeight:0,speed:.45,reflection:.34},
-  rides:{waves:.35,waveHeight:.035,speed:.75,reflection:.57},
-  agitée:{waves:.92,waveHeight:.17,speed:1.8,reflection:.72},
+  calme:{waves:0,waveHeight:0,speed:.45,reflection:.82,opacity:.32,roughness:.09,foam:0,rippleStrength:0},
+  rides:{waves:.35,waveHeight:.045,speed:.75,reflection:.78,opacity:.52,roughness:.17,foam:0,rippleStrength:.55},
+  agitée:{waves:.92,waveHeight:.23,speed:1.8,reflection:.86,opacity:.83,roughness:.24,foam:.65,foamThreshold:.32,rippleStrength:.75,spread:1,irregularity:1},
+  ocean:{waves:1,waveHeight:.65,speed:1.35,wavelength:8,reflection:.9,opacity:.92,roughness:.18,foam:.72,foamThreshold:.30,rippleStrength:.85,rippleScale:.65,spread:1,irregularity:1},
 };
 export const advancedWaterLimits={waveHeight:[0,3],speed:[0,12],wavelength:[.12,64],
   detail:[0,96],clarity:[.25,300],density:[0,4],drag:[.02,25],propulsion:[0,10],current:[-8,8],verticalCurrent:[-8,8]};
@@ -21,6 +22,7 @@ export function normalizeWater(raw){
     diagonal:raw.diagonal==='aligned'?'aligned':'alternating',
     direction:number(raw.direction,-360,360,0),reflection:number(raw.reflection,0,1,.57),
     foam:number(raw.foam,0,1,0),foamThreshold:number(raw.foamThreshold,.08,.82,.40),
+    rippleStrength:number(raw.rippleStrength,0,1,.55),rippleScale:number(raw.rippleScale,.08,3,.42),
     reflectionColor:color(raw.reflectionColor,'#688b9e'),roughness:number(raw.roughness,.05,1,.35),
     bend:number(raw.bend,-.85,.85,0),detail:Math.round(number(raw.detail,...advancedWaterLimits.detail,0)),
     density:number(raw.density,...advancedWaterLimits.density,1),drag:number(raw.drag,...advancedWaterLimits.drag,2.8),
@@ -49,9 +51,11 @@ function waterGrid(piece){
 }
 // Independent crossing waves. Keep these coefficients shared by CPU and GPU.
 const crossWaves=[
-  [.94,.342,1.31,1.21,.37,1.17],
-  [-.57,.822,.76,.82,.23,2.38],
-  [.22,-.976,1.74,1.62,.16,3.54],
+  [.94,.342,1.31,1.21,.26,1.17],
+  [-.57,.822,.76,.82,.18,2.38],
+  [.22,-.976,1.74,1.62,.13,3.54],
+  [-.96,-.28,.53,.71,.11,5.31],
+  [.48,-.877,2.17,1.48,.08,7.83],
 ];
 function waveTerms(headingX,headingZ,config,wavelength){
   const k=waveTau/wavelength;
@@ -68,8 +72,8 @@ function waveModulation(terms,config){
 }
 const waveShader=`
   uniform float t;
-  uniform vec4 waveTerms[4];
-  uniform vec4 waveOffsets;
+  uniform vec4 waveTerms[6];
+  uniform float waveOffsets[6];
   uniform vec4 waveModulation[2];
   uniform float irregularity;
   vec3 swellAt(vec2 point) {
@@ -79,10 +83,10 @@ const waveShader=`
     float envelope=1.-irregularity*.34*(1.-packet);
     vec2 envelopeSlope=irregularity*.34*(cos(p)*sin(q)*waveModulation[0].xy+sin(p)*cos(q)*waveModulation[1].xy);
     vec3 wave=vec3(0.);
-    for(int i=0;i<4;i++){
+    for(int i=0;i<6;i++){
       vec4 term=waveTerms[i];
       float phase=dot(point,term.xy)-t*term.z+waveOffsets[i];
-      float skew=1.-.59*float(i);
+      float skew=cos(float(i)*1.75)*(1.-.09*float(i));
       phase+=irregularity*(1.9*sin(p)+1.2*skew*sin(q))*skew;
       vec2 phaseSlope=term.xy+irregularity*skew*(1.9*cos(p)*waveModulation[0].xy+1.2*skew*cos(q)*waveModulation[1].xy);
       wave+=term.w*vec3(sin(phase)*envelope,cos(phase)*phaseSlope*envelope+sin(phase)*envelopeSlope);
@@ -110,7 +114,7 @@ function waveSurface(volume,localX,localZ,time,cell){
     const p=Math.sin(phase(modulation[0])),q=Math.sin(phase(modulation[1]));
     let sum=0;
     for(let i=0;i<terms.length;i++){
-      const [kx,kz,speed,weight,offset]=terms[i],skew=1-.59*i;
+      const [kx,kz,speed,weight,offset]=terms[i],skew=Math.cos(i*1.75)*(1-.09*i);
       sum+=weight*Math.sin(mx*kx+mz*kz-time*speed+offset+r*(1.9*p+1.2*skew*q)*skew);
     }
     return sum*amplitude*(1-r*.34*(1-p*q));
@@ -206,12 +210,12 @@ export function makeWaterMesh(piece,textures){
     side:T.DoubleSide,clipping:true,transparent:w.opacity<1,depthWrite:w.opacity>=1,fog:true,
     uniforms:{...T.UniformsUtils.clone(T.UniformsLib.fog),
       t:{value:0},waveTerms:{value:terms.map(term=>new T.Vector4(...term.slice(0,4)))},
-      waveOffsets:{value:new T.Vector4(...terms.map(term=>term[4]))},
+      waveOffsets:{value:terms.map(term=>term[4])},
       waveModulation:{value:modulation.map(term=>new T.Vector4(...term))},irregularity:{value:w.irregularity},size:{value:new T.Vector2(piece.w,piece.d)},heading:{value:new T.Vector2(Math.sin(theta),Math.cos(theta))},
       tint:{value:new T.Color(w.color)},deep:{value:new T.Color(w.deep)},amount:{value:w.waves},height:{value:amplitude/piece.h},
       surfaceImage:{value:null},surfaceScale:{value:w.surfaceScale},surfaceMix:{value:0},
       pace:{value:w.speed},wavelength:{value:w.wavelength},opacity:{value:w.opacity},reflection:{value:w.reflection},
-      waveMeters:{value:amplitude},foam:{value:w.foam},foamThreshold:{value:w.foamThreshold},reflectionTint:{value:new T.Color(w.reflectionColor??'#688b9e')},roughness:{value:w.roughness??.35},
+      waveMeters:{value:amplitude},foam:{value:w.foam},foamThreshold:{value:w.foamThreshold},rippleStrength:{value:w.rippleStrength},rippleScale:{value:w.rippleScale},reflectionTint:{value:new T.Color(w.reflectionColor??'#688b9e')},roughness:{value:w.roughness??.35},
       ceiling:{value:Number(w.ceiling)},
       waterEnvironment:{value:null},reflectionAtlas:{value:new T.Vector3(1,1,4)},useEnvironment:{value:0},
       sceneReflection:{value:null},sceneReflectionMatrix:{value:new T.Matrix4()},sceneReflectionMix:{value:0},
@@ -222,6 +226,7 @@ export function makeWaterMesh(piece,textures){
       varying vec2 surfacePoint;
       varying vec3 worldPoint;
       varying float surfaceLevel;
+      varying vec3 waveSample;
       varying vec3 worldAxisX, worldAxisZ;
       ${waveShader}
       uniform float height;
@@ -230,7 +235,8 @@ export function makeWaterMesh(piece,textures){
         vec3 point=position;
         surfacePoint=position.xz*size;
         surfaceLevel=modelMatrix[3].y+modelMatrix[1].y*.5;
-        point.y+=swellAt(surfacePoint).x*height;
+        waveSample=swellAt(surfacePoint);
+        point.y+=waveSample.x*height;
         vec4 mvPosition=modelViewMatrix*vec4(point,1.);
         worldPoint=(modelMatrix*vec4(point,1.)).xyz;
         worldAxisX=normalize(modelMatrix[0].xyz);
@@ -245,10 +251,11 @@ export function makeWaterMesh(piece,textures){
       varying vec2 surfacePoint;
       varying vec3 worldPoint;
       varying float surfaceLevel;
+      varying vec3 waveSample;
       varying vec3 worldAxisX, worldAxisZ;
-      ${waveShader}
+      uniform float t, irregularity;
       uniform float pace, amount, wavelength, opacity, reflection, ceiling, waveMeters, roughness;
-      uniform float foam, foamThreshold;
+      uniform float foam, foamThreshold, rippleStrength, rippleScale;
       uniform vec2 heading;
       uniform vec3 tint, deep, reflectionTint;
       uniform sampler2D surfaceImage;
@@ -280,29 +287,31 @@ export function makeWaterMesh(piece,textures){
         #include <clipping_planes_fragment>
         float a=dot(surfacePoint,heading)*6.28318/wavelength-t*pace;
         float b=dot(surfacePoint,vec2(-heading.y,heading.x))*8.7/wavelength+t*pace*.63;
-        vec3 waves=swellAt(surfacePoint);
+        vec3 waves=waveSample;
         vec2 slope=clamp(waves.yz*waveMeters,vec2(-.9),vec2(.9));
         // Fade fine ripples when they become smaller than the screen can resolve.
         float nearRipples=1.-smoothstep(6.,33.,distance(cameraPosition,worldPoint));
         vec2 driftField=vec2(
           sin(dot(surfacePoint,vec2(.83,-.47))+t*pace*.42+waves.x*2.4),
           cos(dot(surfacePoint,vec2(.39,.91))-t*pace*.29+waves.y*.6));
-        vec2 ripplePoint=surfacePoint+driftField*.26*irregularity;
-        float r1=dot(ripplePoint,vec2(12.,7.1))-t*pace*1.6;
-        float r2=dot(ripplePoint,vec2(-18.1,10.8))+t*pace*.9;
-        float r3=dot(ripplePoint,vec2(-7.3,15.2))+t*pace*1.2;
+        // Non-uniform optical ripples: independently moving, locally warped bands.
+        vec2 ripplePoint=surfacePoint/rippleScale+driftField*(.4+irregularity*.55);
+        float ripplePatch=waterNoise(ripplePoint*.19+vec2(t*pace*.04,-t*pace*.03));
+        float r1=dot(ripplePoint,vec2(5.1,3.13))-t*pace*1.6+ripplePatch*5.;
+        float r2=dot(ripplePoint,vec2(-7.63,4.49))+t*pace*.9-ripplePatch*3.;
+        float r3=dot(ripplePoint,vec2(-3.21,6.56))+t*pace*1.2+ripplePatch*2.;
         vec2 smallRipples=vec2(.78,.46)*sin(r1)+vec2(-.64,.38)*sin(r2)+vec2(-.32,.75)*sin(r3);
         float resolved=1.-smoothstep(.6,2.7,max(fwidth(r1),max(fwidth(r2),fwidth(r3))));
-        vec2 opticalSlope=slope+smallRipples*amount*nearRipples*resolved*.055;
+        vec2 opticalSlope=slope+smallRipples*amount*nearRipples*resolved*rippleStrength*(.035+.15*ripplePatch);
         vec3 normal=normalize(vec3(0.,1.,0.)-worldAxisX*opticalSlope.x-worldAxisZ*opticalSlope.y);
         vec3 view=normalize(cameraPosition-worldPoint);
         float grazing=1.-clamp(abs(dot(view,normal)),0.,1.);
-        float fresnel=.10+.90*pow(grazing,5.);
+        float fresnel=.0204+.9796*pow(grazing,5.);
         float swell=waves.x;
         vec2 drift=vec2(sin(b*.53+swell*2.7),cos(a*.31-swell*2.1))*.12;
         vec2 grainUv=surfacePoint/surfaceScale+drift;
         float ripples=sin(dot(surfacePoint,vec2(11.13,-8.7))+a*.54)*cos(dot(surfacePoint,vec2(29.35,21.6))-b*.69);
-        vec3 base=mix(deep,tint,clamp(.60+(swell*.18+ripples*.025)*amount,0.,1.));
+        vec3 base=mix(deep,tint,clamp(.68-grazing*.28+(swell*.12+ripples*.016)*amount,0.,1.));
         if(surfaceMix>0.){
           vec3 big=texture2D(surfaceImage,grainUv+heading*t*.027*pace).rgb;
           vec3 fine=texture2D(surfaceImage,mat2(.8,.6,-.6,.8)*grainUv*2.7-heading*t*.018*pace).rgb;
@@ -313,7 +322,8 @@ export function makeWaterMesh(piece,textures){
         vec3 reflected=mix(reflectionTint*.76,reflectionTint*.34,horizon);
         if(useEnvironment>0.){
           vec3 sky=textureCubeUV(waterEnvironment,reflectedDirection,roughness).rgb;
-          reflected=mix(reflected,sky*(.42+.58*reflectionTint),mix(.68,.22,ceiling));
+          // Keep sky luminance and cloud detail instead of multiplying by a dark blue tint.
+          reflected=mix(reflected,sky*mix(vec3(1.),reflectionTint,.26),mix(.96,.12,ceiling));
         }
         float highlight=pow(max(0.,dot(reflectedDirection,normalize(vec3(.42,.85,.25)))),mix(140.,28.,roughness));
         float panelGlow=ceiling*max(0.,reflectedDirection.y)*.32
@@ -329,13 +339,17 @@ export function makeWaterMesh(piece,textures){
               sceneReflectionMix*interior.x*interior.y);
           }
         }
-        float mirrorWeight=reflection*(.11+.89*fresnel);
+        float mirrorWeight=clamp(reflection*(.10+.90*fresnel),0.,1.);
         if(!gl_FrontFacing){
           base=mix(base,deep,.53);
           mirrorWeight=max(mirrorWeight,reflection*smoothstep(.22,.62,grazing));
         }
-        vec3 result=mix(base,reflected,mirrorWeight)+reflectionTint*reflection*(.27*highlight+panelGlow);
-        float surfaceAlpha=clamp(opacity+reflection*(.13+.20*fresnel),0.,1.);
+        // Straight-alpha energy split: reflected light is opaque, but water
+        // underneath it remains transmissive at normal viewing angles.
+        float absorbed=(1.-mirrorWeight)*opacity;
+        float surfaceAlpha=clamp(absorbed+mirrorWeight,0.,1.);
+        vec3 result=(base*absorbed+reflected*mirrorWeight)/max(.001,surfaceAlpha);
+        result+=reflectionTint*reflection*(.34*highlight+panelGlow);
         if(gl_FrontFacing&&foam>0.&&waveMeters>0.){
           // Advected foam gathers on the high parts of the swell and breaks into irregular pockets.
           vec2 foamPoint=(surfacePoint-heading*t*pace*.18+driftField*.22)/max(.35,wavelength);
@@ -343,7 +357,7 @@ export function makeWaterMesh(piece,textures){
           float crest=smoothstep(foamThreshold-.10,foamThreshold+.16,swell+(pockets-.5)*.36);
           float lace=waterNoise(foamPoint*18.+vec2(5.7,9.4)+driftField*.55);
           float grain=smoothstep(.33,.73,lace);
-          float mask=foam*crest*mix(.40,1.,grain)*smoothstep(.002,.035,waveMeters);
+          float mask=foam*crest*smoothstep(.22,.58,pockets)*mix(.18,1.,grain)*smoothstep(.002,.035,waveMeters);
           result=mix(result,vec3(.86,.95,.97),mask);
           surfaceAlpha=mix(surfaceAlpha,1.,mask);
         }

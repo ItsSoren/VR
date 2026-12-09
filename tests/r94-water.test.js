@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {Fog,FogExp2,Scene} from 'three';
-import {createWaterVision,normalizeWater} from '../gorilla-lab/water.js';
+import {createWaterVision,makeWaterMesh,normalizeWater,waterPresets,waterVolume,waterSurfaceHeight} from '../gorilla-lab/water.js';
 import {createWaterContactFx} from '../gorilla-lab/water-contact-fx.js';
 
 test('water vision preserves the scene fog type and restores its exact parameters after drawing',()=>{
@@ -49,4 +49,24 @@ test('splash audio prewarm caches one lightweight buffer per audio context',()=>
   context=createContext();
   fx.prepareAudio();
   assert.equal(context.allocations,1);
+});
+
+test('ocean settings produce six bounded crossing waves and expose independent optical controls',()=>{
+  const config=normalizeWater({...waterPresets.ocean,rippleStrength:.72,rippleScale:.63,foam:.83,foamThreshold:.24});
+  assert.deepEqual(normalizeWater(JSON.parse(JSON.stringify(config))),config);
+  const piece={x:0,y:0,z:0,w:128,h:4,d:128,yaw:0,water:config};
+  const volume=waterVolume(piece),mesh=makeWaterMesh(piece);
+  assert.equal(volume.terms.length,6);
+  assert.equal(mesh.material.uniforms.waveTerms.value.length,6);
+  assert.equal(mesh.material.uniforms.waveOffsets.value.length,6);
+  assert.equal(mesh.material.uniforms.foam.value,.83);
+  assert.equal(mesh.material.uniforms.rippleScale.value,.63);
+  const heights=[];
+  for(let x=-50;x<=50;x+=5)for(let z=-50;z<=50;z+=5){
+    const height=waterSurfaceHeight(volume,x,z,1.32);
+    assert.ok(Math.abs(height-volume.top)<=volume.amplitude+1e-9);
+    heights.push(height);
+  }
+  assert.ok(Math.max(...heights)-Math.min(...heights)>.3);
+  mesh.geometry.dispose();mesh.material.dispose();
 });

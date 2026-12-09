@@ -2963,7 +2963,7 @@ function runGameFrame(time,frame){
   }
   const wetView=maps.waterAt(lightView.x,lightView.z,lightView.y);
   const wetDepth=wetView?maps.waterHeight(wetView,lightView.x,lightView.z)-lightView.y:0;
-  renderWaterReflection(maps.waterSurfaces,lightView,camera,time,!wetView&&!inVR&&!mobileScreen&&settings.reflections&&liveLevel>=5);
+  renderWaterReflection(maps.waterSurfaces,lightView,camera,time,!wetView&&!inVR&&!mobileScreen&&settings.reflections&&liveLevel>=5,liveLevel);
   const restoreWaterView=waterVision(scene,wetView,wetDepth,time/1000);
   try{
 

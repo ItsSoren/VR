@@ -11,6 +11,8 @@ const sections=[
     ['speed','Vitesse de l’animation',0,4,.05],['wavelength','Longueur d’onde (m)',.25,18,.05],
     ['direction','Direction dominante (°)',-360,360,1],['spread','Croisement des vagues',0,1,.05],['irregularity','Irrégularité des vagues',0,1,.05],['seed','Variante des vagues',0,999,1],['reflection','Intensité des reflets',0,1,.01],
     ['reflectionColor','Teinte des reflets'],['roughness','Flou des reflets',.05,1,.01],
+    ['rippleStrength','Micro-rides : intensité',0,1,.05],['rippleScale','Micro-rides : taille (m)',.08,3,.02],
+    ['foam','Écume : intensité',0,1,.05],['foamThreshold','Écume : seuil de crête',.08,.82,.02],
     ['surfaceScale','Taille du motif (m)',.1,50,.05],['surfaceMix','Intensité du motif',0,1,.05],
   ]],
   ['Vision sous l’eau',[
@@ -40,7 +42,7 @@ export function createWaterEditor({container,current,preview,remember,sync,trian
   const body=make('div'),info=make('p');
   const presets=make('select');
   presets.append(new Option('Choisir un préréglage',''),new Option('Miroir calme','calme'),
-    new Option('Rides légères','rides'),new Option('Eau agitée','agitée'));
+    new Option('Rides légères','rides'),new Option('Eau agitée','agitée'),new Option('Océan / houle','ocean'));
   const presetLabel=make('label','Surface');presetLabel.append(presets);body.append(presetLabel);
   const diagonal=make('select'),diagonalLabel=make('label','Disposition des triangles');
   diagonal.append(new Option('Diagonales alternées','alternating'),new Option('Diagonales alignées','aligned'));
