@@ -1566,7 +1566,7 @@ function startDirectModel(part=null){
         if(currentModel()!==model||part&&!model.parts.includes(part)||!part&&model.parts.length>=modelLimits.parts)throw Error('Modèle ou pièce indisponible.');
         const created=part??makePart('custom','Construction '+(model.parts.length+1),[0,0,0],[1,1,1]);
         const profile={mode:'mesh',mesh};
-        if(JSON.stringify(pack).length+JSON.stringify(profile).length-(part?JSON.stringify(part.profile).length:0)>modelLimits.fileBytes)throw Error('Limite de taille du projet atteinte.');
+        if(JSON.stringify(pack).length+JSON.stringify(profile).length-(part?.profile?JSON.stringify(part.profile).length:0)>modelLimits.fileBytes)throw Error('Limite de taille du projet atteinte.');
         remember();created.shape='custom';created.profile=profile;
         if(!part)model.parts.push(created);
         partIndex=model.parts.indexOf(created);multi.clear();markDirty();
