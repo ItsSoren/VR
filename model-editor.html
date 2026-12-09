@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#191d23">
-<title>GORILLA / FOUNDRY · Atelier de modèles R110</title>
+<title>GORILLA / FOUNDRY · Atelier de modèles R111</title>
 <style>
 :root{color-scheme:dark;--ink:#e4e8eb;--soft:#a4adb5;--muted:#798790;--line:#39424a;
 --panel:#232a30;--panel-2:#1d252c;--bg:#151b20;--accent:#edac67;--blue:#77c7cc;
@@ -86,7 +86,7 @@ body[data-workspace=sculpt] .top-actions{flex-wrap:wrap;margin-left:0}
 .asset-import{display:flex;align-items:center;gap:4px;min-width:0}
 .asset-import select{width:132px;min-width:105px}
 #add-game-asset{white-space:nowrap;border-color:#68989a;color:#bce5e0}
-.layout{height:calc(100dvh - 52px);min-height:0;display:grid;grid-template-columns:60px minmax(0,1fr) 310px;
+.layout{height:calc(100dvh - 52px);min-height:0;display:grid;grid-template-columns:108px minmax(0,1fr) 310px;
 gap:6px;padding:6px}
 .tool-rail{display:flex;flex-direction:column;gap:3px;align-items:center;overflow-y:auto;overflow-x:hidden;
 min-height:0;background:#202830;border:1px solid var(--line);border-radius:5px;padding:6px 3px;scrollbar-width:thin}
@@ -238,9 +238,9 @@ border-radius:5px;box-shadow:0 12px 40px #0b1118e3;padding:5px}
 .context-menu strong{display:block;color:var(--accent);padding:6px 9px}
 button.mini{min-height:26px;font-size:11px;padding:3px 6px}
 .ghost-note{color:var(--muted);font-size:10px;white-space:nowrap}
-body.preview-fullscreen .layout{grid-template-columns:60px minmax(0,1fr)}
+body.preview-fullscreen .layout{grid-template-columns:108px minmax(0,1fr)}
 body.preview-fullscreen .side{display:none}
-@media(max-width:1150px){.layout{grid-template-columns:54px minmax(0,1fr) 275px}
+@media(max-width:1150px){.layout{grid-template-columns:100px minmax(0,1fr) 275px}
 .top-select label{display:none}.top-select select{width:115px}#model-title{width:100px}
 .brand{min-width:auto}.brand strong{font-size:11px}.brand small{font-size:8px}
 .top-actions nav a{display:none}.rail-btn{width:46px}
@@ -255,7 +255,7 @@ header.topbar{height:91px;display:grid;grid-template-columns:auto minmax(0,1fr);
 .top-select{max-width:none;flex:1 1 100%;flex-wrap:wrap}
 body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
 .top-actions{flex-wrap:wrap;margin-left:0}
-.layout{height:auto;display:grid;grid-template-columns:52px minmax(0,1fr);min-height:100dvh}
+.layout{height:auto;display:grid;grid-template-columns:96px minmax(0,1fr);min-height:100dvh}
 .viewport{height:60dvh;min-height:380px}.tool-rail{height:60dvh}
 .side{grid-column:2;height:650px;grid-template-rows:240px 1fr}
 .viewport-controls .ghost-note,.viewport-foot .preview-footer{display:none}
@@ -272,11 +272,9 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
 .section-view-fields label{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .section-view-fields input[type=number]{width:75px}
 /* Foundry direct construction – toolbar lives in the actual 3D viewport. */
-body:has(.direct-active) .layout{grid-template-columns:minmax(0,1fr)}
-body:has(.direct-active) .layout>.tool-rail,body:has(.direct-active) .layout>.side{display:none}
-body:has(.direct-active) .viewport{grid-column:1}
+.tool-rail:not(.sculpt-rail){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;align-items:start;gap:3px;padding:4px}.tool-rail:not(.sculpt-rail) .rail-btn{width:100%;min-width:0;min-height:40px;padding:3px 0}.tool-rail:not(.sculpt-rail) .rail-btn span:last-child{font-size:8px;white-space:nowrap}.tool-rail:not(.sculpt-rail) .rail-split,.rail-section{grid-column:1/-1}.rail-section{font-size:8px;letter-spacing:.08em;text-align:center;font-weight:800;color:#e9b47d;margin:5px 0 1px;border-top:1px solid #44535b;padding-top:5px;width:90%}.rail-btn[data-direct-tool]{min-height:38px;flex-basis:38px}.rail-btn[data-direct-tool] .glyph{font-size:18px}
 .direct-active #preview-empty,.direct-active #preview-tag{display:none!important}
-.direct-workspace{position:absolute;top:10px;left:10px;right:10px;z-index:6;background:rgba(25,34,41,.95);border:1px solid #50636e;border-radius:7px;padding:9px 10px;display:grid;gap:6px;box-shadow:0 8px 26px #0004}
+.direct-workspace{position:absolute;bottom:8px;left:8px;right:8px;z-index:6;background:rgba(25,34,41,.94);border:1px solid #50636e;border-radius:5px;padding:5px 8px;display:grid;gap:3px}
 .direct-head{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap}
 .direct-head strong{font-size:12px;letter-spacing:.11em;color:#f4ca96;display:block}
 .direct-head small{display:block;color:#a0b2bf;font-size:10px}
@@ -291,7 +289,7 @@ body:has(.direct-active) .viewport{grid-column:1}
 .direct-settings input,.direct-settings select{width:auto;max-width:130px;min-height:25px;padding:3px 6px}
 .direct-settings output{margin-left:auto;color:#a4b7be;font-variant-numeric:tabular-nums}
 .direct-hint{font-size:11px;color:#c5dce0;min-height:16px}.direct-hint[data-error=true]{color:#ffb6a4}
-@media(max-width:750px){.direct-workspace{padding:6px;top:4px;left:4px;right:4px}.direct-tools button{min-height:30px;padding:2px 5px}.direct-tools kbd{display:none}.direct-head small{display:none}}
+@media(max-width:750px){.direct-workspace{padding:6px;bottom:4px;left:4px;right:4px}.direct-tools button{min-height:30px;padding:2px 5px}.direct-tools kbd{display:none}.direct-head small{display:none}}
 </style>
 </head>
 <body>
@@ -331,16 +329,23 @@ body:has(.direct-active) .viewport{grid-column:1}
     <button class="rail-btn" data-tool="rotate" aria-keyshortcuts="R" aria-pressed="false" title="Rotation · R"><span class="glyph">⟳</span><span>Tourner</span></button>
     <button class="rail-btn" data-tool="scale" aria-keyshortcuts="S" aria-pressed="false" title="Échelle · S"><span class="glyph">⤢</span><span>Échelle</span></button>
     <div class="rail-split"></div>
-    <button class="rail-btn" data-shape="box" title="Ajouter un cube · 1"><span class="glyph">▣</span><span>Cube</span></button>
-    <button class="rail-btn" data-shape="sphere" title="Ajouter une sphère · 2"><span class="glyph">◉</span><span>Sphère</span></button>
-    <button class="rail-btn" data-shape="cylinder" title="Ajouter un cylindre · 3"><span class="glyph">▤</span><span>Cylindre</span></button>
-    <button class="rail-btn" data-shape="cone" title="Ajouter un cône · 4"><span class="glyph">△</span><span>Cône</span></button>
-    <button class="rail-btn" data-shape="torus" title="Ajouter un anneau · 5"><span class="glyph">◎</span><span>Anneau</span></button>
-    <button class="rail-btn" data-shape="capsule" title="Ajouter une capsule · 6"><span class="glyph">⬭</span><span>Capsule</span></button>
-    <button class="rail-btn" data-shape="diamond" title="Ajouter un diamant · 7"><span class="glyph">◇</span><span>Diamant</span></button>
-    <button class="rail-btn" data-shape="tetrahedron" title="Ajouter un tétraèdre régulier · 9"><span class="glyph">△</span><span>Tétraèdre</span></button>
-    <div class="rail-split"></div>
-    <button class="rail-btn" data-shape="custom" title="Tracer directement des surfaces et des volumes · 8"><span class="glyph">✎</span><span>Construire</span></button>
+    <span class="rail-section">DESSIN</span>
+    <button class="rail-btn" data-direct-tool="select" aria-pressed="false" title="Face · V"><span class="glyph">⌖</span><span>Face</span></button>
+    <button class="rail-btn" data-direct-tool="line" aria-pressed="false" title="Ligne · L"><span class="glyph">╱</span><span>Ligne</span></button>
+    <button class="rail-btn" data-direct-tool="rectangle" aria-pressed="false" title="Rectangle · R"><span class="glyph">▭</span><span>Rectangle</span></button>
+    <button class="rail-btn" data-direct-tool="circle" aria-pressed="false" title="Cercle · C"><span class="glyph">○</span><span>Cercle</span></button>
+    <button class="rail-btn" data-direct-tool="arc" aria-pressed="false" title="Arc · A"><span class="glyph">⌒</span><span>Arc</span></button>
+    <button class="rail-btn" data-direct-tool="curve" aria-pressed="false" title="Bézier · B"><span class="glyph">∿</span><span>Bézier</span></button>
+    <button class="rail-btn" data-direct-tool="freehand" aria-pressed="false" title="Main levée · D"><span class="glyph">✎</span><span>Main levée</span></button>
+    <button class="rail-btn" data-direct-tool="edge" aria-pressed="false" title="Sommet · I"><span class="glyph">⊕</span><span>Sommet</span></button>
+    <span class="rail-section">VOLUME</span>
+    <button class="rail-btn" data-direct-tool="push" aria-pressed="false" title="Extruder · P"><span class="glyph">↕</span><span>Extruder</span></button>
+    <button class="rail-btn" data-direct-tool="inset" aria-pressed="false" title="Décalage · O"><span class="glyph">▣</span><span>Décalage</span></button>
+    <button class="rail-btn" data-direct-tool="scale" aria-pressed="false" title="Éch. face · S"><span class="glyph">⤢</span><span>Éch. face</span></button>
+    <button class="rail-btn" data-direct-tool="revolve" aria-pressed="false" title="Révolution · T"><span class="glyph">⟳</span><span>Révolution</span></button>
+    <button class="rail-btn" data-direct-tool="sweep" aria-pressed="false" title="Balayage · F"><span class="glyph">↝</span><span>Balayage</span></button>
+    <button class="rail-btn" data-direct-tool="erase" aria-pressed="false" title="Gomme · E"><span class="glyph">⌫</span><span>Gomme</span></button>
+    <button class="rail-btn" data-shape="custom" title="Nouvelle construction indépendante · 8"><span class="glyph">＋</span><span>Nouvelle</span></button>
     <div class="rail-split"></div>
     <button class="rail-btn" id="mirror" title="Miroir sur X · M"><span class="glyph">⥊</span><span>Miroir X</span></button>
     <button class="rail-btn" id="drop-to-grid" title="Poser sur la grille"><span class="glyph">⤓</span><span>Poser</span></button>
@@ -756,6 +761,6 @@ body:has(.direct-active) .viewport{grid-column:1}
   <button data-action="mirror">⥊ Miroir X</button><button data-action="ground">⤓ Poser sur la grille</button>
   <button data-action="focus">⊡ Cadrer</button><button data-action="delete">✕ Supprimer</button>
 </div>
-<script defer src="./gorilla-model-editor-r39.js?v=R110"></script>
+<script defer src="./gorilla-model-editor-r39.js?v=R111"></script>
 </body>
 </html>
