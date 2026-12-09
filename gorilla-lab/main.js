@@ -7,7 +7,7 @@ import {createPlayerStep} from './player-step.js';
 import {createWaterReflection} from './water-reflection.js';
 import {createWaterContactFx} from './water-contact-fx.js';
 import {applyWaterMotion,applyPropWater,createWaterVision} from './water.js';
-import {applySwimStroke} from './swim-stroke.js';
+import {applySwimStroke,swimStickDirection} from './swim-stroke.js';
 import {poolRoom} from './pool-room.js';
 import {blackwaterLab} from './blackwater-lab.js';
 import {createLarryAudio} from './larry-audio.js';
@@ -2078,7 +2078,7 @@ function character(frame,space,pose,dt,inputDt=dt){
         if(h.valid){h.locomotionTarget.copy(h.target);h.surface=null;h.groundContact=false;}
       }
       if(settings.vrTravel===2){
-        stickTarget.set(moveStick.x,0,moveStick.y).applyAxisAngle(up,bodyYaw);
+        swimStickDirection(stickTarget,moveStick.x,moveStick.y,bodyYaw,headForward.y);
         velocity.addScaledVector(stickTarget,volume.config.propulsion*5*dt);
       }
       applyWaterMotion(velocity,volume,immersion,dt,gravity);
