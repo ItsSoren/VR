@@ -11,13 +11,15 @@ test('water vision preserves the scene fog type and restores its exact parameter
     const before=original?.toJSON();
     const restore=vision(scene,volume,.65,2.4);
     const veil=scene.getObjectByName('Underwater absorption');
-    assert.equal(scene.fog,original);
+    assert.equal(Boolean(scene.fog.isFogExp2),Boolean(original?.isFogExp2));
+    assert.ok(scene.fog.color.equals(scene.background));
     assert.equal(veil.material.uniforms.wetAmount.value,1);
     assert.equal(veil.material.uniforms.elapsed.value,2.4);
     assert.equal(veil.visible,true);
-    if(original?.isFog)assert.equal(original.far,5.2);
-    if(original?.isFogExp2)assert.equal(original.density,1.65/8);
+    if(!original?.isFogExp2)assert.equal(scene.fog.far,5.2);
+    if(original?.isFogExp2)assert.equal(scene.fog.density,1.65/8);
     restore();
+    assert.equal(scene.fog,original);
     assert.deepEqual(original?.toJSON(),before);
     assert.equal(veil.visible,false);
     const restoreShallow=vision(scene,volume,.08);
