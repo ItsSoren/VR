@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#191d23">
-<title>GORILLA / FOUNDRY · Atelier de modèles R107</title>
+<title>GORILLA / FOUNDRY · Atelier de modèles R108</title>
 <style>
 :root{color-scheme:dark;--ink:#e4e8eb;--soft:#a4adb5;--muted:#798790;--line:#39424a;
 --panel:#232a30;--panel-2:#1d252c;--bg:#151b20;--accent:#edac67;--blue:#77c7cc;
@@ -271,6 +271,27 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
 .section-view-fields{position:absolute;z-index:9;right:0;top:calc(100% + 6px);display:grid;gap:7px;min-width:190px;padding:10px;background:#202e36;color:#edf4f6;border:1px solid #536775;border-radius:6px;box-shadow:0 6px 20px #0006}
 .section-view-fields label{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .section-view-fields input[type=number]{width:75px}
+/* Foundry direct construction – toolbar lives in the actual 3D viewport. */
+body:has(.direct-active) .layout{grid-template-columns:minmax(0,1fr)}
+body:has(.direct-active) .layout>.tool-rail,body:has(.direct-active) .layout>.side{display:none}
+body:has(.direct-active) .viewport{grid-column:1}
+.direct-active #preview-empty,.direct-active #preview-tag{display:none!important}
+.direct-workspace{position:absolute;top:10px;left:10px;right:10px;z-index:6;background:rgba(25,34,41,.95);border:1px solid #50636e;border-radius:7px;padding:9px 10px;display:grid;gap:6px;box-shadow:0 8px 26px #0004}
+.direct-head{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap}
+.direct-head strong{font-size:12px;letter-spacing:.11em;color:#f4ca96;display:block}
+.direct-head small{display:block;color:#a0b2bf;font-size:10px}
+.direct-actions,.direct-tools,.direct-settings{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.direct-tools{border-top:1px solid #41535e;padding-top:6px}
+.direct-tools button{display:flex;gap:5px;align-items:center;padding:5px 7px;min-height:33px}
+.direct-tools b{font-size:17px;color:#a4d4d8}.direct-tools kbd{font-size:9px;color:#94a5ad}
+.direct-tools button[aria-pressed=true]{background:#493a2a;border-color:#e7af72;color:#fff1dc}
+.direct-tools button[aria-pressed=true] b{color:#f0bd82}
+.direct-primary{background:#9d703c;border-color:#e9b16d;color:#fff;font-weight:700}
+.direct-settings label{display:flex;align-items:center;gap:4px;font-size:10px}
+.direct-settings input,.direct-settings select{width:auto;max-width:130px;min-height:25px;padding:3px 6px}
+.direct-settings output{margin-left:auto;color:#a4b7be;font-variant-numeric:tabular-nums}
+.direct-hint{font-size:11px;color:#c5dce0;min-height:16px}.direct-hint[data-error=true]{color:#ffb6a4}
+@media(max-width:750px){.direct-workspace{padding:6px;top:4px;left:4px;right:4px}.direct-tools button{min-height:30px;padding:2px 5px}.direct-tools kbd{display:none}.direct-head small{display:none}}
 </style>
 </head>
 <body>
@@ -319,7 +340,7 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
     <button class="rail-btn" data-shape="diamond" title="Ajouter un diamant · 7"><span class="glyph">◇</span><span>Diamant</span></button>
     <button class="rail-btn" data-shape="tetrahedron" title="Ajouter un tétraèdre régulier · 9"><span class="glyph">△</span><span>Tétraèdre</span></button>
     <div class="rail-split"></div>
-    <button class="rail-btn" data-shape="custom" title="Créer une pièce dans l’atelier d’esquisse · 8"><span class="glyph">✎</span><span>Esquisse</span></button>
+    <button class="rail-btn" data-shape="custom" title="Tracer directement des surfaces et des volumes · 8"><span class="glyph">✎</span><span>Construire</span></button>
     <div class="rail-split"></div>
     <button class="rail-btn" id="mirror" title="Miroir sur X · M"><span class="glyph">⥊</span><span>Miroir X</span></button>
     <button class="rail-btn" id="drop-to-grid" title="Poser sur la grille"><span class="glyph">⤓</span><span>Poser</span></button>
@@ -446,7 +467,7 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
                   <button id="edit-profile" style="width:100%;background:#455344;border-color:#7eaa88">
                     ✎ Modifier le contour et le volume
                   </button>
-                  <p class="hint">Dessine un contour et prévisualise son extrusion, sa révolution ou son balayage.</p>
+                  <p class="hint">Travaille les faces dans la scène 3D. Les anciens profils restent modifiables dans leur atelier.</p>
                 </div>
               </div>
               <section id="boolean-controls" hidden aria-labelledby="boolean-title">
@@ -735,6 +756,6 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
   <button data-action="mirror">⥊ Miroir X</button><button data-action="ground">⤓ Poser sur la grille</button>
   <button data-action="focus">⊡ Cadrer</button><button data-action="delete">✕ Supprimer</button>
 </div>
-<script defer src="./gorilla-model-editor-r39.js?v=R107"></script>
+<script defer src="./gorilla-model-editor-r39.js?v=R108"></script>
 </body>
 </html>
