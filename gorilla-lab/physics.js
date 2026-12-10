@@ -1,8 +1,8 @@
 
 import * as T from 'three';
-import {palmHalfExtent} from './hand-skin.js';
+import {createPalmHullGeometry} from './hand-skin.js';
 
-const qInv=new T.Quaternion(), local=new T.Vector3(), closest=new T.Vector3();
+const qInv=new T.Quaternion(), local=new T.Vector3(), closest=new T.Vector3(), boxMinScratch=new T.Vector3();
 const boundsRotation=new T.Matrix4();
 const boxBounds=new WeakMap();
 function boundsFor(box){
@@ -30,7 +30,8 @@ export function penetration(position,radius,box,normal) {
   local.copy(position).sub(box.position).applyQuaternion(qInv);
   if(box.convex)return convexContact(radius,box,normal);
   const h=box.half;
-  closest.copy(local).clamp(box.min,h);
+  const min=box.min??boxMinScratch.copy(h).negate();
+  closest.copy(local).clamp(min,h);
   normal.subVectors(local,closest);
   const d=normal.length();
   if(d>=radius) return 0;
@@ -39,52 +40,199 @@ export function penetration(position,radius,box,normal) {
     return radius-d;
   }
   const x=h.x-Math.abs(local.x),y=h.y-Math.abs(local.y),z=h.z-Math.abs(local.z);
-  if(x<=y&&x<=z) normal.set(Math.sign(local.x)||1,0,0);
-  else if(y<=z) normal.set(0,Math.sign(local.y)||1,0);
+  if(y<=x&&y<=z) normal.set(0,Math.sign(local.y)||1,0);
+  else if(x<=z) normal.set(Math.sign(local.x)||1,0,0);
   else normal.set(0,0,Math.sign(local.z)||1);
   normal.applyQuaternion(box.quaternion);
   return radius+Math.min(x,y,z);
 }
 
 const normal=new T.Vector3(), tangent=new T.Vector3();
+const solveNormal=new T.Vector3(), solveBestNormal=new T.Vector3();
+const solveContactNormals=Array.from({length:8},()=>new T.Vector3());
+const solveContactFrictions=new Float64Array(8);
 export function solve(position,radius,boxes,velocity,bounce=0,drag=0,dt=0,support=null) {
-  let floor=false;
-  for(let pass=0;pass<3;pass++) {
+  let floor=false, contactCount=0;
+  for(let pass=0;pass<8;pass++) {
+    let bestDepth=0, bestBox=null;
     for(const box of boxes) {
-      const depth=penetration(position,radius,box,normal);
-      if(!depth) continue;
-      position.addScaledVector(normal,depth+.0001);
-      // Walking support is separate from hand contact, which also accepts vertical walls.
-      if(normal.y>=.62){
-        floor=true;
-        if(support&&normal.y>support.normal.y){support.normal.copy(normal);support.surface=box;}
+      const depth=penetration(position,radius,box,solveNormal);
+      if(depth>bestDepth) {
+        bestDepth=depth;
+        bestBox=box;
+        solveBestNormal.copy(solveNormal);
       }
-      if(!velocity) continue;
-      const vn=velocity.dot(normal);
-      if(vn<0) velocity.addScaledVector(normal,-vn*(Math.abs(vn)<.55?1:1+bounce));
-      tangent.copy(velocity).addScaledVector(normal,-velocity.dot(normal));
-      velocity.addScaledVector(tangent,-Math.min(.95,drag*box.friction*dt));
+    }
+    if(!bestBox) break;
+    position.addScaledVector(solveBestNormal,bestDepth+.0001);
+    // Walking support is separate from hand contact, which also accepts vertical walls.
+    if(solveBestNormal.y>=.62){
+      floor=true;
+      if(support&&solveBestNormal.y>support.normal.y){support.normal.copy(solveBestNormal);support.surface=bestBox;}
+    }
+    if(!velocity) continue;
+    const vn=velocity.dot(solveBestNormal);
+    if(vn<0) velocity.addScaledVector(solveBestNormal,-vn*(Math.abs(vn)<.55?1:1+bounce));
+    const friction=bestBox.friction??.8;
+    let merged=false;
+    for(let i=0;i<contactCount;i++){
+      if(solveContactNormals[i].dot(solveBestNormal)>.99){
+        if(friction>solveContactFrictions[i])solveContactFrictions[i]=friction;
+        merged=true;
+        break;
+      }
+    }
+    if(!merged&&contactCount<solveContactNormals.length){
+      solveContactNormals[contactCount].copy(solveBestNormal);
+      solveContactFrictions[contactCount]=friction;
+      contactCount++;
+    }
+  }
+  if(velocity&&drag>0&&dt>0&&contactCount>0){
+    for(let i=0;i<contactCount;i++){
+      const cn=solveContactNormals[i];
+      const k=drag*solveContactFrictions[i];
+      if(k<=0) continue;
+      tangent.copy(velocity).addScaledVector(cn,-velocity.dot(cn));
+      velocity.addScaledVector(tangent,-(1-Math.exp(-k*dt)));
+    }
+    if(contactCount>1){
+      for(let i=0;i<contactCount;i++){
+        const cn=solveContactNormals[i];
+        const vn=velocity.dot(cn);
+        if(vn<0) velocity.addScaledVector(cn,-vn);
+      }
     }
   }
   return floor;
 }
-const sample=new T.Vector3(), sweepCandidates=[];
+
+const occInv=new T.Quaternion(), occLocal=new T.Vector3(), occNormal=new T.Vector3(), occProbe=new T.Vector3();
+const occCenter=new T.Vector3(), occVec=new T.Vector3(), occFaceNormal=new T.Vector3();
+function pointInsideStaticBox(point,box,margin=0){
+  if(box.heightfield||box.objectBody)return false;
+  if(!nearBox(point,Math.max(0,margin),box))return false;
+  occInv.copy(box.quaternion).invert();
+  occLocal.copy(point).sub(box.position).applyQuaternion(occInv);
+  if(box.convex){
+    const {faces,vertices}=box.shape;
+    occCenter.set(0,0,0);
+    for(const v of vertices)occCenter.add(v);
+    occCenter.multiplyScalar(1/vertices.length);
+    for(const face of faces){
+      occFaceNormal.copy(face.n);
+      if(occFaceNormal.dot(occVec.subVectors(occCenter,face.a))>0)occFaceNormal.negate();
+      if(occFaceNormal.dot(occVec.subVectors(occLocal,face.a))>margin)return false;
+    }
+    return true;
+  }
+  const h=box.half;
+  return Math.abs(occLocal.x)<=h.x+margin&&Math.abs(occLocal.y)<=h.y+margin&&Math.abs(occLocal.z)<=h.z+margin;
+}
+function isContactFaceOccluded(center,hitNormal,box,candidates){
+  if(box.heightfield||box.objectBody||box.convex||candidates.length<2)return false;
+  occInv.copy(box.quaternion).invert();
+  occLocal.copy(center).sub(box.position).applyQuaternion(occInv);
+  occNormal.copy(hitNormal).applyQuaternion(occInv);
+  const h=box.half;
+  occLocal.x=T.MathUtils.clamp(occLocal.x,-h.x,h.x);
+  occLocal.y=T.MathUtils.clamp(occLocal.y,-h.y,h.y);
+  occLocal.z=T.MathUtils.clamp(occLocal.z,-h.z,h.z);
+  for(let i=0;i<3;i++){
+    if(Math.abs(occNormal.getComponent(i))<.5){
+      const c=occLocal.getComponent(i), hi=h.getComponent(i);
+      const inset=Math.min(.002,hi*.5);
+      if(Math.abs(c)>hi-inset)occLocal.setComponent(i,Math.sign(c)*Math.max(0,hi-inset));
+    }
+  }
+  occProbe.copy(occLocal).applyQuaternion(box.quaternion).add(box.position).addScaledVector(hitNormal,.004);
+  for(let j=0;j<candidates.length;j++){
+    const other=candidates[j];
+    if(other===box)continue;
+    if(pointInsideStaticBox(occProbe,other,-.0002))return true;
+  }
+  return false;
+}
+
+const sample=new T.Vector3(), prevSample=new T.Vector3(), sweepDir=new T.Vector3();
+const candOut=new T.Vector3(), candNormal=new T.Vector3();
+const bestOut=new T.Vector3(), bestNormal=new T.Vector3(), tempNormal=new T.Vector3();
+const sphereLocalFrom=new T.Vector3(), sphereLocalTo=new T.Vector3(), sphereTestPos=new T.Vector3();
+const sweepCandidates=[];
+let thinTestDepth=0;
+function thinSphereBoxCrossing(from,to,radius,box,out,hitNormal){
+  qInv.copy(box.quaternion).invert();
+  sphereLocalFrom.copy(from).sub(box.position).applyQuaternion(qInv);
+  sphereLocalTo.copy(to).sub(box.position).applyQuaternion(qInv);
+  let enter=-Infinity, exit=1, hitAxis=-1, side=0;
+  for(let axis=0;axis<3;axis++){
+    const start=sphereLocalFrom.getComponent(axis), d=sphereLocalTo.getComponent(axis)-start;
+    const h=box.half.getComponent(axis)+radius;
+    if(Math.abs(d)<1e-9){if(Math.abs(start)>h)return -1;continue;}
+    const sign=Math.sign(d);
+    const arrival=(-sign*h-start)/d;
+    if(arrival>enter){enter=arrival;hitAxis=axis;side=-sign;}
+    exit=Math.min(exit,(sign*h-start)/d);
+    if(enter>exit)return -1;
+  }
+  if(hitAxis<0||enter<0||enter>1)return -1;
+  hitNormal.set(0,0,0).setComponent(hitAxis,side).applyQuaternion(box.quaternion);
+  out.lerpVectors(from,to,enter);
+  const eps=Math.min(.002,Math.max(1e-5,Math.min(box.half.getComponent(hitAxis)*.5,radius*.5)+1e-4));
+  sphereTestPos.copy(out).addScaledVector(hitNormal,-eps);
+  thinTestDepth=penetration(sphereTestPos,radius,box,tempNormal);
+  if(thinTestDepth<=0)return -1;
+  out.addScaledVector(hitNormal,.001);
+  return enter;
+}
 export function handContact(from,to,radius,boxes,out,hitNormal) {
-  const steps=Math.min(24,Math.max(1,Math.ceil(from.distanceTo(to)/(.65*radius))));
+  const distance=from.distanceTo(to);
+  const hasMotion=distance>1e-8;
+  if(hasMotion)sweepDir.subVectors(to,from).multiplyScalar(1/distance);
+  const steps=Math.min(128,Math.max(1,Math.ceil(distance/Math.max(1e-4,.45*radius))));
+  const stepDist=distance/steps;
+  const checkThin=stepDist>.45*radius;
   sweepCandidates.length=0;
   const x0=Math.min(from.x,to.x)-radius,x1=Math.max(from.x,to.x)+radius;
   const y0=Math.min(from.y,to.y)-radius,y1=Math.max(from.y,to.y)+radius;
   const z0=Math.min(from.z,to.z)-radius,z1=Math.max(from.z,to.z)+radius;
   for(const box of boxes){const b=boundsFor(box);if(!b||x1>=b.minX&&x0<=b.maxX&&y1>=b.minY&&y0<=b.maxY&&z1>=b.minZ&&z0<=b.maxZ)sweepCandidates.push(box); }
+  if(!sweepCandidates.length)return null;
+  prevSample.copy(from);
   for(let i=1;i<=steps;i++) {
     sample.copy(from).lerp(to,i/steps);
+    let bestBox=null, bestUnoccluded=false, bestNotBackface=false, bestScore=-Infinity;
     for(const box of sweepCandidates) {
-      const depth=penetration(sample,radius,box,normal);
-      if(depth) {
-        out.copy(sample).addScaledVector(normal,depth+.001); hitNormal.copy(normal);
-        return box;
+      if(checkThin&&!box.heightfield&&!box.objectBody&&!box.convex){
+        const enter=thinSphereBoxCrossing(prevSample,sample,radius,box,candOut,candNormal);
+        if(enter>=0&&!isContactFaceOccluded(candOut,candNormal,box,sweepCandidates)){
+          const score=1e6+(1-enter)*10+thinTestDepth;
+          if(!bestBox||!bestUnoccluded||!bestNotBackface||score>bestScore){
+            bestBox=box;bestUnoccluded=true;bestNotBackface=true;bestScore=score;
+            bestOut.copy(candOut);bestNormal.copy(candNormal);
+          }
+          continue;
+        }
+      }
+      const depth=penetration(sample,radius,box,candNormal);
+      if(depth<=0) continue;
+      const unoccluded=!isContactFaceOccluded(sample,candNormal,box,sweepCandidates);
+      const notBackface=!hasMotion||candNormal.dot(sweepDir)<.35;
+      const better=!bestBox
+        ||(unoccluded!==bestUnoccluded?unoccluded
+          :(notBackface!==bestNotBackface?notBackface:depth>bestScore));
+      if(better){
+        bestBox=box;bestUnoccluded=unoccluded;bestNotBackface=notBackface;bestScore=depth;
+        bestOut.copy(sample).addScaledVector(candNormal,depth+.001);
+        bestNormal.copy(candNormal);
       }
     }
+    if(bestBox){
+      out.copy(bestOut);
+      hitNormal.copy(bestNormal);
+      return bestBox;
+    }
+    prevSample.copy(sample);
   }
   return null;
 }
@@ -303,11 +451,12 @@ function shapeContact(body,box,outNormal,outPoint) {
   if(depth>0&&outPoint)contactPoint(body,target,outNormal,outPoint);
   return depth;
 }
-const palmHull=colliderFor(new T.OctahedronGeometry(1,0).scale(...palmHalfExtent));
+const palmHull=colliderFor(createPalmHullGeometry());
 const palmBody={mesh:{position:new T.Vector3(),quaternion:new T.Quaternion()},shape:palmHull,radius:palmHull.radius,precise:true};
-const palmPrevious=new T.Vector3(),palmOffset=new T.Vector3(),palmSweepPoint=new T.Vector3();
-const palmLocalFrom=new T.Vector3(),palmLocalTo=new T.Vector3(),palmBoxHalf=new T.Vector3(),palmAxis=new T.Vector3();
+const palmPrevious=new T.Vector3(),palmOffset=new T.Vector3(),palmSweepPoint=new T.Vector3(),palmInterpOffset=new T.Vector3();
+const palmLocalFrom=new T.Vector3(),palmLocalTo=new T.Vector3(),palmBoxHalf=new T.Vector3(),palmAxis=new T.Vector3(),palmTestPos=new T.Vector3();
 const palmOffsets=palmHull.vertices.map(()=>new T.Vector3());
+const palmPrevOffsets=palmHull.vertices.map(()=>new T.Vector3());
 function thinBoxCrossing(from,to,box,out,hitNormal){
   qInv.copy(box.quaternion).invert();
   palmLocalFrom.copy(from).sub(box.position).applyQuaternion(qInv);
@@ -319,26 +468,33 @@ function thinBoxCrossing(from,to,box,out,hitNormal){
   let enter=-Infinity,exit=1,hitAxis=-1,side=0;
   for(let axis=0;axis<3;axis++){
     const start=palmLocalFrom.getComponent(axis),d=palmLocalTo.getComponent(axis)-start,h=palmBoxHalf.getComponent(axis);
-    if(Math.abs(d)<1e-9){if(Math.abs(start)>h)return false;continue;}
+    if(Math.abs(d)<1e-9){if(Math.abs(start)>h)return -1;continue;}
     const sign=Math.sign(d);
     const arrival=(-sign*h-start)/d;
     if(arrival>enter){enter=arrival;hitAxis=axis;side=-sign;}
     exit=Math.min(exit,(sign*h-start)/d);
-    if(enter>exit)return false;
+    if(enter>exit)return -1;
   }
-  if(hitAxis<0||enter<0||enter>1)return false;
+  if(hitAxis<0||enter<0||enter>1)return -1;
   hitNormal.set(0,0,0).setComponent(hitAxis,side).applyQuaternion(box.quaternion);
-  out.lerpVectors(from,to,enter).addScaledVector(hitNormal,.001);
-  return true;
+  out.lerpVectors(from,to,enter);
+  const eps=Math.min(.002,Math.max(1e-5,Math.min(box.half.getComponent(hitAxis)*.5,palmBody.radius*.5)+1e-4));
+  palmTestPos.copy(palmBody.mesh.position);
+  palmBody.mesh.position.copy(out).addScaledVector(hitNormal,-eps);
+  thinTestDepth=shapeContact(palmBody,box,tempNormal);
+  palmBody.mesh.position.copy(palmTestPos);
+  if(thinTestDepth<=0)return -1;
+  out.addScaledVector(hitNormal,.001);
+  return enter;
 }
 function thinPalmCrossing(from,to,field,out,hitNormal,offsetCount){
   const radius=palmBody.radius;
   if(Math.max(from.x,to.x)+radius<field.xMin||Math.min(from.x,to.x)-radius>field.xMax||
-      Math.max(from.z,to.z)+radius<field.zMin||Math.min(from.z,to.z)-radius>field.zMax)return false;
+      Math.max(from.z,to.z)+radius<field.zMin||Math.min(from.z,to.z)-radius>field.zMax)return -1;
   let first=Infinity,side=1;
   for(let i=0;i<offsetCount;i++){
-    const offset=palmOffsets[i];
-    const x0=from.x+offset.x,z0=from.z+offset.z,x1=to.x+offset.x,z1=to.z+offset.z;
+    const prevOff=palmPrevOffsets[i], offset=palmOffsets[i];
+    const x0=from.x+prevOff.x,z0=from.z+prevOff.z,x1=to.x+offset.x,z1=to.z+offset.z;
     let enter=0,exit=1;
     const dx=x1-x0,dz=z1-z0;
     if(dx===0){if(x0<field.xMin||x0>field.xMax)continue;}
@@ -352,38 +508,45 @@ function thinPalmCrossing(from,to,field,out,hitNormal,offsetCount){
       enter=Math.max(enter,Math.min(a,b));exit=Math.min(exit,Math.max(a,b));
     }
     if(enter>exit)continue;
-    const dy=to.y-from.y;
-    let start=from.y+offset.y+dy*enter-field.height(x0+dx*enter,z0+dz*enter);
-    let end=from.y+offset.y+dy*exit-field.height(x0+dx*exit,z0+dz*exit);
+    const y0=from.y+prevOff.y, y1=to.y+offset.y, dy=y1-y0;
+    let start=y0+dy*enter-field.height(x0+dx*enter,z0+dz*enter);
+    let end=y0+dy*exit-field.height(x0+dx*exit,z0+dz*exit);
     const plane=field.thickness>0&&start<=-field.thickness?-field.thickness:0;
     start-=plane;end-=plane;
     if(field.thickness>0&&(plane===0?start<0:start>0))continue;
     if(start*end>0||start===end)continue;
     const approach=Math.sign(start)||-Math.sign(end);
     let low=enter,high=exit;
-    for(let i=0;i<9;i++){
+    for(let k=0;k<9;k++){
       const t=(low+high)*.5;
-      palmSweepPoint.lerpVectors(from,to,t).add(offset);
+      palmInterpOffset.lerpVectors(prevOff,offset,t);
+      palmSweepPoint.lerpVectors(from,to,t).add(palmInterpOffset);
       if((palmSweepPoint.y-field.height(palmSweepPoint.x,palmSweepPoint.z)-plane)*approach>0)low=t;
       else high=t;
     }
     if(high>=first)continue;
-    first=high;side=approach;palmOffset.copy(offset);
+    first=high;side=approach;palmOffset.lerpVectors(prevOff,offset,first);
   }
-  if(!Number.isFinite(first))return false;
+  if(!Number.isFinite(first))return -1;
   out.lerpVectors(from,to,first);
   palmSweepPoint.copy(out).add(palmOffset);
   floorNormal(field,palmSweepPoint.x,palmSweepPoint.z,hitNormal).multiplyScalar(side);
   out.addScaledVector(hitNormal,.0075);
-  return true;
+  return first;
 }
 const sphereDirections=[new T.Vector3(1,0,0),new T.Vector3(-1,0,0),new T.Vector3(0,1,0),
   new T.Vector3(0,-1,0),new T.Vector3(0,0,1),new T.Vector3(0,0,-1)];
 export function palmContact(from,to,rotation,boxes,out,hitNormal,shape=palmHull,previousRotation=rotation){
+  const startRotation=previousRotation??rotation;
   const distance=from.distanceTo(to);
+  const hasMotion=distance>1e-8;
+  if(hasMotion)sweepDir.subVectors(to,from).multiplyScalar(1/distance);
   const r=shape.radius;
-  const travel=distance+previousRotation.angleTo(rotation)*r;
-  const steps=Math.min(48,Math.max(1,Math.ceil(travel/.021)));
+  const travel=distance+startRotation.angleTo(rotation)*r;
+  const thickness=shape.thickness||r*2;
+  const stride=Math.min(.018,Math.max(.005,thickness*.35));
+  const steps=Math.min(96,Math.max(1,Math.ceil(travel/stride)));
+  const stepDist=distance/steps;
   palmBody.shape=shape;
   palmBody.radius=r;
   sweepCandidates.length=0;
@@ -394,36 +557,78 @@ export function palmContact(from,to,rotation,boxes,out,hitNormal,shape=palmHull,
       ||Math.max(from.z,to.z)+r<b.minZ||Math.min(from.z,to.z)-r>b.maxZ))continue;
     sweepCandidates.push(box);
   }
+  if(!sweepCandidates.length)return null;
   const center=palmBody.mesh.position;
   const terrain=sweepCandidates.some(box=>box.heightfield);
   const vertices=shape.sphereRadius?sphereDirections:shape.vertices;
+  if(terrain)for(let j=0;j<vertices.length;j++){
+    const prevOff=palmPrevOffsets[j]??=(new T.Vector3());
+    prevOff.copy(vertices[j]);
+    if(shape.sphereRadius)prevOff.multiplyScalar(shape.sphereRadius);
+    else prevOff.applyQuaternion(startRotation);
+  }
   palmPrevious.copy(from);
   for(let i=1;i<=steps;i++){
     const fraction=i/steps;
     center.lerpVectors(from,to,fraction);
-    palmBody.mesh.quaternion.slerpQuaternions(previousRotation,rotation,fraction);
+    palmBody.mesh.quaternion.slerpQuaternions(startRotation,rotation,fraction);
     if(terrain)for(let j=0;j<vertices.length;j++){
       const offset=palmOffsets[j]??=(new T.Vector3());
       offset.copy(vertices[j]);
       if(shape.sphereRadius)offset.multiplyScalar(shape.sphereRadius);
       else offset.applyQuaternion(palmBody.mesh.quaternion);
     }
+    let bestBox=null, bestUnoccluded=false, bestNotBackface=false, bestScore=-Infinity;
     for(const box of sweepCandidates){
       const object=box.objectBody;
       if(object&&(object.owner||center.distanceToSquared(object.mesh.position)>(r+object.radius)**2))continue;
       // Retenir le côté d'où vient la paume, même si un sommet a franchi
       // toute la surface fine entre deux échantillons.
-      if(box.heightfield&&thinPalmCrossing(palmPrevious,center,box,out,hitNormal,vertices.length))return box;
-      if(!object&&!box.heightfield&&!box.convex&&Math.min(box.half.x,box.half.y,box.half.z)<=.03&&
-          (shape===palmHull||r<.012)&&distance>.02&&thinBoxCrossing(palmPrevious,center,box,out,hitNormal))return box;
-      const depth=object?sat(palmBody,object,normal):shapeContact(palmBody,box,normal);
-      if(depth>0){
-        out.copy(center).addScaledVector(normal,depth+.0005);
-        hitNormal.copy(normal);
-        return box;
+      if(box.heightfield){
+        const tCross=thinPalmCrossing(palmPrevious,center,box,candOut,candNormal,vertices.length);
+        if(tCross>=0){
+          const score=1e6+(1-tCross)*10;
+          if(!bestBox||!bestUnoccluded||!bestNotBackface||score>bestScore){
+            bestBox=box;bestUnoccluded=true;bestNotBackface=true;bestScore=score;
+            bestOut.copy(candOut);bestNormal.copy(candNormal);
+          }
+          continue;
+        }
+      }
+      if(!object&&!box.heightfield&&!box.convex&&distance>.005){
+        const minHalf=Math.min(box.half.x,box.half.y,box.half.z);
+        if(stepDist>minHalf+thickness*.4){
+          const enter=thinBoxCrossing(palmPrevious,center,box,candOut,candNormal);
+          if(enter>=0&&!isContactFaceOccluded(candOut,candNormal,box,sweepCandidates)){
+            const score=1e6+(1-enter)*10+thinTestDepth;
+            if(!bestBox||!bestUnoccluded||!bestNotBackface||score>bestScore){
+              bestBox=box;bestUnoccluded=true;bestNotBackface=true;bestScore=score;
+              bestOut.copy(candOut);bestNormal.copy(candNormal);
+            }
+            continue;
+          }
+        }
+      }
+      const depth=object?sat(palmBody,object,candNormal):shapeContact(palmBody,box,candNormal);
+      if(depth<=0)continue;
+      const unoccluded=object?true:!isContactFaceOccluded(center,candNormal,box,sweepCandidates);
+      const notBackface=!hasMotion||candNormal.dot(sweepDir)<.35;
+      const better=!bestBox
+        ||(unoccluded!==bestUnoccluded?unoccluded
+          :(notBackface!==bestNotBackface?notBackface:depth>bestScore));
+      if(better){
+        bestBox=box;bestUnoccluded=unoccluded;bestNotBackface=notBackface;bestScore=depth;
+        bestOut.copy(center).addScaledVector(candNormal,depth+.0005);
+        bestNormal.copy(candNormal);
       }
     }
+    if(bestBox){
+      out.copy(bestOut);
+      hitNormal.copy(bestNormal);
+      return bestBox;
+    }
     palmPrevious.copy(center);
+    if(terrain)for(let j=0;j<vertices.length;j++)palmPrevOffsets[j].copy(palmOffsets[j]);
   }
   return null;
 }
@@ -484,10 +689,11 @@ export function moveKinematic(body,targetPosition,targetRotation,boxes,dt,onTerr
     mesh.quaternion.premultiply(turnStep).normalize();
     placeObject(body,boxes,onTerrainImpact,kinematicLinearVelocity,kinematicAngularVelocity);
   }
-  body.velocity.lerp(kinematicStep.subVectors(mesh.position,kinematicStart).divideScalar(elapsed).clampLength(0,23),.52);
+  const blend=1-Math.exp(-54*elapsed);
+  body.velocity.lerp(kinematicStep.subVectors(mesh.position,kinematicStart).divideScalar(elapsed).clampLength(0,23),blend);
   const movedAngle=rotationDelta(kinematicRotation,mesh.quaternion,turn);
   kinematicSpin.set(turn.x,turn.y,turn.z).normalize().multiplyScalar(Math.min(24,movedAngle/elapsed));
-  body.angular.lerp(kinematicSpin,.52);
+  body.angular.lerp(kinematicSpin,blend);
 }
 function support(body,direction){
   if(body.shape.sphereRadius)return body.shape.sphereRadius;
@@ -823,7 +1029,7 @@ function volumeHeightContact(p,radius,field,out){
     out.set(dx/distance,dy/distance,dz/distance);
     return radius-distance;
   }
-  field.normalAt(x,z,out);
+  floorNormal(field,x,z,out);
   const roof=(p.y-top)*out.y,floor=(bottom-p.y)*out.y;
   const west=x-field.xMin,east=field.xMax-x,north=z-field.zMin,south=field.zMax-z;
   const wall=Math.min(west,east,north,south);

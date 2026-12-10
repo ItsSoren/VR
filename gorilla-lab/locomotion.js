@@ -5,12 +5,17 @@ import {extraGroundReach} from './player-pose.js';
 
 const HISTORY_SECONDS = .065;
 const IDLE_RESET_SECONDS = .028;
-const BREAKAWAY_SECONDS = .028;
+const BREAKAWAY_SECONDS = .027;
+const FAST_SLAP_SECONDS = .013;
+const MIN_SPEED_DURATION = .002;
 const RELEASE_SECONDS = .08;
 export const TRACKING_GAP_SECONDS = .12;
 const STICK_DISTANCE = .035;
+const UNSTICK_DISTANCE = .55;
 const REACH_STICK_MARGIN = .12;
 const CONTACT_SKIN = .003;
+const MAX_CONTACT_SPEED = 40;
+const SLIP_CALIBRATION_HZ = 72;
 
 export function updateUnderSurfaceCrouch(offset, plannedY, appliedY, braced, eyeHeight, dt) {
   const limit = Math.min(.34, Math.max(0, eyeHeight + offset - .34));
@@ -36,7 +41,7 @@ export class GorillaLocomotion {
         tracked: false, eligible: false, hadContact: false,
       };
     });
-    this.history = Array.from({length: 24}, () => ({duration: 0, distance: new Vector3()}));
+    this.history = Array.from({length: 32}, () => ({duration: 0, distance: new Vector3()}));
     this.result = {contacts: 0, launched: false, launchSpeed: 0};
     this.castBoxes = [];
     this.supportBoxes = [null];
@@ -47,6 +52,9 @@ export class GorillaLocomotion {
     this.hitNormal = new Vector3();
     this.correction = new Vector3();
     this.slideTarget = new Vector3();
+    this.pushDelta = new Vector3();
+    this.residual = new Vector3();
+    this.sweepDelta = new Vector3();
     this.downhill = new Vector3();
     this.handMotion = new Vector3();
     this.intent = new Vector3();
@@ -66,13 +74,13 @@ export class GorillaLocomotion {
       state.tracked = state.eligible = state.hadContact = false;
     }
     this.dt = this.contacts = 0;
+    this.contactFraction = 1;
     this.released = false;
     this.inWater = false;
   }
 
   clearHistory() {
     this.pushDuration = 0;
-    this.pushSamples = 0;
     this.idleDuration = 0;
     for (const sample of this.history) sample.duration = 0;
   }
@@ -103,11 +111,13 @@ export class GorillaLocomotion {
     this.boxes = boxes;
     this.inWater = Boolean(inWater);
     this.contacts = 0;
+    this.contactFraction = 0;
     this.released = false;
     this.intent.set(0, 0, 0);
     movement.set(0, 0, 0);
+    // Exact midpoint/Verlet kinematic displacement so jump apex and reach are identical at any frame rate.
     this.flight.copy(velocity);
-    if (!this.inWater) this.flight.y -= gravity * dt;
+    if (!this.inWater) this.flight.y -= .5 * gravity * dt;
     this.flight.multiplyScalar(dt);
 
     let maxReach = reach;
@@ -169,19 +179,37 @@ export class GorillaLocomotion {
       else this.from.y += statureReach;
       this.to.copy(target).add(offset);
       if (!priorActive) this.to.add(this.flight);
-      if (!this.inWater) this.to.y -= Math.min(CONTACT_SKIN, gravity * dt * dt);
       let surface = this.sweep(state, this.from, this.to);
+      let handContactFraction = 1;
+      if (!priorActive && surface && state.tracked) {
+        const sweep = this.sweepDelta.subVectors(this.to, this.from);
+        const sweepLenSq = sweep.lengthSq();
+        if (sweepLenSq > 1e-10) {
+          const pre = this.correction.subVectors(this.hit, this.from).dot(sweep) / sweepLenSq;
+          handContactFraction = Math.min(1, Math.max(0, 1 - pre));
+        }
+      }
+      let keptPriorAnchor = false;
       if (priorActive) {
         const difference = this.correction.subVectors(target, hand.anchor);
         const liftDistance = difference.dot(normal);
-        const nearAnchor = liftDistance <= STICK_DISTANCE &&
+        const tangentialSq = Math.max(0, difference.lengthSq() - liftDistance * liftDistance);
+        const overstretched = tangentialSq > UNSTICK_DISTANCE ** 2;
+        const nearAnchor = liftDistance <= STICK_DISTANCE && !overstretched &&
           hand.anchor.distanceToSquared(head) <= (handReach + REACH_STICK_MARGIN) ** 2;
         if (nearAnchor && (!surface || (!state.supportShape && surface === previous && this.hitNormal.dot(normal) > .7))) {
           surface = previous;
           this.hit.copy(hand.anchor).add(offset);
           this.hitNormal.copy(normal);
-        } else if (surface === previous && liftDistance > STICK_DISTANCE) {
-          surface = null;
+          keptPriorAnchor = true;
+        } else if (surface === previous && !nearAnchor) {
+          if (liftDistance > STICK_DISTANCE) {
+            surface = null;
+          } else {
+            // Anchor fell out of reach or overstretched tangentially: re-probe at target to avoid snapping back.
+            surface = this.cast(state, this.to, this.to, this.boxes, false);
+            if (surface) handContactFraction = 1;
+          }
         }
         if (!surface && state.tracked) {
           state.released = previous;
@@ -202,12 +230,28 @@ export class GorillaLocomotion {
       const slip = Math.min(.97, Math.max(0, 1 - grip + wall * .24 + (slideSetting - 3) * .035));
       const correction = this.correction.subVectors(hand.anchor, target);
       correction.addScaledVector(normal, -correction.dot(normal));
-      this.slideTarget.copy(correction).multiplyScalar(-slip);
+      const reachAssistDelta = state.tracked ? Math.max(0, reachAssist - state.previousReachAssist) : 0;
+      if (slip <= 0) {
+        this.slideTarget.set(0, 0, 0);
+      } else {
+        const residualDecay = slip >= 1 ? 1 : 1 - Math.exp(SLIP_CALIBRATION_HZ * Math.log(1 - slip) * dt);
+        if (keptPriorAnchor && state.tracked) {
+          // Separate this frame's incremental tangential push (dimensionless traction ratio)
+          // from carried-over tangential lag (continuous exponential decay over dt).
+          const pushDelta = this.pushDelta.subVectors(state.previousTarget, target);
+          if (reachAssistDelta > 0 && pushDelta.y > 0) pushDelta.y = Math.max(0, pushDelta.y - reachAssistDelta);
+          pushDelta.addScaledVector(normal, -pushDelta.dot(normal));
+          const residual = this.residual.subVectors(correction, pushDelta);
+          this.slideTarget.copy(residual).multiplyScalar(-residualDecay).addScaledVector(pushDelta, -slip);
+        } else {
+          this.slideTarget.copy(correction).multiplyScalar(-slip);
+        }
+      }
       if (priorActive && !this.inWater) {
         this.downhill.set(0, -1, 0).addScaledVector(normal, normal.y);
         this.slideTarget.addScaledVector(this.downhill, gravity * dt * .11 * slip * Math.max(wall, Math.max(0, 1 - 2 * grip)));
       }
-      if (this.slideTarget.lengthSq() > 1e-8) {
+      if (this.slideTarget.lengthSq() > 1e-12) {
         // Sweep along the contact plane before probing for support at the new point.
         this.from.copy(hand.anchor).add(offset).addScaledVector(normal, CONTACT_SKIN);
         this.to.copy(this.from).add(this.slideTarget);
@@ -219,7 +263,7 @@ export class GorillaLocomotion {
         if (support) {
           hand.anchor.copy(this.hit).sub(offset);
           normal.copy(this.hitNormal);
-        } else if (slip > .5 && correction.lengthSq() > STICK_DISTANCE ** 2) {
+        } else if (slip > .5) {
           if (priorActive && state.tracked) {
             state.released = previous;
             this.released = true;
@@ -240,10 +284,10 @@ export class GorillaLocomotion {
       hand.surface = surface;
       hand.groundContact = normal.y > .55;
       this.contacts++;
+      if (handContactFraction > this.contactFraction) this.contactFraction = handContactFraction;
       if (state.tracked) {
         const intent = this.handMotion.subVectors(state.previousTarget, target);
         // Remove artificial downward extension added by reachAssist this frame while keeping real hand push intact.
-        const reachAssistDelta = Math.max(0, reachAssist - state.previousReachAssist);
         if (reachAssistDelta > 0 && intent.y > 0) intent.y = Math.max(0, intent.y - reachAssistDelta);
         const push = intent.dot(normal);
         intent.multiplyScalar(1 - slip).addScaledVector(normal, Math.max(0, push) - push * (1 - slip));
@@ -251,7 +295,8 @@ export class GorillaLocomotion {
       }
     }
     if (this.contacts) {
-      const maxStep = Math.min(maxReach, Math.max(.45, dt * 40));
+      const stepDt = this.inputDt > 0 ? this.inputDt : dt;
+      const maxStep = Math.min(maxReach, Math.max(0, stepDt * MAX_CONTACT_SPEED));
       movement.multiplyScalar(1 / this.contacts).clampLength(0, maxStep);
       this.intent.multiplyScalar(1 / this.contacts);
       velocity.set(0, 0, 0);
@@ -299,19 +344,20 @@ export class GorillaLocomotion {
       this.intent.dot(appliedMove) > 0 && this.planned.dot(appliedMove) > 0);
     let currentSpeed = 0;
     let currentOutwardSpeed = 0;
-    if (moving) {
+    const sampleDuration = this.inputDt * this.contactFraction;
+    if (moving && sampleDuration > 1e-6) {
       this.idleDuration = 0;
-      this.pushDuration += this.inputDt;
-      this.pushSamples++;
+      this.pushDuration += sampleDuration;
       const sample = history[this.historyIndex];
-      // Window length tracks real controller samples, even during debug slow motion.
-      sample.duration = this.inputDt;
-      const aligned = this.intent.dot(appliedMove) / appliedLen;
+      // Window length tracks real controller contact time, even during debug slow motion.
+      sample.duration = sampleDuration;
+      const aligned = (this.intent.dot(appliedMove) / appliedLen) * this.contactFraction;
       sample.distance.copy(appliedMove).clampLength(0, Math.min(aligned, this.planned.length()));
-      currentSpeed = sample.distance.length() / this.inputDt;
+      const speedDuration = Math.max(sampleDuration, MIN_SPEED_DURATION);
+      currentSpeed = sample.distance.length() / speedDuration;
       for (const {hand, normal} of this.hands) {
         if (hand.surface) {
-          currentOutwardSpeed = Math.max(currentOutwardSpeed, sample.distance.dot(normal) / this.inputDt);
+          currentOutwardSpeed = Math.max(currentOutwardSpeed, sample.distance.dot(normal) / speedDuration);
         }
       }
       this.historyIndex = (this.historyIndex + 1) % history.length;
@@ -335,7 +381,7 @@ export class GorillaLocomotion {
       if (this.released && !hasContact) this.clearHistory();
       return result;
     }
-    this.average.multiplyScalar(1 / coveredDuration);
+    this.average.multiplyScalar(1 / Math.max(coveredDuration, MIN_SPEED_DURATION));
 
     if (this.settings.movement === false) return result;
     const releasedAll = this.released && !hasContact;
@@ -362,7 +408,7 @@ export class GorillaLocomotion {
     const canLaunch = releasedAll
       ? speed >= releaseMinSpeed
       : currentOutwardSpeed >= minOutwardBreakaway && (
-          (this.pushSamples >= 2 && speed >= fastSlapSpeed && currentSpeed >= fastSlapSpeed * .75) ||
+          (this.pushDuration >= FAST_SLAP_SECONDS && speed >= fastSlapSpeed && currentSpeed >= fastSlapSpeed * .75) ||
           (this.pushDuration >= BREAKAWAY_SECONDS && speed >= breakawaySpeed && currentSpeed >= breakawaySpeed * .75)
         );
     if (!canLaunch) {

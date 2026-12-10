@@ -6,7 +6,8 @@ const SPIKE_SPEED_SQ=18*18;
 
 export function applySwimStroke(velocity,stroke,heading,side,propulsion,dt,lookY=0){
   const speedSq=stroke.lengthSq();
-  if(!Number.isFinite(speedSq)||speedSq<.06||speedSq>=SPIKE_SPEED_SQ||dt<=0||dt>.12)return false;
+  if(!Number.isFinite(speedSq)||!Number.isFinite(dt)||!Number.isFinite(propulsion)||!Number.isFinite(heading)
+    ||propulsion<0||speedSq<.06||speedSq>=SPIKE_SPEED_SQ||dt<=0||dt>.12)return false;
   const clampScale=speedSq>MAX_STROKE_SPEED_SQ?MAX_STROKE_SPEED/Math.sqrt(speedSq):1;
   const sx=stroke.x*clampScale,sy=stroke.y*clampScale,sz=stroke.z*clampScale;
   const sin=Math.sin(heading),cos=Math.cos(heading);

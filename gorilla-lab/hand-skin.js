@@ -21,9 +21,13 @@ const fingerSpecs = [
 const wristEdge = palmContour.length - 1;
 const palmFront = Math.min(...palmContour.map(point => point[1]));
 const palmBack = Math.max(...palmContour.map(point => point[1]));
-// Same local frame as the skin. The eight-face hull covers the palm through the wrist seam.
+// Same local frame as the skin. The subdivided geodesic hull covers the palm
+// through the wrist seam with matching cardinal extents and full diagonal/knuckle edges.
 export const palmCenter = new T.Vector3(0, 0, (palmFront + palmBack) / 2);
 export const palmHalfExtent = new T.Vector3(.047, .027, (palmBack - palmFront) / 2);
+export function createPalmHullGeometry() {
+  return new T.OctahedronGeometry(1, 1).scale(palmHalfExtent.x, palmHalfExtent.y, palmHalfExtent.z);
+}
 // Each section describes distance, width, then thickness relative to the finger root.
 const fingerSections = [
   [.11, .94, .94], [.31, 1.10, 1.13], [.47, 1.02, 1.07], [.65, .95, 1.01], [.80, .82, .87], [.94, .56, .60],

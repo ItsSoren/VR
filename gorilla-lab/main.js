@@ -24,7 +24,7 @@ import {drawQuickSettings,panelButtonAt} from './vr-settings-panel.js';
 import {createDiagnostics} from './diagnostics.js';
 import {createSphereBenchmark} from './sphere-benchmark.js';
 import {restoreObject,outsideObjectWorld} from './object-lifecycle.js';
-import {calibratedHeight,torsoBend,removeInwardVelocity,bodyProxyOffset,standingEyeHeight,avatarWidth,vrTorsoStretch,bodyProxyRadius,bodyProxyHeight} from './player-pose.js';
+import {calibratedHeight,torsoBend,bodyProxyOffset,standingEyeHeight,avatarWidth,vrTorsoStretch,bodyProxyRadius,bodyProxyHeight,computeFrameStep,vrHeadDrop,sweepHeadSlide} from './player-pose.js';
 
 import * as T from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
@@ -146,6 +146,8 @@ const delta=new T.Vector3(), worldHead=new T.Vector3(), rotated=new T.Vector3(),
 const point=new T.Vector3(), prior=new T.Vector3(), candidate=new T.Vector3(), scratch=new T.Vector3();
 const priorPlayer=new T.Vector3(),appliedMove=new T.Vector3(),previousHead=new T.Vector3(),playerNormal=new T.Vector3();
 const HEAD_RADIUS=.105,bodyCollisionBack=new T.Vector3();
+const frameStep={simDt:.014,inputDt:.014,dt:.014,strokeDt:.014,gap:false};
+const headSweepScratch={start:new T.Vector3(),end:new T.Vector3(),hit:new T.Vector3(),normal:new T.Vector3(),rem:new T.Vector3(),firstNormal:new T.Vector3(),crease:new T.Vector3(),segStart:new T.Vector3(),segEnd:new T.Vector3()};
 let hasPreviousHead=false,grounded=false,jumpBuffer=0;
 
 let launchCount=0,lastLaunch=null;
@@ -655,6 +657,7 @@ function change(key,step){
   else settings[key]=T.MathUtils.clamp(settings[key]+step,1,key==='texturePower'?12:key==='toolMode'?7:10);
   if(key==='size'||key==='arms'){
     locomotion.reset();hasPreviousHead=false;
+    for(const sample of swimSamples)sample.volume=null;
     for(const hand of hands)hand.valid=false;
   }
   if(key==='quality'){settings.auto=false;liveLevel=settings.quality;}
@@ -1997,13 +2000,14 @@ function updateTeleport(frame,space,source,blockers){
   }
   velocity.set(0,0,0);grounded=false;walkingSupport.normal.set(0,0,0);walkingSupport.surface=null;
   locomotion.reset();hasPreviousHead=false;
+  for(const sample of swimSamples)sample.volume=null;
   waterFx.reset();
   for(const hand of hands)waterHandPoints.delete(hand);
   diagnostics.record('vr-teleport',{landing:result.landing.toArray()});
   const hand=hands.find(hand=>hand.side==='left');
   if(hand?.valid)pulseHand(hand,.16,25);
 }
-function character(frame,space,pose,dt,inputDt=dt){
+function character(frame,space,pose,dt,inputDt=dt,strokeDt=dt){
   const inVR=Boolean(pose);
   const blockers=spectator.guestActive?replicaBlockers():objects;
   let leftInput;
@@ -2012,7 +2016,7 @@ function character(frame,space,pose,dt,inputDt=dt){
   if(inVR){
     const p=pose.transform.position;
     standingHeight=calibratedHeight(standingHeight,p.y);
-    drop=T.MathUtils.clamp(standingHeight-targetEye,-.65,1.7)+underSurfaceCrouch;
+    drop=vrHeadDrop(standingHeight,targetEye,p.y,underSurfaceCrouch);
     eye.position.y=-drop;
     head.set(p.x,p.y-drop,p.z);
     let source;
@@ -2029,6 +2033,7 @@ function character(frame,space,pose,dt,inputDt=dt){
       rotated.copy(head).applyAxisAngle(up,yaw);
       rig.position.add(point.sub(rotated));
       locomotion.reset();hasPreviousHead=false;
+      for(const sample of swimSamples)sample.volume=null;
     }
     if(settings.vrTravel===3)updateTeleport(frame,space,leftInput,blockers);
   }else{
@@ -2050,7 +2055,6 @@ function character(frame,space,pose,dt,inputDt=dt){
   if(swimming!==swimmingLast){
     if(!(inVR&&settings.vrTravel===1))locomotion.reset();
     if(swimming){
-      underSurfaceCrouch=0;
       showGameHint(inVR?'Nage en repoussant l’eau avec les mains.':'Nage · Espace pour remonter · Ctrl pour plonger');
     }
   }
@@ -2079,9 +2083,9 @@ function character(frame,space,pose,dt,inputDt=dt){
         const wet=h.valid&&!menu?maps.waterAt(h.target.x,h.target.z,h.target.y):null;
         if(wet){
           swimPoint.copy(h.target).sub(rig.position);
-          if(sample.volume===wet&&inputDt>0&&inputDt<.12){
+          if(sample.volume===wet&&inputDt>0&&inputDt<=TRACKING_GAP_SECONDS){
             swimStroke.copy(sample.point).sub(swimPoint).multiplyScalar(1/inputDt);
-            applySwimStroke(velocity,swimStroke,bodyYaw,h.side,wet.config.propulsion,dt,headForward.y);
+            applySwimStroke(velocity,swimStroke,bodyYaw,h.side,wet.config.propulsion,strokeDt,headForward.y);
           }
           sample.point.copy(swimPoint);
         }
@@ -2093,9 +2097,10 @@ function character(frame,space,pose,dt,inputDt=dt){
         velocity.addScaledVector(stickTarget,volume.config.propulsion*5*dt);
       }
       if(!useGorilla||locomotion.contacts===0){
+        prior.copy(velocity);
         applyWaterMotion(velocity,volume,immersion,dt,gravity);
         velocity.clampLength(0,6+volume.config.propulsion*1.5);
-        delta.copy(velocity).multiplyScalar(dt);
+        delta.addVectors(prior,velocity).multiplyScalar(.5*dt);
       }
     }else{
       for(const sample of swimSamples)sample.volume=null;
@@ -2112,6 +2117,7 @@ function character(frame,space,pose,dt,inputDt=dt){
     for(const hand of hands)updateGroundHaptics(hand,settings.stepHaptics,inputDt,.08+settings.stepHapticStrength*.04,40);
   }else{
     updateTorso(false,inputDt);
+    const prevVy=velocity.y;
     if(!swimming)velocity.y-=gravity*dt;
     const x=Number(keys.has('KeyD'))-Number(keys.has('KeyA')||keys.has('KeyQ'))+flat.movement.x;
     const z=Number(keys.has('KeyS'))-Number(keys.has('KeyW')||keys.has('KeyZ'))+flat.movement.z;
@@ -2140,9 +2146,10 @@ function character(frame,space,pose,dt,inputDt=dt){
       const ascend=swimAscendHeld||mobileGame?.ascending||tapped;
       const descend=keys.has('ControlLeft')||keys.has('ControlRight')||mobileGame?.diving;
       velocity.y+=(Number(Boolean(ascend))-Number(Boolean(descend)))*thrust*1.35*dt+(tapped?.7:0);
+      prior.copy(velocity);
       applyWaterMotion(velocity,volume,immersion,dt,gravity);
       velocity.clampLength(0,6+volume.config.propulsion*1.5);
-      delta.copy(velocity).multiplyScalar(dt);
+      delta.addVectors(prior,velocity).multiplyScalar(.5*dt);
       actions.delete('Space');
     }else{
     const sprint=keys.has('ShiftLeft')||keys.has('ShiftRight');
@@ -2161,6 +2168,12 @@ function character(frame,space,pose,dt,inputDt=dt){
       velocity.y=-(velocity.x*n.x+velocity.z*n.z)/n.y;
     }
     delta.copy(velocity).multiplyScalar(dt);
+    if(takeoff){
+      delta.y-=.5*gravity*dt*dt;
+      velocity.y-=gravity*dt;
+    }else if(!stickToGround){
+      delta.y=(prevVy+velocity.y)*.5*dt;
+    }
     // Bias into the surface along its normal. A vertical bias alone injects
     // a downhill step on every collision correction, even with no input.
     if(stickToGround)delta.addScaledVector(n,-gravity*dt*dt);
@@ -2168,15 +2181,12 @@ function character(frame,space,pose,dt,inputDt=dt){
   }
 
   if(settings.collisions&&hasPreviousHead&&!riddenVehicle){
-    candidate.copy(worldHead).add(delta);
-    const headHit=handContact(previousHead,candidate,HEAD_RADIUS,activeBoxes,point,playerNormal);
-    if(headHit&&scratch.subVectors(candidate,point).dot(playerNormal)<0){
-      delta.copy(point).sub(worldHead);
-      removeInwardVelocity(velocity,playerNormal);
-    }
+    sweepHeadSlide(previousHead,worldHead,delta,velocity,HEAD_RADIUS,activeBoxes,handContact,headSweepScratch);
   }
-  if(settings.collisions&&!riddenVehicle&&(!inVR||settings.vrTravel===2||swimming)&&
-      (swimming?((!inVR&&(swimAscendHeld||mobileGame?.ascending))||velocity.y>.02||immersion<.55||(inVR&&locomotion.contacts>0&&delta.y>.002)):grounded)){
+  const stepAllowed=(!inVR||settings.vrTravel===2||swimming)
+    ?(swimming?((!inVR&&(swimAscendHeld||mobileGame?.ascending))||velocity.y>.02||immersion<.55||(inVR&&locomotion.contacts>0&&delta.y>.002)):grounded)
+    :(locomotion.contacts>0&&delta.y>.002);
+  if(settings.collisions&&!riddenVehicle&&stepAllowed){
     const minFeet=swimming?maps.waterHeight(volume,worldHead.x,worldHead.z)-.48:-Infinity;
     if(tryPlayerStep({position:worldHead,feetY:rig.position.y,headHeight:head.y,movement:delta,boxes:activeBoxes,swimming,minFeet}))
       velocity.y=Math.max(0,velocity.y);
@@ -2207,13 +2217,18 @@ function character(frame,space,pose,dt,inputDt=dt){
       point.set(worldHead.x,rig.position.y+height,worldHead.z);
       if(i<2)point.add(bodyProxyOffset(inVR,bodyCollisionBack,Math.min(.30,Math.max(0,head.y-height)),scratch));
       prior.copy(point);
-      const supported=solve(point,radius,arena.boxes,velocity,0,3+settings.grip,dt,i===0?walkingSupport:null);
+      const proxyDrag=i===0?(inVR&&settings.vrTravel===1&&swimming?0:3+settings.grip):0;
+      const supported=solve(point,radius,arena.boxes,velocity,0,proxyDrag,dt,i===0?walkingSupport:null);
       grounded=grounded||i===0&&supported;
+      let hitObject=false;
       if(settings.objects)for(const object of blockers){
         const heldSupport=!inVR&&i===0&&object.owner===desktopActor&&!object.toolHold&&!!object.spec.supportAxis;
-        if((!object.owner||heldSupport)&&playerObjectContact(point,radius,object,velocity,playerNormal,heldSupport)&&playerNormal.y>.6)grounded=true;
+        if((!object.owner||heldSupport)&&playerObjectContact(point,radius,object,velocity,playerNormal,heldSupport)){
+          hitObject=true;
+          if(playerNormal.y>.6)grounded=true;
+        }
       }
-      solve(point,radius,arena.boxes,velocity,0,3+settings.grip,dt);
+      if(hitObject)solve(point,radius,arena.boxes,velocity,0,0,dt);
       scratch.subVectors(point,prior);
       rig.position.add(scratch);worldHead.add(scratch);
       for(let j=0;j<i;j++)bodyProxies[j].position.add(scratch);
@@ -2231,8 +2246,8 @@ function character(frame,space,pose,dt,inputDt=dt){
   if(inVR&&settings.vrTravel===1){
     // L'impulsion utilise le déplacement réalisé, une fois les collisions du corps résolues.
     let viewOffsetDelta=0;
-    if(!swimming){
-      const bracedUnderSurface=locomotion.hands.some(({hand,normal})=>hand.surface&&normal.y<-.55);
+    if(!swimming||underSurfaceCrouch>0){
+      const bracedUnderSurface=!swimming&&locomotion.hands.some(({hand,normal})=>hand.surface&&normal.y<-.55);
       const previousCrouch=underSurfaceCrouch;
       let nextCrouch=updateUnderSurfaceCrouch(previousCrouch,locomotion.planned.y,appliedMove.y,bracedUnderSurface,head.y,inputDt);
       if(settings.collisions&&nextCrouch<previousCrouch){
@@ -2546,6 +2561,7 @@ function positionAtArrival(arrival,headAngle){
   velocity.set(0,0,0);grounded=false;jumpBuffer=0;
   walkingSupport.normal.set(0,0,0);walkingSupport.surface=null;
   locomotion.reset();hasPreviousHead=false;waterFx.reset();cancelTeleport();
+  for(const sample of swimSamples)sample.volume=null;
   for(const hand of hands)waterHandPoints.delete(hand);
 }
 function requireClearArrival(arrival){
@@ -2676,19 +2692,20 @@ function runGameFrame(time,frame){
   if(startingMap||arena.skyLoading&&gameCanvas.dataset.loading==='true')return;
   gameCanvas.removeAttribute('data-loading');
   maps.updateWater(time/1000);
-  const inputDt=Math.max(.0001,Math.min(.035,actual));
   // Ralentir la simulation locale sans changer la cadence WebXR, audio ou réseau.
   const speed=!spectator.role?debugSpeeds[settings.debugSpeed-1]:1;
-  const dt=inputDt*speed;
+  const {simDt,inputDt,dt,strokeDt,gap}=computeFrameStep(actual,speed,TRACKING_GAP_SECONDS,frameStep);
   const inVR=renderer.xr.isPresenting;
   const space=renderer.xr.getReferenceSpace(), pose=frame&&space&&frame.getViewerPose(space);
   if(!inVR&&screenSizeDirty)resize();
   if(inVR&&pose&&vrStartup&&vrStartup.firstTrackedFrameMs===undefined){
     vrStartup.firstTrackedFrameMs=performance.now()-vrStartup.started;
   }
-  if(inVR&&(!pose||actual>TRACKING_GAP_SECONDS)){
+  if(inVR&&(!pose||gap)){
     locomotion.reset();
     hasPreviousHead=false;
+    for(const sample of swimSamples)sample.volume=null;
+    for(const hand of hands)waterHandPoints.delete(hand);
     if(!pose){cancelTeleport();return;}
   }
   const guestActive=spectator.guestActive;
@@ -2754,14 +2771,14 @@ function runGameFrame(time,frame){
   if(!inVR&&spectator.role==='pc'){
     monkey.visible=false;
     for(const h of hands)h.mesh.visible=false;
-  }else character(frame,space,pose,dt,inputDt);
+  }else character(frame,space,pose,dt,inputDt,strokeDt);
   const spectating=!inVR&&spectator.role==='pc';
   mapAudio.setAssets(maps.soundAssets);
   mapAudio.setZones(maps.soundZones);
   if(spectating)camera.getWorldPosition(lightView);
   camera.getWorldDirection(lightGaze);
   maps.updateLights(spectating?lightView:worldHead,lightGaze);
-  mapAudio.update(inputDt,spectating?lightView:worldHead,spectating?yaw:bodyYaw,settings.ambienceAudio?settings.ambienceVolume/10:0);
+  mapAudio.update(simDt,spectating?lightView:worldHead,spectating?yaw:bodyYaw,settings.ambienceAudio?settings.ambienceVolume/10:0);
   const ownsReactionDoors=!spectator.role||spectator.role==='vr';
   if(!spectating)for(const event of maps.checkTriggers(worldHead,ownsReactionDoors)){
     notifyMapTrigger(event);
@@ -2825,7 +2842,7 @@ function runGameFrame(time,frame){
       contactWater(body,x,y-body.radius,z,body.velocity.length(),seconds);
     }
   }
-  waterFx.update(inputDt);
+  waterFx.update(simDt);
   if(inVR)for(const hand of hands){
     const active=!menu&&!settings.mapEdit&&spectator.role!=='pc';
     const event=maps.touchReaction(hand,ownsReactionDoors,active&&hand.valid&&!hand.held&&!hand.remoteHeld);
@@ -2894,9 +2911,9 @@ function runGameFrame(time,frame){
   if(authority&&activeEntityDefinitions?.length){
     localCreaturePlayer.yaw=bodyYaw;localCreaturePlayer.x=worldHead.x;localCreaturePlayer.y=worldHead.y;localCreaturePlayer.z=worldHead.z;
     const players=spectator.role==='vr'?[localCreaturePlayer,...spectator.entityPlayers()]:[localCreaturePlayer];
-    if(spectator.role||!menu)creatureSimulation.update(inputDt,players,arena.boxes);
+    if(spectator.role||!menu)creatureSimulation.update(simDt,players,arena.boxes);
   }
-  spectator.update({inVR,time,dt:inputDt,position:worldHead,yaw:spectating?yaw:bodyYaw,pitch,camera,rig,keys,actions,flat,avatar:captureNetworkAvatar,
+  spectator.update({inVR,time,dt:simDt,position:worldHead,yaw:spectating?yaw:bodyYaw,pitch,camera,rig,keys,actions,flat,avatar:captureNetworkAvatar,
     bodies:settings.objects?objects:noBodies,entities:authority&&activeEntityDefinitions?.length?creatureSimulation.poses:null});
   if(spectator.guestActive){
     if(inVR)for(const hand of hands)if(hand.valid)predictRemoteGrip(hand,hand.mesh.position,hand.mesh.quaternion);
@@ -2946,10 +2963,10 @@ function runGameFrame(time,frame){
       if(body.spec.id==='phone')phoneUI.refresh(body.mesh,body.itemState!==1);
     }
   }
-  heldItems.update(inputDt,arena.boxes,beamObjectBoxes);
+  heldItems.update(simDt,arena.boxes,beamObjectBoxes);
   if(activeEntityDefinitions?.length){
     const poses=authority?creatureSimulation.poses:spectator.entityPoses();
-    entityVisuals.draw(poses,inputDt,arena.boxes,beamObjectBoxes);
+    entityVisuals.draw(poses,simDt,arena.boxes,beamObjectBoxes);
     larryAudio.update(poses,activeEntityDefinitions,time);
   }
   actions.clear();

@@ -41,3 +41,82 @@ export function bodyProxyHeight(index,headHeight,inVR){
   if(index===0)return bodyProxyRadius(0,inVR);
   return inVR?Math.max(.135,headHeight-.24):Math.max(.26,headHeight*.57);
 }
+
+// Separate clamped simulation step from true controller sample duration (up to trackingGap).
+export function computeFrameStep(actual,speed=1,trackingGap=.12,out={}){
+  const raw=Number.isFinite(actual)&&actual>0?actual:.014;
+  const simDt=Math.max(.001,Math.min(.035,raw));
+  const inputDt=Math.max(.001,Math.min(trackingGap,raw));
+  out.simDt=simDt;
+  out.inputDt=inputDt;
+  out.dt=simDt*speed;
+  out.strokeDt=inputDt*speed;
+  out.gap=raw>trackingGap;
+  return out;
+}
+
+// Keep virtual eye height above the floor proxy even during a deep physical squat.
+export function vrHeadDrop(standingHeight,targetEye,physicalHeadY,underSurfaceCrouch=0,minEyeHeight=.22){
+  const base=Math.max(-.65,Math.min(1.7,standingHeight-targetEye))+underSurfaceCrouch;
+  if(!Number.isFinite(physicalHeadY))return base;
+  return Math.max(-.65,Math.min(base,physicalHeadY-minEyeHeight));
+}
+
+function segmentedContact(from,to,radius,boxes,contactFn,outHit,outNormal,segStart,segEnd){
+  const dist=from.distanceTo(to);
+  const segments=Math.min(8,Math.max(1,Math.ceil(dist/1.0)));
+  if(segments===1)return contactFn(from,to,radius,boxes,outHit,outNormal);
+  segStart.copy(from);
+  for(let i=1;i<=segments;i++){
+    segEnd.copy(from).lerp(to,i/segments);
+    const hit=contactFn(segStart,segEnd,radius,boxes,outHit,outNormal);
+    if(hit)return hit;
+    segStart.copy(segEnd);
+  }
+  return null;
+}
+
+// Swept head collision with tangential sliding and 2-plane corner safety:
+// prevents clipping through walls on lag spikes without blocking upward pulls onto ledges.
+export function sweepHeadSlide(previousHead,worldHead,delta,velocity,headRadius,boxes,contactFn,scratch){
+  const {start,end,hit,normal,rem,firstNormal,crease}=scratch;
+  const segStart=scratch.segStart??(scratch.segStart=start.clone());
+  const segEnd=scratch.segEnd??(scratch.segEnd=end.clone());
+  end.copy(worldHead).add(delta);
+  const first=segmentedContact(previousHead,end,headRadius,boxes,contactFn,hit,normal,segStart,segEnd);
+  if(!first)return false;
+  rem.subVectors(end,hit);
+  const inward=rem.dot(normal);
+  if(inward>=0)return false;
+  removeInwardVelocity(velocity,normal);
+  firstNormal.copy(normal);
+  start.copy(hit);
+  end.addScaledVector(normal,-inward);
+  if(start.distanceToSquared(end)>1e-10){
+    const second=segmentedContact(start,end,headRadius,boxes,contactFn,hit,normal,segStart,segEnd);
+    if(second){
+      rem.subVectors(end,hit);
+      const inward2=rem.dot(normal);
+      if(inward2<0){
+        removeInwardVelocity(velocity,normal);
+        if(Math.abs(firstNormal.dot(normal))>.99){
+          end.copy(hit);
+        }else{
+          crease.crossVectors(firstNormal,normal).normalize();
+          const along=rem.dot(crease);
+          start.copy(hit);
+          end.copy(hit).addScaledVector(crease,along);
+          if(start.distanceToSquared(end)>1e-10){
+            const third=segmentedContact(start,end,headRadius,boxes,contactFn,hit,normal,segStart,segEnd);
+            if(third){
+              removeInwardVelocity(velocity,normal);
+              end.copy(hit);
+            }
+          }
+        }
+      }
+    }
+  }
+  delta.copy(end).sub(worldHead);
+  return true;
+}
