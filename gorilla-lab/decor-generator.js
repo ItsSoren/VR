@@ -9,7 +9,7 @@ export const generatorGroupLimit=24;
 function normalizeAsset(asset){
   if(!asset||typeof asset!=='object'||Array.isArray(asset))return null;
   const keys=['name','w','h','d','yaw','pitch','roll','primitive','material','color','grip','gravity','bounce','solid',
-    'texture','normalMap','normalStrength','uvScale','uvRotation','uvOffsetX','uvOffsetY',
+    'texture','normalMap','normalStrength','uvScale','uvRotation','uvOffsetX','uvOffsetY','worldUv','water',
     'model','modelTextureScale','lamp','surfaceMaterial','surfaceSound'];
   const piece=Object.fromEntries(keys.filter(key=>Object.hasOwn(asset,key)).map(key=>[key,asset[key]]));
   piece.name=name(piece.name,'Module');
@@ -107,6 +107,14 @@ export const generatorPresets=[
     {role:'wall',asset:wall,weight:1},{role:'floor',asset:floor,weight:1},{role:'light',asset:light,weight:1},
     moduleRule({name:'Caisse',w:.65,h:.65,d:.65,material:5,color:'#a88860'},2,[0,90]),
     moduleRule({name:'Colonne',w:.4,h:2,d:.4,material:9,color:'#d2b88e'}),
+  ]}),
+  normalizeGeneratorRecipe({name:'Poolrooms — Labyrinthe d’arches',layout:'maze',spacing:9,gap:1.6,density:.38,lights:2,rules:[
+    {role:'wall',asset:{name:'Cloison carrelée',primitive:'arch',w:1,h:5.4,d:.9,material:8,color:'#e6efef',solid:true,uvScale:.35,worldUv:true},weight:3},
+    {role:'wall',asset:{name:'Mur carrelé',primitive:'box',w:1,h:5.4,d:.9,material:8,color:'#e9f1f1',solid:true,uvScale:.35,worldUv:true},weight:1},
+    {role:'floor',asset:{name:'Fond carrelé',primitive:'box',w:1,h:.45,d:1,material:8,color:'#b7d5d6',solid:true,uvScale:.35,worldUv:true},weight:1},
+    {role:'light',asset:{name:'Dalle froide',primitive:'box',w:1.3,h:.08,d:1.6,material:8,color:'#eef9ff',solid:false,lamp:{color:'#eef9ff',power:12,range:14}},weight:1},
+    moduleRule({name:'Colonne carrelée',primitive:'cylinder',w:1.0,h:5.4,d:1.0,material:8,color:'#eaf2f1',uvScale:.35,worldUv:true},2,[0]),
+    moduleRule({name:'Îlot carrelé',primitive:'box',w:2.7,h:1.8,d:2.7,material:8,color:'#f0f5f4',uvScale:.35,worldUv:true},1,[0,90]),
   ]}),
 ];
 

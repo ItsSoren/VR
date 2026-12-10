@@ -40,12 +40,12 @@ test('planar capture excludes sky and sun, preserves clear state and rate budget
  const surface={mesh,volume:{piece:{x:0,z:0,w:10,d:10},config:{reflection:.9},top:0,cos:1,sin:0}};
  const reflect=createWaterReflection(renderer,scene,null);
  reflect([surface],camera.position,camera,0,true,7);assert.equal(passes,1);
- reflect([surface],camera.position,camera,17,true,7);assert.equal(passes,1);
- const stationaryMix=mesh.material.uniforms.sceneReflectionMix.value;assert.ok(stationaryMix>.9);
- camera.position.x+=1;camera.updateMatrixWorld();
- reflect([surface],camera.position,camera,34,true,7);assert.equal(passes,1);assert.equal(mesh.material.uniforms.sceneReflectionMix.value,0);
- reflect([surface],camera.position,camera,201,true,7);assert.equal(passes,2);assert.ok(mesh.material.uniforms.sceneReflectionMix.value>.9);
- reflect([surface],camera.position,camera,220,false,7);assert.equal(mesh.material.uniforms.sceneReflection.value,null);
+ reflect([surface],camera.position,camera,8,true,7);assert.equal(passes,1);
+ const stationaryMix=mesh.material.uniforms.sceneReflectionMix.value;assert.ok(stationaryMix>.88);
+ camera.position.x+=1.5;camera.updateMatrixWorld();
+ reflect([surface],camera.position,camera,14,true,7);assert.equal(passes,1);assert.equal(mesh.material.uniforms.sceneReflectionMix.value,0);
+ reflect([surface],camera.position,camera,40,true,7);assert.equal(passes,2);assert.ok(mesh.material.uniforms.sceneReflectionMix.value>.9);
+ reflect([surface],camera.position,camera,60,false,7);assert.equal(mesh.material.uniforms.sceneReflection.value,null);
  assert.equal(scene.background,sky);assert.equal(sun.visible,true);assert.equal(clear.getHexString(),'abcdef');assert.equal(alpha,1);assert.equal(target,null);
 });
 

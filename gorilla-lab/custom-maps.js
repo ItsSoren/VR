@@ -15,7 +15,7 @@ import {clearLocalMap,writeLocalMap} from './map-storage.js';
 import * as T from 'three';
 import {createMapLights,mapLampMaterial} from './map-lights.js';
 import {shouldKeepArenaAsset} from './arena-map-pieces.js';
-import {tiledBox,transformUVs,decorPrimitiveGeometry,rampGeometry} from './texture-geometry.js';
+import {tiledBox,transformUVs,applyWorldUVs,decorPrimitiveGeometry,rampGeometry,archGeometry,archBoxSpecs} from './texture-geometry.js';
 import {terrainGeometry,updateTerrainGeometry,reducedTerrainGeometry,applyTerrainProjection,terrainCollider,terrainVegetation,terrainInstanceBoxes,disposeVegetation,sculptTerrain,normalizeTerrain,resizeTerrain} from './terrain-edit.js';
 import {applyMechanism} from './model-hinge.js';
 import {boxCollider,colliderFor} from './physics.js';
@@ -50,12 +50,15 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
   function inform(message){status=message;statusNode.textContent=message;}
   function memo(){if(history.length>=20)history.shift();history.push(JSON.stringify(map));}
   function card(model){
-    const base=arena.mapMaterial(model.material,model.normalMap?Math.max(4,getLevel()):getLevel());
-    if(!model.texture&&!model.normalMap&&model.color==='#ffffff')return {material:base,custom:false};
-    const material=base.clone();
+    const base=arena.mapMaterial(model.material,model.normalMap||model.surfaceMaterial?Math.max(4,getLevel()):getLevel());
+    if(!model.texture&&!model.normalMap&&!model.surfaceMaterial&&model.color==='#ffffff')return {material:base,custom:false};
+    const material=model.surfaceMaterial?new T.MeshPhysicalMaterial({
+      map:map?.arenaBase&&!model.texture?base.map:null,
+    }):base.clone();
     material.onBeforeCompile=base.onBeforeCompile;
     material.customProgramCacheKey=base.customProgramCacheKey;
-    material.color.multiply(new T.Color(model.color));
+    if(model.surfaceMaterial)applySurfaceMaterial(material,model.surfaceMaterial);
+    else material.color.multiply(new T.Color(model.color));
     return {material,custom:true,ownTexture:model.texture?textures.acquire(model.texture,material):null};
   }
   function removeRow(row){
@@ -453,9 +456,10 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
       applyTerrainProjection(material,piece);
     }
     const excavation=piece.excavation?createExcavation(piece):null;
-    const geometry=excavation?.geometry??(piece.terrain?terrainGeometry(piece):piece.primitive==='ramp'?rampGeometry(piece.w,piece.h,piece.d):piece.primitive&&piece.primitive!=='box'
-      ?decorPrimitiveGeometry(piece.primitive).scale(piece.w,piece.h,piece.d)
+    const geometry=excavation?.geometry??(piece.terrain?terrainGeometry(piece):piece.primitive==='ramp'?rampGeometry(piece.w,piece.h,piece.d):piece.primitive==='arch'?archGeometry(piece.w,piece.h,piece.d):piece.primitive&&piece.primitive!=='box'
+      ?decorPrimitiveGeometry(piece.primitive,piece.w,piece.h,piece.d).scale(piece.w,piece.h,piece.d)
       :tiledBox(piece.w,piece.h,piece.d));
+    if(!excavation&&!piece.terrain&&piece.worldUv)applyWorldUVs(geometry,piece);
     const mesh=new T.Mesh(excavation?geometry:transformUVs(geometry,piece),material);
     mesh.position.set(piece.x,piece.y,piece.z);
     mesh.rotation.set(T.MathUtils.degToRad(piece.pitch),T.MathUtils.degToRad(piece.yaw),T.MathUtils.degToRad(piece.roll??0),'YXZ');
@@ -465,6 +469,15 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     if(piece.sceneryId==='lab-mirror')mesh.userData.mirrorSize={w:piece.w,h:piece.h,d:piece.d};
     group.add(mesh);
     if(excavation)return {mesh,colliders:excavation.colliders,excavation,custom,ownTexture,ownNormal};
+    if(piece.primitive==='arch'){
+      const colliders=archBoxSpecs(piece.w,piece.h,piece.d).map(part=>{
+        const partHalf=new T.Vector3(part.w/2,part.h/2,part.d/2);
+        const center=new T.Vector3(part.x,part.y,part.z).applyQuaternion(mesh.quaternion).add(mesh.position);
+        return {mesh,position:center,quaternion:mesh.quaternion.clone(),half:partHalf,min:partHalf.clone().negate(),
+          shape:boxCollider(partHalf),friction:piece.grip,gravity:piece.gravity,bounce:piece.bounce,zone:true,type:piece.material};
+      });
+      return {mesh,colliders,custom,ownTexture,ownNormal};
+    }
     const half=new T.Vector3(piece.w/2,piece.h/2,piece.d/2);
     const collider={mesh,position:mesh.position,quaternion:mesh.quaternion,half,min:half.clone().negate(),
       convex:piece.primitive==='ramp',shape:piece.primitive==='ramp'?colliderFor(geometry):boxCollider(half),friction:piece.grip,gravity:piece.gravity,bounce:piece.bounce,zone:true,type:piece.material};

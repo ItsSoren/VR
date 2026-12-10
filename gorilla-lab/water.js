@@ -219,7 +219,7 @@ export function makeWaterMesh(piece,textures){
       waveMeters:{value:amplitude},foam:{value:w.foam},foamThreshold:{value:w.foamThreshold},rippleStrength:{value:w.rippleStrength},rippleScale:{value:w.rippleScale},reflectionTint:{value:new T.Color(w.reflectionColor??'#688b9e')},roughness:{value:w.roughness??.35},
       ceiling:{value:Number(w.ceiling)},
       sunDirection:{value:new T.Vector3(.42,.85,.25).normalize()},sunTint:{value:new T.Color(1,1,1)},sunPower:{value:2},envRotation:{value:new T.Vector2(1,0)},environmentWeight:{value:1},localEnvironment:{value:0},waterEnvironment:{value:null},reflectionAtlas:{value:new T.Vector3(1,1,4)},useEnvironment:{value:0},
-      sceneReflection:{value:null},sceneReflectionMatrix:{value:new T.Matrix4()},sceneReflectionMix:{value:0},
+      sceneReflection:{value:null},sceneReflectionMatrix:{value:new T.Matrix4()},sceneReflectionMix:{value:0},sceneReflectionBlur:{value:.7},
     },
     vertexShader:`
       #include <fog_pars_vertex>
@@ -268,7 +268,7 @@ export function makeWaterMesh(piece,textures){
       uniform vec2 envRotation;
       uniform sampler2D sceneReflection;
       uniform mat4 sceneReflectionMatrix;
-      uniform float sceneReflectionMix;
+      uniform float sceneReflectionMix, sceneReflectionBlur;
       #define ENVMAP_TYPE_CUBE_UV
       #define CUBEUV_TEXEL_WIDTH reflectionAtlas.x
       #define CUBEUV_TEXEL_HEIGHT reflectionAtlas.y
@@ -335,11 +335,20 @@ export function makeWaterMesh(piece,textures){
         if(gl_FrontFacing&&sceneReflectionMix>0.){
           vec4 projected=sceneReflectionMatrix*vec4(worldPoint.x,surfaceLevel,worldPoint.z,1.);
           if(projected.w>0.){
-            vec2 uv=projected.xy/projected.w+opticalSlope*.013+vec2(ripples,swell)*amount*.0025;
+            vec2 uv=projected.xy/projected.w+opticalSlope*.016+vec2(ripples,swell)*amount*.003;
             vec2 interior=smoothstep(vec2(.015),vec2(.09),uv)*(1.-smoothstep(vec2(.91),vec2(.985),uv));
-            // One planar lookup; rough surfaces blend towards the already
-            // prefiltered environment instead of sampling three planar texels.
-            vec4 localReflected=texture2D(sceneReflection,uv);
+            // 9-tap circular Gaussian blur scaled by reflection quality and roughness.
+            // Rough surfaces also blend toward the prefiltered environment map.
+            vec2 blur=vec2(.0042,.0064)*sceneReflectionBlur*(1.+roughness*1.4);
+            vec4 localReflected=(texture2D(sceneReflection,uv)*4.
+              +(texture2D(sceneReflection,uv+vec2(blur.x,0.))
+               +texture2D(sceneReflection,uv-vec2(blur.x,0.))
+               +texture2D(sceneReflection,uv+vec2(0.,blur.y))
+               +texture2D(sceneReflection,uv-vec2(0.,blur.y)))*2.
+              +texture2D(sceneReflection,uv+vec2(blur.x,blur.y))
+              +texture2D(sceneReflection,uv+vec2(-blur.x,blur.y))
+              +texture2D(sceneReflection,uv+vec2(blur.x,-blur.y))
+              +texture2D(sceneReflection,uv+vec2(-blur.x,-blur.y)))/16.;
             // Sky and sun remain per-frame analytic reflections; the planar target contains only geometry.
             reflected=mix(reflected,localReflected.rgb/max(localReflected.a,.001),
               localReflected.a*sceneReflectionMix*interior.x*interior.y*(1.-roughness*.58));
@@ -362,15 +371,19 @@ export function makeWaterMesh(piece,textures){
           vec2 across=vec2(-heading.y,heading.x);
           vec2 foamPoint=vec2(dot(surfacePoint,heading),dot(surfacePoint,across))/max(.35,wavelength);
           foamPoint+=vec2(-t*pace*.18,t*pace*.025);
-          float foamPatch=waterNoise(foamPoint*vec2(2.0,.83)+vec2(17.3,5.1));
-          float crestLevel=swell+(foamPatch-.5)*.12;
-          float crestAA=max(.025,fwidth(crestLevel));
-          float crest=smoothstep(foamThreshold+.04-crestAA,foamThreshold+.24+crestAA,crestLevel);
-          float strand=waterNoise(foamPoint*vec2(25.,4.8)+driftField*.45);
-          float strandAA=min(.20,fwidth(strand));
-          float lace=1.-smoothstep(.06,.24+strandAA,abs(strand-.50));
-          float breakup=smoothstep(.42,.72,foamPatch);
-          float mask=foam*crest*breakup*mix(.17,.86,lace)*smoothstep(.025,.18,waveMeters)
+          vec2 warp=vec2(waterNoise(foamPoint*vec2(1.4,.9)+vec2(4.2,9.7)),waterNoise(foamPoint*vec2(.9,1.7)+vec2(13.1,2.8)))-.5;
+          vec2 warped=foamPoint+warp*.42;
+          float foamPatch=waterNoise(warped*vec2(2.3,.95)+vec2(17.3,5.1));
+          float foamDetail=waterNoise(warped*vec2(6.8,2.9)+vec2(3.7,11.4));
+          float crestLevel=swell+(foamPatch-.5)*.14+(foamDetail-.5)*.06;
+          float crestAA=clamp(fwidth(crestLevel),.022,.16);
+          float crest=smoothstep(foamThreshold+.05-crestAA,foamThreshold+.26+crestAA,crestLevel);
+          float strand=waterNoise(warped*vec2(24.,5.4)+driftField*.45);
+          float strandAA=min(.18,fwidth(strand));
+          float lace=1.-smoothstep(.04,.18+strandAA,abs(strand-.50));
+          float wisps=smoothstep(.38,.78,foamDetail);
+          float breakup=smoothstep(.40,.72,foamPatch)*mix(.35,1.,wisps);
+          float mask=foam*crest*breakup*lace*smoothstep(.025,.18,waveMeters)
             *(1.-smoothstep(30.,100.,distance(cameraPosition,worldPoint)));
           result=mix(result,vec3(.80,.88,.88),mask);
           surfaceAlpha=mix(surfaceAlpha,1.,mask);
@@ -396,7 +409,7 @@ export function makeWaterMesh(piece,textures){
   }
   mesh.onBeforeRender=(renderer,scene)=>{
     const probe=mesh.userData.bakedReflection;
-    const local=Boolean(probe&&(renderer.xr.isPresenting||uniforms.sceneReflectionMix.value<.01));
+    const local=Boolean(probe&&(renderer.xr?.isPresenting||uniforms.sceneReflectionMix.value<.01));
     const environment=local?probe:scene.environment;
     const sun=scene.userData.labSun;
     if(sun){uniforms.sunDirection.value.copy(sun.direction);uniforms.sunTint.value.copy(sun.color);uniforms.sunPower.value=sun.power;}
@@ -406,6 +419,7 @@ export function makeWaterMesh(piece,textures){
     const image=environment?.image;
     const usable=environment?.mapping===T.CubeUVReflectionMapping&&image?.width>0&&image.height>=64;
     uniforms.useEnvironment.value=Number(Boolean(usable));
+    if(!usable)uniforms.waterEnvironment.value=null;
     if(usable){
       uniforms.waterEnvironment.value=environment;
       uniforms.reflectionAtlas.value.set(1/image.width,1/image.height,Math.log2(image.height/4));
@@ -459,7 +473,7 @@ export function createWaterVision(){
     const first=veil.parent!==scene;
     if(first)scene.add(veil);
     uniforms.wetAmount.value=0;
-    if(!volume){if(first)veil.visible=true;return restore;}
+    if(!volume){if(first)veil.visible=false;return restore;}
     const strength=T.MathUtils.smoothstep(Math.max(0,depth),0,.45);
     const {filter,clarity}=volume.config;
     uniforms.waterTint.value.set(filter);
@@ -474,9 +488,10 @@ export function createWaterVision(){
     // finite surface edges cannot reveal an unrelated terrestrial panorama.
     marineColor.copy(priorFog?.color??uniforms.waterTint.value)
       .lerp(uniforms.waterTint.value,T.MathUtils.smoothstep(Math.max(0,depth),0,.18));
-    const waterFar=Math.max(.2,clarity*.65);
+    const safeClarity=Math.max(.25,Number.isFinite(clarity)?clarity:16);
+    const waterFar=Math.max(.2,safeClarity*.65);
     if(priorFog?.isFogExp2){
-      marineExpFog.color.copy(marineColor);marineExpFog.density=1.65/clarity;
+      marineExpFog.color.copy(marineColor);marineExpFog.density=1.65/safeClarity;
       scene.fog=marineExpFog;
     }else{
       marineFog.color.copy(marineColor);marineFog.near=Math.min(.4,waterFar*.2);marineFog.far=waterFar;

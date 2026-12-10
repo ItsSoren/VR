@@ -26,7 +26,7 @@ import {addLabFixtures} from './fixtures.js';
 import {createArenaObjectSpecs,forEachStartupObject} from './arena-objects.js';
 import {labMirror,labProbe} from './lab-layout.js';
 import {defaultMirrorPiece,shouldKeepArenaAsset} from './arena-map-pieces.js';
-import {tiledBox,transformUVs,decorPrimitiveGeometry,rampGeometry} from './texture-geometry.js';
+import {tiledBox,transformUVs,applyWorldUVs,decorPrimitiveGeometry,rampGeometry,archGeometry} from './texture-geometry.js';
 import {readModelPack,modelStorageKey,normalizeModelPack,createModelUnitGeometry,createModelMaterial,modelCollisionZones,modelCollisionGeometry,modelStaticCollisionGeometries,disposeModelMaterial,modelPhysics,modelDimensions,modelBounds} from './model-pack.js';
 import {createBuiltinModelTemplates,spawnAssetIds} from './model-assets.js';
 import {normalizeTerrain,normalizeTerrainRule,maxTerrainRules,maxTerrainDensity,maxTerrainPropSize,maxTerrainRuleColors,maxTerrainSizeVariation,terrainQuarterYaw,terrainSeam,stitchTerrain,resizeTerrain,sculptTerrain,terrainGeometry,updateTerrainGeometry,applyTerrainProjection,terrainVegetation,disposeVegetation} from './terrain-edit.js';
@@ -140,10 +140,10 @@ function presetPiece(){
     platform:['Plateforme',7,.4,5],fence:['Barrière',4,1.3,.18],
     stair:['Marche',1.7,.25,.8],tiny:['Petit décor',.35,.35,.35],
     sphere:['Sphère',1,1,1],cylinder:['Cylindre',1,2,1],cone:['Cône',1.6,2,1.6],
-    torus:['Anneau',2,.65,2],capsule:['Capsule',1,2,1]
+    torus:['Anneau',2,.65,2],capsule:['Capsule',1,2,1],arch:['Arche',4,4.5,.9]
   };
   const [name,w,h,d]=presets[$('shape-preset').value]??presets.slab;
-  return makePiece({name,w,h,d,y:h/2,primitive:['sphere','cylinder','cone','torus','capsule'].includes($('shape-preset').value)?$('shape-preset').value:'box'});
+  return makePiece({name,w,h,d,y:h/2,primitive:['sphere','cylinder','cone','torus','capsule','arch'].includes($('shape-preset').value)?$('shape-preset').value:'box'});
 }
 const editorViews=$('editor-views');
 function applyLayout(){
@@ -714,6 +714,7 @@ function alignTranslation(piece,raw,axes,free){
 }
 const sharedBox = new T.BoxGeometry(1, 1, 1);
 const sharedRamp = rampGeometry();
+const sharedArch = archGeometry();
 const mapTextures=createMapTextureCache({onReady:queueRender});
 const spawnOffset=.025;
 const spawnRadius=.36;
@@ -1312,8 +1313,10 @@ function rebuildScene() {
     const geometry=piece.terrain?terrainGeometry(piece):
       piece.excavation?.profile==='gallery'?createExcavation(piece).geometry.scale(1/piece.w,1/piece.h,1/piece.d):
       piece.primitive==='ramp'?rampGeometry(piece.w,piece.h,piece.d).scale(1/piece.w,1/piece.h,1/piece.d):
-      piece.primitive&&piece.primitive!=='box'?decorPrimitiveGeometry(piece.primitive):
-      (piece.texture||piece.normalMap||map.arenaBase)?tiledBox(piece.w,piece.h,piece.d).scale(1/piece.w,1/piece.h,1/piece.d):sharedBox;
+      piece.primitive==='arch'?archGeometry(piece.w,piece.h,piece.d).scale(1/piece.w,1/piece.h,1/piece.d):
+      piece.primitive&&piece.primitive!=='box'?decorPrimitiveGeometry(piece.primitive,piece.w,piece.h,piece.d):
+      (piece.texture||piece.normalMap||piece.worldUv||map.arenaBase)?tiledBox(piece.w,piece.h,piece.d).scale(1/piece.w,1/piece.h,1/piece.d):sharedBox;
+    if(geometry!==sharedBox&&!piece.terrain&&!piece.excavation&&piece.worldUv){geometry.scale(piece.w,piece.h,piece.d);applyWorldUVs(geometry,piece);geometry.scale(1/piece.w,1/piece.h,1/piece.d);}
     if(geometry!==sharedBox)transformUVs(geometry,piece);
     const mesh = new T.Mesh(geometry, material);
     mesh.userData.textureEntry=textureEntry;mesh.userData.normalEntry=normalEntry;
@@ -1530,6 +1533,7 @@ function updateInspector() {
   const terrain=piece?.terrain;
   $('terrain-grassTexture-paint').disabled = !terrain;
   for(const key of uvFields){const input=$('p-'+key);input.disabled=!piece||Boolean(piece?.model);input.value=piece?.[key]??(key==='uvScale'?1:0);}
+  $('p-worldUv').disabled=!piece||Boolean(piece?.model)||Boolean(terrain);$('p-worldUv').checked=Boolean(piece?.worldUv);
   $('uv-reset').disabled=!piece||Boolean(piece?.model);
   $('terrain-controls').hidden=$('terrain-props').hidden=$('terrain-texture-density-fields').hidden=!terrain;
   $('texture-scale-label').hidden=Boolean(terrain);
@@ -2100,7 +2104,7 @@ function showGhost(preview) {
   ghostBox.visible = Boolean(ghost && tool !== 'spawn');
   if(ghostMarker.visible)ghostMarker.position.set(ghost.x,ghost.y+spawnOffset,ghost.z);
   if (ghostBox.visible) {
-    ghostBox.geometry=ghost.primitive==='ramp'?sharedRamp:sharedBox;
+    ghostBox.geometry=ghost.primitive==='ramp'?sharedRamp:ghost.primitive==='arch'?sharedArch:sharedBox;
     placeMesh(ghostBox,ghost);
   }
   paintPlan();
@@ -2488,9 +2492,10 @@ for(const key of uvFields){
     map=parseMap(map);sync();
   });
 }
+$('p-worldUv').addEventListener('change',event=>{const piece=current();if(!piece||piece.model||piece.terrain)return;remember();if(event.target.checked)piece.worldUv=true;else delete piece.worldUv;map=parseMap(map);sync();});
 $('uv-reset').onclick=()=>{
   const piece=current();if(!piece||piece.model)return;
-  remember();Object.assign(piece,{uvScale:1,uvRotation:0,uvOffsetX:0,uvOffsetY:0});
+  remember();Object.assign(piece,{uvScale:1,uvRotation:0,uvOffsetX:0,uvOffsetY:0});delete piece.worldUv;
   map=parseMap(map);sync();
 };
 const modelPropertyFields={
@@ -3086,7 +3091,7 @@ function refreshDiagnostics(){
           const wire=new T.Mesh(geometry,new T.MeshBasicMaterial({color:'#fa9945',wireframe:true,transparent:true,opacity:.95}));
           wire.position.copy(mesh.position);wire.rotation.copy(mesh.rotation);diagnosticBoxes.add(wire);
         }
-      }else if(piece?.primitive==='ramp'){
+      }else if(piece?.primitive==='ramp'||piece?.primitive==='arch'){
         const wire=new T.LineSegments(new T.WireframeGeometry(mesh.geometry),new T.LineBasicMaterial({color:'#fa9945'}));
         wire.position.copy(mesh.position);
         wire.quaternion.copy(mesh.quaternion);
@@ -3141,8 +3146,10 @@ if(exercise==='validation')map=parseMap(createValidationCourse());
 if(exercise==='lunar')map=parseMap(createLunarCourse());
 if(entityDemo)map=parseMap(entityExercise());
 try {
+  let loadedFromGame=false;
   if(editorParams.get('project')==='1')await worldEditor.restore(editorParams.get('card'));
-  const draft = worldEditor.active?null:await readLocalMap(draftKey);
+  else if(editorParams.get('fromGame')==='1'){const raw=await readLocalMap('gorilla-lab-editor-from-game');if(raw){map=parseMap(raw);loadedFromGame=true;}}
+  const draft = worldEditor.active||loadedFromGame?null:await readLocalMap(draftKey);
   if (draft) {
     const saved=parseMap(draft);
     // Previously just opening the editor automatically saved the demo as a draft.

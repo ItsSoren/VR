@@ -73,7 +73,28 @@ export function extrudeDirectFace(source,index,distance){
   if(!Number.isFinite(distance)||Math.abs(distance)<.0001)throw Error('Distance trop petite.');
   const data=copy(source),face=data.faces[index];if(!face)throw Error('Sélectionne une face.');
   const n=faceBasis(data,face).normal,loops=[face.outer,...face.holes];
-  const shared=loops.flat().some(id=>data.faces.some((f,i)=>i!==index&&[f.outer,...f.holes].some(l=>l.includes(id))));
+  const loopVerts=new Set(loops.flat());
+  const neighbors=data.faces.map((f,i)=>i!==index&&[f.outer,...f.holes].some(l=>l.some(id=>loopVerts.has(id)))?i:-1).filter(i=>i>=0);
+  const shared=neighbors.length>0;
+  if(shared){
+    const neighborNormals=neighbors.map(i=>faceBasis(data,data.faces[i]).normal);
+    if(neighborNormals.every(m=>Math.abs(m.dot(n))<1e-5)){
+      const slid=copy(data);
+      for(const id of loopVerts)slid.vertices[id]=v(slid.vertices[id]).addScaledVector(n,distance).toArray();
+      let valid=true;
+      for(let k=0;k<neighbors.length;k++){
+        try{
+          const nextNormal=faceBasis(slid,slid.faces[neighbors[k]]).normal;
+          if(nextNormal.dot(neighborNormals[k])<.999){valid=false;break;}
+        }catch{valid=false;break;}
+      }
+      if(valid){
+        const clean=normalizeDirectMesh(compact(slid));
+        if(clean)return clean;
+      }
+      throw Error('Extrusion bloquée par une face adjacente ou la limite.');
+    }
+  }
   if(!shared&&distance<0){for(const l of loops)l.reverse();n.negate();distance=-distance;}
   const mapped=new Map(loops.flat().map(id=>[id,data.vertices.push(v(data.vertices[id]).addScaledVector(n,distance).toArray())-1]));
   data.faces[index]={outer:face.outer.map(i=>mapped.get(i)),holes:face.holes.map(l=>l.map(i=>mapped.get(i)))};
@@ -121,7 +142,7 @@ export function insetDirectFace(source,index,distance){
   const basis=faceBasis(source,face),loop=face.outer.map(i=>basis.project(source.vertices[i]));
   const shifted=loop.map((a,i)=>{const b=loop[(i+1)%loop.length],dx=b[0]-a[0],dy=b[1]-a[1],length=Math.hypot(dx,dy);return [[a[0]-dy/length*distance,a[1]+dx/length*distance],[dx/length,dy/length]];});
   const points=shifted.map(([b,d],i)=>{const [a,c]=shifted[(i+shifted.length-1)%shifted.length],det=c[0]*d[1]-c[1]*d[0];
-    if(Math.abs(det)<EPS)throw Error('Arêtes parallèles : simplifie le contour.');
+    if(Math.abs(det)<EPS){if(c[0]*d[0]+c[1]*d[1]>0)return basis.unproject(b);throw Error('Arêtes parallèles : simplifie le contour.');}
     const k=((b[0]-a[0])*d[1]-(b[1]-a[1])*d[0])/det;return basis.unproject([a[0]+k*c[0],a[1]+k*c[1]]);});
   return addDirectFace(source,points,index);
 }
@@ -201,7 +222,10 @@ export function revolveDirectFace(data,index,a,b,segments=32){
   const points=face.outer.map(id=>v(data.vertices[id]));
   const radii=points.map(p=>p.clone().sub(origin).dot(side));
   if(Math.min(...radii)<-1e-5&&Math.max(...radii)>1e-5)throw Error('Le profil ne doit pas traverser son axe.');
-  segments=Math.max(8,Math.min(48,Math.round(segments)));
+  const roomFaces=directLimits.faces-(data.faces.length-1),roomVerts=directLimits.vertices-data.vertices.length;
+  const maxSeg=Math.min(48,Math.floor(roomFaces/Math.max(1,face.outer.length)),Math.floor(roomVerts/Math.max(1,face.outer.length)));
+  if(maxSeg<8)throw Error('Limite de géométrie atteinte pour cette révolution.');
+  segments=Math.max(8,Math.min(maxSeg,Math.round(segments)));
   const rings=Array.from({length:segments},(_,i)=>points.map(p=>p.clone().sub(origin).applyAxisAngle(axis,2*Math.PI*i/segments).add(origin).toArray()));
   return ringSolid(data,index,rings,true);
 }
@@ -211,10 +235,13 @@ export function sweepDirectFace(data,index,path,smoothPath=true){
   const points=path.map(v);if(points.some((p,i)=>i&&p.distanceTo(points[i-1])<.001))throw Error('Points du trajet trop proches.');
   const center=face.outer.reduce((p,id)=>p.add(v(data.vertices[id])),new T.Vector3()).divideScalar(face.outer.length);
   const curve=new T.CatmullRomCurve3(points,false,'centripetal');
-  const samples=smoothPath&&points.length>2?curve.getSpacedPoints(Math.min(40,(points.length-1)*6)):points;
+  const roomFaces=directLimits.faces-(data.faces.length-1)-2,roomVerts=directLimits.vertices-data.vertices.length;
+  const maxSteps=Math.max(1,Math.min(40,(points.length-1)*6,Math.floor(roomFaces/Math.max(1,face.outer.length*2)),Math.floor(roomVerts/Math.max(1,face.outer.length))-1));
+  const samples=smoothPath&&points.length>2?curve.getSpacedPoints(maxSteps):points;
   let normal=basis.normal.clone(),q=new T.Quaternion(),rings=[];
   for(let i=0;i<samples.length;i++){
-    const tangent=samples[Math.min(i+1,samples.length-1)].clone().sub(samples[Math.max(0,i-1)]).normalize();
+    const tangent=samples[Math.min(i+1,samples.length-1)].clone().sub(samples[Math.max(0,i-1)]);
+    if(tangent.lengthSq()<EPS*EPS)tangent.copy(normal);else tangent.normalize();
     q.premultiply(new T.Quaternion().setFromUnitVectors(normal,tangent));normal=tangent;
     rings.push(face.outer.map(id=>v(data.vertices[id]).sub(center).applyQuaternion(q).add(samples[i]).toArray()));
   }
@@ -227,7 +254,7 @@ export function insertDirectEdgePoint(source,faceIndex,point){
   for(const loop of [f.outer,...f.holes])for(let i=0;i<loop.length;i++){
     const a=loop[i],b=loop[(i+1)%loop.length],start=v(data.vertices[a]),delta=v(data.vertices[b]).sub(start);
     const t=p.clone().sub(start).dot(delta)/delta.lengthSq();
-    if(t<=.001||t>=.999||start.clone().addScaledVector(delta,t).distanceTo(p)>1e-5)continue;
+    if(t<=.001||t>=.999||start.clone().addScaledVector(delta,t).distanceTo(p)>1e-4)continue;
     const id=data.vertices.push(start.addScaledVector(delta,t).toArray())-1;
     for(const face of data.faces)for(const l of [face.outer,...face.holes])for(let j=0;j<l.length;j++){
       const x=l[j],y=l[(j+1)%l.length];if(x===a&&y===b||x===b&&y===a){l.splice(j+1,0,id);break;}

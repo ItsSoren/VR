@@ -36,6 +36,34 @@ function readTextureShelf(){
     return Array.isArray(shelf)?shelf:[];
   }catch{return [];}
 }
+export function generateNormalMapCanvas(sourceCanvas,strength=2.4){
+  const w=sourceCanvas.width,h=sourceCanvas.height;
+  const src=sourceCanvas.getContext('2d',{willReadFrequently:true}).getImageData(0,0,w,h).data;
+  const out=document.createElement('canvas');out.width=w;out.height=h;
+  const octx=out.getContext('2d'),img=octx.createImageData(w,h),dst=img.data;
+  const lum=(x,y)=>{
+    const wx=((x%w)+w)%w,wy=((y%h)+h)%h,i=(wy*w+wx)*4;
+    return (src[i]*.299+src[i+1]*.587+src[i+2]*.114)/255;
+  };
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const tl=lum(x-1,y-1),t=lum(x,y-1),tr=lum(x+1,y-1);
+    const l=lum(x-1,y),r=lum(x+1,y);
+    const bl=lum(x-1,y+1),b=lum(x,y+1),br=lum(x+1,y+1);
+    const dx=(tr+2*r+br)-(tl+2*l+bl);
+    const dy=(bl+2*b+br)-(tl+2*t+tr);
+    let nx=-dx*strength,ny=-dy*strength,nz=1;
+    const inv=1/Math.hypot(nx,ny,nz);
+    nx*=inv;ny*=inv;nz*=inv;
+    const i=(y*w+x)*4;
+    dst[i]=Math.round((nx*.5+.5)*255);
+    dst[i+1]=Math.round((ny*.5+.5)*255);
+    dst[i+2]=Math.round((nz*.5+.5)*255);
+    dst[i+3]=255;
+  }
+  octx.putImageData(img,0,0);
+  return out;
+}
+
 export function paintPattern(target,{pattern='grain',base='#667985',scale=1,seed=23}={}){
   const c=target.getContext('2d'),sz=SIZE;
   c.clearRect(0,0,sz,sz);c.fillStyle=validColor(base);c.fillRect(0,0,sz,sz);
@@ -257,7 +285,7 @@ export function openTextureStudio({initial=null,tint='#687a86',name='Texture',pa
       </div>
     </div>
     <footer class="texture-foot"><span data-status>Peins, gomme ou régénère, puis applique au modèle.</span>
-      <div class="texture-foot-actions"><button data-cmd="cancel">Annuler</button>
+      <div class="texture-foot-actions"><button data-cmd="normal-download">Exporter relief (normales)</button><button data-cmd="cancel">Annuler</button>
       <button class="apply" data-cmd="apply">Appliquer la texture</button></div>
     </footer>
   </section>`;
@@ -541,6 +569,10 @@ export function openTextureStudio({initial=null,tint='#687a86',name='Texture',pa
     if(writeShelf(shelf.filter(item=>item.id!==shelfField.value),''))setStatus('Texture retirée de la bibliothèque.');
   };
   refreshShelf();
+  find('[data-cmd=normal-download]').onclick=()=>{
+    downloadCanvas(generateNormalMapCanvas(display),'texture-normales');
+    setStatus('Carte de normales générée et téléchargée.');
+  };
   find('[data-cmd=apply]').onclick=async()=>{
     const button=find('[data-cmd=apply]');
     button.disabled=true;

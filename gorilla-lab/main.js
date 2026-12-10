@@ -53,7 +53,7 @@ import {createStepSound} from './step-sound.js';
 import {createDebugView} from './debug-view.js';
 import { createBodySkin } from './body-skin.js';
 import { labMirror,labSpawn } from './lab-layout.js';
-import { readLocalMap } from './map-storage.js';
+import { clearLocalMap, readLocalMap, writeLocalMap } from './map-storage.js';
 import { connectMaps } from './custom-maps.js';
 import { arenaMap, thinSurfaceCourse, sphereTestCourse, makePiece, mapMaterials, surfacePresets, storageKey, materialColors,parseMap,maxMapBytes } from './map-format.js';
 import { addRayProbe } from './vr-effects.js';
@@ -939,6 +939,7 @@ const localCreaturePlayer={id:0,x:0,y:0,z:0};
     positionAtArrival(roomArrival,trackingYaw);
     if(roomArrival.transition==='fade')animateWorldFade(1,0,220);
   }
+  syncActiveMapLinks();
 },onVisual:applyVisual,
   getLevel:()=>liveLevel,lowTerrainDetail:()=>renderer.xr.isPresenting&&liveLevel<=3&&!settings.mapEdit,defaultObjects:[...arena.builtObjects,...scene.children.filter(n=>!beforeFixtures.has(n)),mirrorBacking],
 });
@@ -2119,7 +2120,8 @@ function character(frame,space,pose,dt,inputDt=dt){
       worldHead.copy(rig.position).add(head);
       velocity.set(0,0,0);delta.set(0,0,0);
     }else if(swimming){
-      scratch.set(x,0,z).clampLength(0,1).applyAxisAngle(up,yaw);
+      scratch.set(x,0,z).clampLength(0,1);
+      swimStickDirection(scratch,scratch.x,scratch.z,yaw,Math.sin(pitch));
       const thrust=volume.config.propulsion*5;
       velocity.addScaledVector(scratch,thrust*dt);
       const tapped=flat.consumeJump();
@@ -2162,7 +2164,7 @@ function character(frame,space,pose,dt,inputDt=dt){
     }
   }
   if(settings.collisions&&!riddenVehicle&&(!inVR||settings.vrTravel===2)&&
-      (swimming?((!inVR&&(swimAscendHeld||mobileGame?.ascending))||velocity.y>.06):grounded)){
+      (swimming?((!inVR&&(swimAscendHeld||mobileGame?.ascending))||velocity.y>.02||immersion<.55):grounded)){
     const minFeet=swimming?maps.waterHeight(volume,worldHead.x,worldHead.z)-.48:-Infinity;
     if(tryPlayerStep({position:worldHead,feetY:rig.position.y,headHeight:head.y,movement:delta,boxes:activeBoxes,swimming,minFeet}))
       velocity.y=Math.max(0,velocity.y);
@@ -2486,10 +2488,29 @@ function notifyMapTrigger(event){
   const distance=cueOffset.length();
   steps.playCue(cue.name,cue.volume,distance,cueOffset.dot(cueRight)/Math.max(.001,distance));
 }
-function updateWorldEditorLink(){
-  for(const link of document.querySelectorAll('a[href="./editor.html"]'))
-    link.href='./editor.html?project=1&card='+encodeURIComponent(worldCard);
+function syncActiveMapLinks(){
+  const current=maps?.active?maps.currentMap:null;
+  try{
+    if(current){
+      const plan={name:current.name,spawn:current.spawn,pieces:current.pieces.map(p=>({
+        name:p.name,x:p.x,y:p.y,z:p.z,w:p.w,h:p.h,d:p.d,yaw:p.yaw??0,solid:p.solid,
+        water:Boolean(p.water),primitive:p.primitive??'box',lamp:Boolean(p.lamp),color:p.color,
+      }))};
+      localStorage.setItem('gorilla-lab-active-floor-plan',JSON.stringify(plan));
+    }else localStorage.removeItem('gorilla-lab-active-floor-plan');
+  }catch{}
+  try{
+    const write=current?writeLocalMap('gorilla-lab-editor-from-game',JSON.stringify(current)):clearLocalMap('gorilla-lab-editor-from-game');
+    write.catch(()=>{});
+  }catch{}
+  const href=worldProject&&worldCard&&worldMap===current
+    ?'./editor.html?project=1&card='+encodeURIComponent(worldCard)
+    :current?'./editor.html?fromGame=1'
+    :startingMap&&mapQuery.get('exercise')?'./editor.html?exercise='+encodeURIComponent(mapQuery.get('exercise'))
+    :'./editor.html';
+  for(const link of document.querySelectorAll('a[href^="./editor.html"]'))link.href=href;
 }
+function updateWorldEditorLink(){syncActiveMapLinks();}
 function positionAtArrival(arrival,headAngle){
   const destination=T.MathUtils.degToRad(arrival.yaw??0);
   yaw=destination-(renderer.xr.isPresenting?headAngle:0);
@@ -2976,7 +2997,7 @@ function runGameFrame(time,frame){
   }
   const wetView=maps.waterAt(lightView.x,lightView.z,lightView.y);
   const wetDepth=wetView?maps.waterHeight(wetView,lightView.x,lightView.z)-lightView.y:0;
-  renderWaterReflection(maps.waterSurfaces,lightView,camera,time,!wetView&&!inVR&&!mobileScreen&&settings.reflections&&liveLevel>=5,liveLevel);
+  renderWaterReflection(maps.waterSurfaces,lightView,camera,time,!wetView&&!inVR&&!mobileScreen&&settings.reflections&&liveLevel>=1,liveLevel);
   const restoreWaterView=waterVision(scene,wetView,wetDepth,time/1000);
   try{
 

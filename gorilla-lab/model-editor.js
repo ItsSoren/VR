@@ -1560,24 +1560,36 @@ function startDirectModel(part=null,initialTool=part?'select':'line'){
   if(part?.booleans?.length){status('Retire d’abord les opérations booléennes pour éditer le maillage de base.',true);return;}
   paintTool.stop();cancelStickerPlacement();setTool('select');selection.visible=false;
   for(const button of document.querySelectorAll('.rail-btn[data-tool]'))button.setAttribute('aria-pressed','false');
+  const targetModelId=model.id;
   let edited=part;
-  const hideEdited=()=>{const original=edited&&previews.children[model.parts.indexOf(edited)];if(original)original.visible=false;selection.visible=false;};
+  const hideEdited=()=>{const activeModel=currentModel();const original=edited&&activeModel&&previews.children[activeModel.parts.indexOf(edited)];if(original)original.visible=false;selection.visible=false;};
   hideEdited();
   try{
     directWorkspace=openDirectStudio({canvas,camera,scene,orbit,render,part,initialTool,initial:part?.shape==='box'?directCube():part?.profile?.mesh,
       onApply(mesh){
-        if(currentModel()!==model||edited&&!model.parts.includes(edited)||!edited&&model.parts.length>=modelLimits.parts)throw Error('Modèle ou pièce indisponible.');
+        const activeModel=currentModel();
+        if(!activeModel||activeModel.id!==targetModelId||edited&&!activeModel.parts.includes(edited)||!edited&&activeModel.parts.length>=modelLimits.parts)throw Error('Modèle ou pièce indisponible.');
         if(!mesh.faces.length)throw Error('Pour enlever la dernière surface, utilise Supprimer la pièce.');
-        const created=edited??makePart('custom','Construction '+(model.parts.length+1),[0,0,0],[1,1,1]);
+        const created=edited??makePart('custom','Construction '+(activeModel.parts.length+1),[0,0,0],[1,1,1]);
         const profile={mode:'mesh',mesh};
         if(JSON.stringify(pack).length+JSON.stringify(profile).length-(edited?.profile?JSON.stringify(edited.profile).length:0)>modelLimits.fileBytes)throw Error('Limite de taille du projet atteinte.');
         remember();created.shape='custom';created.profile=profile;
-        if(!edited){model.parts.push(created);edited=created;}
-        partIndex=model.parts.indexOf(created);multi.clear();markDirty();
+        if(!edited){activeModel.parts.push(created);edited=created;}
+        partIndex=activeModel.parts.indexOf(created);multi.clear();markDirty();
         updateModelLists();updateParts();updateInspector();updatePreview();hideEdited();
         status('Opération intégrée au modèle · Ctrl Z pour annuler.');
       },
-      onHistory(redoAction){if(redoAction)redo();else undo();},
+      onHistory(redoAction){
+        if(redoAction?!redoStack.length:!undoStack.length)return null;
+        if(redoAction)redo();else undo();
+        const activeModel=currentModel();
+        if(!activeModel||activeModel.id!==targetModelId)return false;
+        const activePart=currentPart();
+        if(!activePart){edited=null;return {data:{vertices:[],faces:[]},part:null};}
+        if(activePart.profile?.mode==='mesh'){edited=activePart;hideEdited();return {data:activePart.profile.mesh,part:activePart};}
+        if(activePart.shape==='box'){edited=activePart;hideEdited();return {data:directCube(),part:activePart};}
+        return false;
+      },
       onClose(){
         directWorkspace=null;
         updatePreview();setTool('select');
