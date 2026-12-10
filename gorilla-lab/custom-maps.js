@@ -4,7 +4,7 @@ import {createControlLabels,createTerminalScreen,terminalInput,toggleTerminalPow
 import {digImpactStrength,mineableImpact,recordOreStrike,terrainDigSettings} from './mining.js';
 import {createExcavation} from './excavation.js';
 import {createTransitField} from './transit-field.js';
-import {makeWaterMesh,waterVolume,waterAt,waterSurfaceHeight} from './water.js';
+import {makeWaterMesh,waterVolume,waterAt,waterSurfaceHeight,createWaterCausticsState,syncWaterCausticsState,applyWaterCaustics} from './water.js';
 import {createMapLoadProfile} from './map-load-profile.js';
 import {createMapTextureCache} from './map-textures.js';
 import {encodeRoomMapLink,decodeRoomMapDocument,isEncodedRoomMap} from './room-map-link.js';
@@ -15,7 +15,7 @@ import {clearLocalMap,writeLocalMap} from './map-storage.js';
 import * as T from 'three';
 import {createMapLights,mapLampMaterial} from './map-lights.js';
 import {shouldKeepArenaAsset} from './arena-map-pieces.js';
-import {tiledBox,transformUVs,applyWorldUVs,decorPrimitiveGeometry,rampGeometry,archGeometry,archBoxSpecs} from './texture-geometry.js';
+import {tiledBox,transformUVs,applyWorldUVs,decorPrimitiveGeometry,rampGeometry,archGeometry,archBoxSpecs,stairsGeometry,vaultGeometry,vaultBoxSpecs} from './texture-geometry.js';
 import {terrainGeometry,updateTerrainGeometry,reducedTerrainGeometry,applyTerrainProjection,terrainCollider,terrainVegetation,terrainInstanceBoxes,disposeVegetation,sculptTerrain,normalizeTerrain,resizeTerrain} from './terrain-edit.js';
 import {applyMechanism} from './model-hinge.js';
 import {boxCollider,colliderFor} from './physics.js';
@@ -31,6 +31,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
   const meshRows=[],hingeRows=[],mirrorRows=[],history=[],triggerRows=[],pickTargets=[];
   const touchRows=[],touchLatch=new WeakMap();
   const hingeById=new Map(),waters=[],propWaters=[],waveMeshes=[],waterSurfaces=[],transitFields=[];
+  const causticsState=createWaterCausticsState();
   let insideTriggers=new Set(),waterTime=0;
   const arrivalGate=createArrivalGate();
   const loadProfile=createMapLoadProfile({report:detail=>window.dispatchEvent(new CustomEvent('gorilla-map-load',{detail}))});
@@ -59,6 +60,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     material.customProgramCacheKey=base.customProgramCacheKey;
     if(model.surfaceMaterial)applySurfaceMaterial(material,model.surfaceMaterial);
     else material.color.multiply(new T.Color(model.color));
+    applyWaterCaustics(material,causticsState);
     return {material,custom:true,ownTexture:model.texture?textures.acquire(model.texture,material):null};
   }
   function removeRow(row){
@@ -389,6 +391,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
       group.add(mesh);
       const volume=waterVolume(piece);
       waters.push(volume);
+      syncWaterCausticsState(causticsState,waters);
       waterSurfaces.push({mesh,volume});
       if(volume.config.affectProps)propWaters.push(volume);
       if(mesh.userData.animatedWater)waveMeshes.push(mesh);
@@ -456,7 +459,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
       applyTerrainProjection(material,piece);
     }
     const excavation=piece.excavation?createExcavation(piece):null;
-    const geometry=excavation?.geometry??(piece.terrain?terrainGeometry(piece):piece.primitive==='ramp'?rampGeometry(piece.w,piece.h,piece.d):piece.primitive==='arch'?archGeometry(piece.w,piece.h,piece.d):piece.primitive&&piece.primitive!=='box'
+    const geometry=excavation?.geometry??(piece.terrain?terrainGeometry(piece):piece.primitive==='ramp'?rampGeometry(piece.w,piece.h,piece.d):piece.primitive==='arch'?archGeometry(piece.w,piece.h,piece.d):piece.primitive==='stairs'?stairsGeometry(piece.w,piece.h,piece.d):piece.primitive==='vault'?vaultGeometry(piece.w,piece.h,piece.d):piece.primitive&&piece.primitive!=='box'
       ?decorPrimitiveGeometry(piece.primitive,piece.w,piece.h,piece.d).scale(piece.w,piece.h,piece.d)
       :tiledBox(piece.w,piece.h,piece.d));
     if(!excavation&&!piece.terrain&&piece.worldUv)applyWorldUVs(geometry,piece);
@@ -469,8 +472,9 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     if(piece.sceneryId==='lab-mirror')mesh.userData.mirrorSize={w:piece.w,h:piece.h,d:piece.d};
     group.add(mesh);
     if(excavation)return {mesh,colliders:excavation.colliders,excavation,custom,ownTexture,ownNormal};
-    if(piece.primitive==='arch'){
-      const colliders=archBoxSpecs(piece.w,piece.h,piece.d).map(part=>{
+    if(piece.primitive==='arch'||piece.primitive==='vault'){
+      const specs=piece.primitive==='vault'?vaultBoxSpecs(piece.w,piece.h,piece.d):archBoxSpecs(piece.w,piece.h,piece.d);
+      const colliders=specs.map(part=>{
         const partHalf=new T.Vector3(part.w/2,part.h/2,part.d/2);
         const center=new T.Vector3(part.x,part.y,part.z).applyQuaternion(mesh.quaternion).add(mesh.position);
         return {mesh,position:center,quaternion:mesh.quaternion.clone(),half:partHalf,min:partHalf.clone().negate(),
@@ -479,8 +483,11 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
       return {mesh,colliders,custom,ownTexture,ownNormal};
     }
     const half=new T.Vector3(piece.w/2,piece.h/2,piece.d/2);
+    const isSloped=piece.primitive==='ramp'||piece.primitive==='stairs';
+    const slopeGeo=piece.primitive==='stairs'?rampGeometry(piece.w,piece.h,piece.d):geometry;
     const collider={mesh,position:mesh.position,quaternion:mesh.quaternion,half,min:half.clone().negate(),
-      convex:piece.primitive==='ramp',shape:piece.primitive==='ramp'?colliderFor(geometry):boxCollider(half),friction:piece.grip,gravity:piece.gravity,bounce:piece.bounce,zone:true,type:piece.material};
+      convex:isSloped,shape:isSloped?colliderFor(slopeGeo):boxCollider(half),friction:piece.grip,gravity:piece.gravity,bounce:piece.bounce,zone:true,type:piece.material};
+    if(piece.primitive==='stairs')slopeGeo.dispose();
     if(!piece.terrain)return {mesh,collider,custom,ownTexture,ownNormal};
     if(piece.terrain.projection==='regolith')mesh.castShadow=false;
     const vegetation=terrainVegetation(piece);
@@ -594,6 +601,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
   function rebuild(serialized=map?JSON.stringify(map):null,preparedSignature){
     scars.clear();pendingDig.clear();pendingOre.clear();pendingExcavation.clear();nextDig=0;
     progressiveRoom=null;waters.length=propWaters.length=waveMeshes.length=waterSurfaces.length=transitFields.length=0;
+    syncWaterCausticsState(causticsState,waters);
     for(const row of meshRows)removeRow(row);
     meshRows.length=hingeRows.length=touchRows.length=pickTargets.length=0;hingeById.clear();
     flights.length=0;mirrorRows.length=0;triggerRows.length=0;insideTriggers.clear();hasUseReaction=hasWorldInteraction=false;
@@ -979,6 +987,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     waterHeight:(volume,x,z)=>waterSurfaceHeight(volume,x,z,waterTime),
     updateWater(time){
       waterTime=time;
+      causticsState.time.value=time;
       for(const mesh of waveMeshes)mesh.material.uniforms.t.value=time;
       for(const mesh of transitFields)mesh.material.uniforms.time.value=time;
     },

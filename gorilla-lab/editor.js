@@ -26,7 +26,7 @@ import {addLabFixtures} from './fixtures.js';
 import {createArenaObjectSpecs,forEachStartupObject} from './arena-objects.js';
 import {labMirror,labProbe} from './lab-layout.js';
 import {defaultMirrorPiece,shouldKeepArenaAsset} from './arena-map-pieces.js';
-import {tiledBox,transformUVs,applyWorldUVs,decorPrimitiveGeometry,rampGeometry,archGeometry} from './texture-geometry.js';
+import {tiledBox,transformUVs,applyWorldUVs,decorPrimitiveGeometry,rampGeometry,archGeometry,stairsGeometry,vaultGeometry} from './texture-geometry.js';
 import {readModelPack,modelStorageKey,normalizeModelPack,createModelUnitGeometry,createModelMaterial,modelCollisionZones,modelCollisionGeometry,modelStaticCollisionGeometries,disposeModelMaterial,modelPhysics,modelDimensions,modelBounds} from './model-pack.js';
 import {createBuiltinModelTemplates,spawnAssetIds} from './model-assets.js';
 import {normalizeTerrain,normalizeTerrainRule,maxTerrainRules,maxTerrainDensity,maxTerrainPropSize,maxTerrainRuleColors,maxTerrainSizeVariation,terrainQuarterYaw,terrainSeam,stitchTerrain,resizeTerrain,sculptTerrain,terrainGeometry,updateTerrainGeometry,applyTerrainProjection,terrainVegetation,disposeVegetation} from './terrain-edit.js';
@@ -140,10 +140,10 @@ function presetPiece(){
     platform:['Plateforme',7,.4,5],fence:['Barrière',4,1.3,.18],
     stair:['Marche',1.7,.25,.8],tiny:['Petit décor',.35,.35,.35],
     sphere:['Sphère',1,1,1],cylinder:['Cylindre',1,2,1],cone:['Cône',1.6,2,1.6],
-    torus:['Anneau',2,.65,2],capsule:['Capsule',1,2,1],arch:['Arche',4,4.5,.9]
+    torus:['Anneau',2,.65,2],capsule:['Capsule',1,2,1],arch:['Arche',4,4.5,.9],stairs:['Escalier',3,2.2,4.5],vault:['Voûte',6,3,9]
   };
   const [name,w,h,d]=presets[$('shape-preset').value]??presets.slab;
-  return makePiece({name,w,h,d,y:h/2,primitive:['sphere','cylinder','cone','torus','capsule','arch'].includes($('shape-preset').value)?$('shape-preset').value:'box'});
+  return makePiece({name,w,h,d,y:h/2,primitive:['sphere','cylinder','cone','torus','capsule','arch','stairs','vault'].includes($('shape-preset').value)?$('shape-preset').value:'box'});
 }
 const editorViews=$('editor-views');
 function applyLayout(){
@@ -715,6 +715,8 @@ function alignTranslation(piece,raw,axes,free){
 const sharedBox = new T.BoxGeometry(1, 1, 1);
 const sharedRamp = rampGeometry();
 const sharedArch = archGeometry();
+const sharedStairs = stairsGeometry();
+const sharedVault = vaultGeometry();
 const mapTextures=createMapTextureCache({onReady:queueRender});
 const spawnOffset=.025;
 const spawnRadius=.36;
@@ -1314,6 +1316,8 @@ function rebuildScene() {
       piece.excavation?.profile==='gallery'?createExcavation(piece).geometry.scale(1/piece.w,1/piece.h,1/piece.d):
       piece.primitive==='ramp'?rampGeometry(piece.w,piece.h,piece.d).scale(1/piece.w,1/piece.h,1/piece.d):
       piece.primitive==='arch'?archGeometry(piece.w,piece.h,piece.d).scale(1/piece.w,1/piece.h,1/piece.d):
+      piece.primitive==='stairs'?stairsGeometry(piece.w,piece.h,piece.d).scale(1/piece.w,1/piece.h,1/piece.d):
+      piece.primitive==='vault'?vaultGeometry(piece.w,piece.h,piece.d).scale(1/piece.w,1/piece.h,1/piece.d):
       piece.primitive&&piece.primitive!=='box'?decorPrimitiveGeometry(piece.primitive,piece.w,piece.h,piece.d):
       (piece.texture||piece.normalMap||piece.worldUv||map.arenaBase)?tiledBox(piece.w,piece.h,piece.d).scale(1/piece.w,1/piece.h,1/piece.d):sharedBox;
     if(geometry!==sharedBox&&!piece.terrain&&!piece.excavation&&piece.worldUv){geometry.scale(piece.w,piece.h,piece.d);applyWorldUVs(geometry,piece);geometry.scale(1/piece.w,1/piece.h,1/piece.d);}
@@ -2104,7 +2108,7 @@ function showGhost(preview) {
   ghostBox.visible = Boolean(ghost && tool !== 'spawn');
   if(ghostMarker.visible)ghostMarker.position.set(ghost.x,ghost.y+spawnOffset,ghost.z);
   if (ghostBox.visible) {
-    ghostBox.geometry=ghost.primitive==='ramp'?sharedRamp:ghost.primitive==='arch'?sharedArch:sharedBox;
+    ghostBox.geometry=ghost.primitive==='ramp'?sharedRamp:ghost.primitive==='arch'?sharedArch:ghost.primitive==='stairs'?sharedStairs:ghost.primitive==='vault'?sharedVault:sharedBox;
     placeMesh(ghostBox,ghost);
   }
   paintPlan();
@@ -3091,7 +3095,7 @@ function refreshDiagnostics(){
           const wire=new T.Mesh(geometry,new T.MeshBasicMaterial({color:'#fa9945',wireframe:true,transparent:true,opacity:.95}));
           wire.position.copy(mesh.position);wire.rotation.copy(mesh.rotation);diagnosticBoxes.add(wire);
         }
-      }else if(piece?.primitive==='ramp'||piece?.primitive==='arch'){
+      }else if(piece?.primitive==='ramp'||piece?.primitive==='arch'||piece?.primitive==='stairs'||piece?.primitive==='vault'){
         const wire=new T.LineSegments(new T.WireframeGeometry(mesh.geometry),new T.LineBasicMaterial({color:'#fa9945'}));
         wire.position.copy(mesh.position);
         wire.quaternion.copy(mesh.quaternion);

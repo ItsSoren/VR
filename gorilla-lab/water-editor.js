@@ -13,6 +13,7 @@ const sections=[
     ['reflectionColor','Teinte des reflets'],['roughness','Flou des reflets',.05,1,.01],
     ['rippleStrength','Micro-rides : intensité',0,1,.05],['rippleScale','Micro-rides : taille (m)',.08,3,.02],
     ['foam','Écume : intensité',0,1,.05],['foamThreshold','Écume : seuil de crête',.08,.82,.02],
+  ['caustics','Caustiques sous-marines',0,1,.05],
     ['surfaceScale','Taille du motif (m)',.1,50,.05],['surfaceMix','Intensité du motif',0,1,.05],
   ]],
   ['Vision sous l’eau',[

@@ -65,6 +65,8 @@ export function decorPrimitiveGeometry(kind,w=1,h=1,d=1){
     case 'torus':geometry=new T.TorusGeometry(.34,.14,12,32);break;
     case 'capsule':geometry=new T.CapsuleGeometry(.32,.36,8,16);break;
     case 'arch':return archGeometry(w,h,d);
+    case 'stairs':return stairsGeometry(w,h,d);
+    case 'vault':return vaultGeometry(w,h,d);
     default:return new T.BoxGeometry(1,1,1);
   }
   const uv=geometry.attributes.uv;
@@ -116,6 +118,78 @@ export function archBoxSpecs(w=1,h=1,d=1){
     {x:-w*.5+pierW*.5,y:0,z:0,w:pierW,h,d},
     {x:w*.5-pierW*.5,y:0,z:0,w:pierW,h,d},
     {x:0,y:h*.5-lintelH*.5,z:0,w,h:lintelH,d},
+  ];
+}
+
+// Parametric solid masonry staircase ascending from +Z (low) to -Z (high) with metre UVs.
+export function stairsGeometry(w=1,h=1,d=1){
+  const steps=Math.max(3,Math.min(24,Math.round(h/.26)));
+  const hw=w/2,hh=h/2,hd=d/2,stepH=h/steps,stepD=d/steps;
+  const shape=new T.Shape();
+  shape.moveTo(-hd,-hh);
+  shape.lineTo(hd,-hh);
+  for(let i=0;i<steps;i++){
+    const zFront=hd-i*stepD, zBack=hd-(i+1)*stepD;
+    const yTop=-hh+(i+1)*stepH;
+    shape.lineTo(zFront,yTop);
+    shape.lineTo(zBack,yTop);
+  }
+  shape.closePath();
+  const geometry=new T.ExtrudeGeometry(shape,{depth:w,bevelEnabled:false,steps:1});
+  geometry.translate(0,0,-hw);
+  geometry.rotateY(-Math.PI/2);
+  geometry.computeVertexNormals();
+  const pos=geometry.attributes.position,norm=geometry.attributes.normal,uv=geometry.attributes.uv;
+  if(uv&&pos&&norm){
+    for(let i=0;i<uv.count;i++){
+      const ax=Math.abs(norm.getX(i)),ay=Math.abs(norm.getY(i)),az=Math.abs(norm.getZ(i));
+      const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i);
+      if(ay>ax&&ay>az)uv.setXY(i,x/2.6,z/2.6);
+      else if(ax>az)uv.setXY(i,z/2.6,y/2.6);
+      else uv.setXY(i,x/2.6,y/2.6);
+    }
+    uv.needsUpdate=true;
+  }
+  return geometry;
+}
+
+// Curved barrel-vault ceiling (semicircular underside along Z, solid spandrels above) with metre UVs.
+export function vaultGeometry(w=1,h=1,d=1){
+  const hw=w/2,hh=h/2,rx=w*.46,ry=h*.76,segments=18;
+  const shape=new T.Shape();
+  shape.moveTo(-hw,-hh);
+  shape.lineTo(-rx,-hh);
+  for(let i=1;i<=segments;i++){
+    const a=Math.PI*i/segments;
+    shape.lineTo(-Math.cos(a)*rx,-hh+Math.sin(a)*ry);
+  }
+  shape.lineTo(hw,-hh);
+  shape.lineTo(hw,hh);
+  shape.lineTo(-hw,hh);
+  shape.closePath();
+  const geometry=new T.ExtrudeGeometry(shape,{depth:d,bevelEnabled:false,steps:1,curveSegments:segments});
+  geometry.translate(0,0,-d/2);
+  geometry.computeVertexNormals();
+  const pos=geometry.attributes.position,norm=geometry.attributes.normal,uv=geometry.attributes.uv;
+  if(uv&&pos&&norm){
+    for(let i=0;i<uv.count;i++){
+      const ax=Math.abs(norm.getX(i)),ay=Math.abs(norm.getY(i)),az=Math.abs(norm.getZ(i));
+      const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i);
+      if(ay>ax&&ay>az)uv.setXY(i,x/2.6,z/2.6);
+      else if(ax>az)uv.setXY(i,z/2.6,y/2.6);
+      else uv.setXY(i,x/2.6,y/2.6);
+    }
+    uv.needsUpdate=true;
+  }
+  return geometry;
+}
+
+export function vaultBoxSpecs(w=1,h=1,d=1){
+  const sideW=w*.06,crownH=h*.24;
+  return [
+    {x:-w*.5+sideW*.5,y:0,z:0,w:sideW,h,d},
+    {x:w*.5-sideW*.5,y:0,z:0,w:sideW,h,d},
+    {x:0,y:h*.5-crownH*.5,z:0,w,h:crownH,d},
   ];
 }
 

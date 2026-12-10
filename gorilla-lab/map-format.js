@@ -101,7 +101,7 @@ export function parseMap(input){
         ...(surfaceSound?{surfaceSound}:{}),
         ...(model?{model}:{}),
         ...(model&&['stretch','metric'].includes(p.modelTextureScale)?{modelTextureScale:p.modelTextureScale}:{}),
-        primitive:['sphere','cylinder','cone','torus','capsule','ramp','arch'].includes(p.primitive)?p.primitive:'box',
+        primitive:['sphere','cylinder','cone','torus','capsule','ramp','arch','stairs','vault'].includes(p.primitive)?p.primitive:'box',
         uvScale:number(p.uvScale,.05,100,1),uvOffsetX:number(p.uvOffsetX,-100,100,0),
         uvOffsetY:number(p.uvOffsetY,-100,100,0),uvRotation:number(p.uvRotation,-360,360,0),
         ...(p.worldUv===true?{worldUv:true}:{}),

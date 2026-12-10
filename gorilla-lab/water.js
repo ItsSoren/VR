@@ -22,6 +22,7 @@ export function normalizeWater(raw){
     diagonal:raw.diagonal==='aligned'?'aligned':'alternating',
     direction:number(raw.direction,-360,360,0),reflection:number(raw.reflection,0,1,.57),
     foam:number(raw.foam,0,1,0),foamThreshold:number(raw.foamThreshold,.08,.82,.40),
+    caustics:number(raw.caustics,0,1,.55),
     rippleStrength:number(raw.rippleStrength,0,1,.55),rippleScale:number(raw.rippleScale,.08,3,.42),
     reflectionColor:color(raw.reflectionColor,'#688b9e'),roughness:number(raw.roughness,.05,1,.35),
     bend:number(raw.bend,-.85,.85,0),detail:Math.round(number(raw.detail,...advancedWaterLimits.detail,0)),
@@ -500,4 +501,94 @@ export function createWaterVision(){
     scene.background=marineColor;
     return restore;
   };
+}
+
+export function createWaterCausticsState(){
+  return {
+    time:{value:0},
+    level:{value:-1e6},
+    strength:{value:0},
+    bounds:{value:new T.Vector4(1,-1,1,-1)},
+    tint:{value:new T.Color('#8ff4ff')},
+  };
+}
+
+export function syncWaterCausticsState(state,waters){
+  if(!waters?.length){
+    state.strength.value=0;state.level.value=-1e6;
+    state.bounds.value.set(1,-1,1,-1);
+    return;
+  }
+  let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity,top=-Infinity,maxStrength=0;
+  let tintColor='#8ff4ff';
+  for(const vol of waters){
+    const {piece,config}=vol,c=config.caustics??.55;
+    if(c<=0)continue;
+    const rx=Math.abs(piece.w*vol.cos)+Math.abs(piece.d*vol.sin);
+    const rz=Math.abs(piece.w*vol.sin)+Math.abs(piece.d*vol.cos);
+    minX=Math.min(minX,piece.x-rx*.5);maxX=Math.max(maxX,piece.x+rx*.5);
+    minZ=Math.min(minZ,piece.z-rz*.5);maxZ=Math.max(maxZ,piece.z+rz*.5);
+    if(vol.top>top){top=vol.top;tintColor=config.color||tintColor;}
+    if(c>maxStrength)maxStrength=c;
+  }
+  if(maxStrength<=0||!Number.isFinite(minX)){
+    state.strength.value=0;state.level.value=-1e6;state.bounds.value.set(1,-1,1,-1);return;
+  }
+  state.strength.value=maxStrength;
+  state.level.value=top;
+  state.bounds.value.set(minX,maxX,minZ,maxZ);
+  state.tint.value.set(tintColor).lerp(new T.Color('#ffffff'),.45);
+}
+
+export function applyWaterCaustics(material,state){
+  if(!material||material.userData?.causticsPatched)return material;
+  const previousCompile=material.onBeforeCompile;
+  const previousKey=material.customProgramCacheKey;
+  material.userData={...material.userData,causticsPatched:true};
+  material.customProgramCacheKey=()=>`${previousKey?previousKey.call(material):''}|caustics-v1`;
+  material.onBeforeCompile=(shader,renderer)=>{
+    if(previousCompile)previousCompile.call(material,shader,renderer);
+    shader.uniforms.uCausticsTime=state.time;
+    shader.uniforms.uCausticsLevel=state.level;
+    shader.uniforms.uCausticsStrength=state.strength;
+    shader.uniforms.uCausticsBounds=state.bounds;
+    shader.uniforms.uCausticsTint=state.tint;
+    shader.vertexShader=shader.vertexShader
+      .replace('#include <common>',`#include <common>
+        varying vec3 vCausticsPos;
+        varying float vCausticsUp;`)
+      .replace('#include <worldpos_vertex>',`#include <worldpos_vertex>
+        vec4 cWorld=modelMatrix*vec4(transformed,1.0);
+        vCausticsPos=cWorld.xyz;
+        vCausticsUp=normalize(mat3(modelMatrix)*objectNormal).y;`);
+    shader.fragmentShader=shader.fragmentShader
+      .replace('#include <common>',`#include <common>
+        varying vec3 vCausticsPos;
+        varying float vCausticsUp;
+        uniform float uCausticsTime,uCausticsLevel,uCausticsStrength;
+        uniform vec4 uCausticsBounds;
+        uniform vec3 uCausticsTint;
+        float causticNet(vec2 p,float t){
+          vec2 a=p*1.45+vec2(t*.55,-t*.42);
+          vec2 b=mat2(.8,-.6,.6,.8)*p*1.95+vec2(-t*.48,t*.63);
+          float w1=abs(sin(a.x+sin(a.y*1.2+t*.5))+cos(a.y+cos(a.x*1.1-t*.4)));
+          float w2=abs(sin(b.x-cos(b.y*1.3-t*.6))+cos(b.y+sin(b.x*1.2+t*.45)));
+          float c=1.-min(w1,w2)*.55;
+          return pow(clamp(c,0.,1.),4.5);
+        }`)
+      .replace('#include <dithering_fragment>',`
+        if(uCausticsStrength>.001&&vCausticsPos.y<uCausticsLevel
+          &&vCausticsPos.x>=uCausticsBounds.x&&vCausticsPos.x<=uCausticsBounds.y
+          &&vCausticsPos.z>=uCausticsBounds.z&&vCausticsPos.z<=uCausticsBounds.w){
+          float cDepth=uCausticsLevel-vCausticsPos.y;
+          float cDist=1.-smoothstep(24.,58.,distance(cameraPosition,vCausticsPos));
+          float cFade=smoothstep(0.,.22,cDepth)*exp(-cDepth*.20)*cDist*(.30+.70*clamp(vCausticsUp,0.,1.));
+          vec2 cUv=vCausticsPos.xz+vec2(vCausticsPos.y*.35,-vCausticsPos.y*.25);
+          float cPattern=causticNet(cUv,uCausticsTime);
+          gl_FragColor.rgb+=uCausticsTint*cPattern*cFade*uCausticsStrength*.38;
+        }
+        #include <dithering_fragment>`);
+  };
+  material.needsUpdate=true;
+  return material;
 }

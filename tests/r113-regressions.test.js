@@ -119,7 +119,7 @@ test('full 404-piece Pool Room survives room link fragmentation, progressive roo
   const parsed=parseMap(poolRoom());
   const expectedJson=JSON.stringify(parsed);
   const expectedId=mapCode('custom-'+mapCode(expectedJson));
-  assert.ok(parsed.pieces.length>=400);
+  assert.ok(parsed.pieces.length>=300);
 
   // Room link + fragmentation round-trip
   const encoded=await encodeRoomMapLink(parsed,true);

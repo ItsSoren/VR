@@ -47,15 +47,23 @@ export function poolRoom(){
     });
   };
   const solidStairs=(name,cx,cz,axis,dir,width,topY,floorY,steps,tread=.45,color='#d4e6e6')=>{
-    const drop=(topY-floorY)/steps;
-    for(let i=0;i<steps;i++){
-      const stepTop=topY-(i+1)*drop;
-      if(stepTop<=floorY+.02)continue;
-      const offset=dir*(i+.5)*tread;
-      const x=axis==='x'?cx+offset:cx, z=axis==='z'?cz+offset:cz;
-      const w=axis==='x'?tread:width, d=axis==='z'?tread:width;
-      block(name,x,floorY,stepTop,z,w,d,color);
-    }
+    // Use the new parametric solid stairs primitive (1 piece + smooth convex physics, anchored to floorY)
+    const run=steps*tread, h=topY-floorY;
+    const x=axis==='x'?cx+dir*run/2:cx, z=axis==='z'?cz+dir*run/2:cz;
+    // stairsGeometry ascends from +Z (low) to -Z (high); rotate yaw so high end meets (cx, cz)
+    const yaw=axis==='z'?(dir<0?180:0):(dir<0?-90:90);
+    pieces.push({
+      name,x,y:floorY+h/2,z,w:width,h,d:run,yaw,material:8,primitive:'stairs',color,
+      texture:ceramic,normalMap:ceramicNormal,normalStrength:.85,uvScale:UV_SCALE,worldUv:true,
+      surfaceMaterial:glazed(color,.25),
+    });
+  };
+  const vault=(name,x,y0,y1,z,w,d,color='#dfecec',yaw=0)=>{
+    const h=y1-y0;
+    pieces.push({
+      name,x,y:y0+h/2,z,w,h,d,yaw,material:8,primitive:'vault',color,texture:ceramic,normalMap:ceramicNormal,
+      normalStrength:.80,uvScale:UV_SCALE,worldUv:true,surfaceMaterial:glazed(color,.26),
+    });
   };
   const lamp=(name,x,y,z,w,h,d,color='#edf9ff',power=12,range=18)=>pieces.push({
     name,x,y,z,w,h,d,solid:false,color,material:8,lamp:{power,range,color},
@@ -292,6 +300,9 @@ export function poolRoom(){
   block('Plafond cathédrale est',13.5,CATH_BOT,CATH_TOP,-90.0,9.0,14.4,'#dae8e9');
   skylightFrame(0,-90.0,18.0,14.4,CATH_TOP,3.0);
 
+  // Curved barrel-vault canopies framing the Hypostyle Nave & Cloître Nord approaches
+  vault('Voûte nef sud',0,CEIL_BOT-1.8,CEIL_BOT,36.0,12.6,14.4,'#e3efef',0);
+  vault('Voûte cloître nord',0,CEIL_BOT-1.8,CEIL_BOT,-54.0,12.6,14.4,'#e1eded',0);
   // Atmospheric ceiling lights (strategically distributed, never colliding with columns)
   for(let r=0;r<ROWS;r+=2)for(let c=0;c<COLS;c+=2){
     lamp('Dalle lumineuse',cellX(c),CEIL_BOT-.04,cellZ(r),1.5,.08,1.8,'#eef9ff',12,20);
@@ -307,7 +318,7 @@ export function poolRoom(){
   // 5. TWO WATERTIGHT SEAMLESS WATER VOLUMES (20,736m2 + 1,296m2 = 22,032m2)
   // =========================================================================
   const unifiedWater={color:'#4eb6c0',deep:'#0b4557',filter:'#267f8c',clarity:22,waves:.20,waveHeight:.018,
-    speed:.52,reflection:.84,roughness:.19,density:1,propulsion:1.15,direction:0,ceiling:true,localReflection:true};
+    speed:.52,reflection:.84,roughness:.19,caustics:.68,density:1,propulsion:1.15,direction:0,ceiling:true,localReflection:true};
   pieces.push({name:'Eau de la mégastructure',x:0,y:(MAIN_FLOOR-.10)/2,z:0,w:144.0,h:MAIN_FLOOR*-1-.10,d:144.0,solid:false,
     water:{...unifiedWater}});
   pieces.push({name:'Eau de la cathédrale profonde',x:0,y:(DEEP_FLOOR-.10)/2,z:-90.0,w:36.0,h:DEEP_FLOOR*-1-.10,d:36.0,solid:false,
