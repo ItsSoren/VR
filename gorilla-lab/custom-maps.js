@@ -32,6 +32,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
   const touchRows=[],touchLatch=new WeakMap();
   const hingeById=new Map(),waters=[],propWaters=[],waveMeshes=[],waterSurfaces=[],transitFields=[];
   const causticsState=createWaterCausticsState();
+  let causticsDirty=false;
   let insideTriggers=new Set(),waterTime=0;
   const arrivalGate=createArrivalGate();
   const loadProfile=createMapLoadProfile({report:detail=>window.dispatchEvent(new CustomEvent('gorilla-map-load',{detail}))});
@@ -391,7 +392,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
       group.add(mesh);
       const volume=waterVolume(piece);
       waters.push(volume);
-      syncWaterCausticsState(causticsState,waters);
+      causticsDirty=true;
       waterSurfaces.push({mesh,volume});
       if(volume.config.affectProps)propWaters.push(volume);
       if(mesh.userData.animatedWater)waveMeshes.push(mesh);
@@ -987,6 +988,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     waterHeight:(volume,x,z)=>waterSurfaceHeight(volume,x,z,waterTime),
     updateWater(time){
       waterTime=time;
+      if(causticsDirty){syncWaterCausticsState(causticsState,waters);causticsDirty=false;}
       causticsState.time.value=time;
       for(const mesh of waveMeshes)mesh.material.uniforms.t.value=time;
       for(const mesh of transitFields)mesh.material.uniforms.time.value=time;

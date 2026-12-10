@@ -513,6 +513,7 @@ export function createWaterCausticsState(){
   };
 }
 
+const causticsWhite=new T.Color('#ffffff');
 export function syncWaterCausticsState(state,waters){
   if(!waters?.length){
     state.strength.value=0;state.level.value=-1e6;
@@ -537,7 +538,7 @@ export function syncWaterCausticsState(state,waters){
   state.strength.value=maxStrength;
   state.level.value=top;
   state.bounds.value.set(minX,maxX,minZ,maxZ);
-  state.tint.value.set(tintColor).lerp(new T.Color('#ffffff'),.45);
+  state.tint.value.set(tintColor).lerp(causticsWhite,.45);
 }
 
 export function applyWaterCaustics(material,state){
