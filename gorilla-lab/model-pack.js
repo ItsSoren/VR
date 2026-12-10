@@ -12,6 +12,7 @@ import {normalizeSketch,createSketchGeometry,createSweepCollisionGeometries} fro
 import {combineSolidGeometries} from './solid-boolean.js';
 import {solidCollisionGeometries} from './solid-collisions.js';
 import {getBuiltinAsset,isBuiltinAsset,isRetiredArenaAsset,isRetiredArenaModel} from './model-assets.js';
+import {rampGeometry,archGeometry,archBoxSpecs,stairsGeometry,vaultGeometry,vaultBoxSpecs} from './texture-geometry.js';
 
 const actionIdPattern=/^[a-z0-9-]{1,40}$/i;
 const terminalKeys=['Enter','Backspace','Clear','Space','ArrowUp','ArrowDown'];
@@ -69,11 +70,13 @@ export function normalizePartReaction(value,zone){
     ...(sound?{sound,soundVolume:number(value.soundVolume,0,1,.6)}:{})};
 }
 export const modelStorageKey = 'gorilla-lab-models-v1';
-export const modelLimits = Object.freeze({ models: 24, parts: 64, fileBytes: 2_500_000, textureBytes: 160_000 });
+export const modelLimits = Object.freeze({ models: 24, parts: 64, structureParts: 256, fileBytes: 2_500_000, textureBytes: 160_000 });
 const texturePattern=/^data:image\/(?:png|jpeg|webp);base64,[a-z0-9+/=\r\n]+$/i;
 export const modelShapes = Object.freeze({
   box: 'Cube', sphere: 'Sphère', cylinder: 'Cylindre', cone: 'Cône',
-  torus: 'Anneau', capsule: 'Capsule', tetrahedron:'Tétraèdre régulier', diamond: 'Diamant',custom:'Forme libre',asset:'Asset du jeu',
+  torus: 'Anneau', capsule: 'Capsule', tetrahedron:'Tétraèdre régulier', diamond: 'Diamant',
+  ramp: 'Rampe', arch: 'Arche', stairs: 'Escalier', vault: 'Voûte',
+  custom:'Forme libre',asset:'Asset du jeu',
 });
 export const modelSurfaces = Object.freeze({
   plain: 'Uni', grid: 'Grille', stripes: 'Rayures', wood: 'Bois', windows:'Façade éclairée', concrete:'Béton strié', ceramic:'Plaques céramiques', speckle: 'Minéral',
@@ -147,8 +150,10 @@ export function normalizeModelPack(input) {
   }
   const ids = new Set();
   const models = input.models.filter(raw=>!isRetiredArenaModel(raw)).map(raw => {
+    const isStructure = raw?.kind === 'structure';
+    const maxParts = isStructure ? modelLimits.structureParts : modelLimits.parts;
     if (typeof raw?.id !== 'string' || !identifier.test(raw.id) || ids.has(raw.id) ||
-        !Array.isArray(raw.parts) || raw.parts.length > modelLimits.parts) {
+        !Array.isArray(raw.parts) || raw.parts.length > maxParts) {
       throw new Error('Un modèle comporte un identifiant ou une liste de pièces invalide.');
     }
     ids.add(raw.id);
@@ -190,13 +195,13 @@ export function normalizeModelPack(input) {
         ...(actionId?{actionId}:{}),
         ...(reaction?{reaction}:{}),
         ...(Object.hasOwn(avatarJoints,part?.avatarJoint)?{avatarJoint:part.avatarJoint}:{}),
-        ...(Number.isInteger(part?.group)&&part.group>0&&part.group<=modelLimits.parts?{group:part.group}:{}),
+        ...(Number.isInteger(part?.group)&&part.group>0&&part.group<=maxParts?{group:part.group}:{}),
         shape: part?.shape==='asset'&&isBuiltinAsset(part?.assetId)?'asset':Object.hasOwn(modelShapes, part?.shape)&&part.shape!=='asset'?part.shape:'box',
         ...(part?.shape==='asset'&&isBuiltinAsset(part?.assetId)?{assetId:part.assetId}:{}),
         ...(part?.shape==='custom'?{profile:normalizeSketch(part?.profile)}:{}),
-        position: vector(part?.position, 0, -3, 3),
+        position: vector(part?.position, 0, isStructure ? -512 : -3, isStructure ? 512 : 3),
         rotation: vector(part?.rotation, 0, -360, 360),
-        scale: vector(part?.scale, .35, .02, 4),
+        scale: vector(part?.scale, .35, isStructure ? .01 : .02, isStructure ? 512 : 4),
         color: typeof part?.color === 'string' && colorPattern.test(part.color) ? part.color : '#51bdd2',
         ...(Object.hasOwn(modelPartZones,part?.zone)?{zone:part.zone}:{}),
         ...(part?.zone==='trigger'&&typeof part?.notice?.text==='string'&&part.notice.text.trim()
@@ -224,7 +229,23 @@ export function readModelPack(storage) {
   return { version: 1, models: [], avatarId: null };
 }
 
-function primitive(shape) {
+function normalizeUnitUv(geometry) {
+  const uv = geometry.attributes.uv;
+  if (!uv) return geometry;
+  let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+  for (let i = 0; i < uv.count; i++) {
+    const u = uv.getX(i), v = uv.getY(i);
+    if (u < minU) minU = u; if (u > maxU) maxU = u;
+    if (v < minV) minV = v; if (v > maxV) maxV = v;
+  }
+  const spanU = maxU - minU || 1, spanV = maxV - minV || 1;
+  for (let i = 0; i < uv.count; i++) {
+    uv.setXY(i, (uv.getX(i) - minU) / spanU, (uv.getY(i) - minV) / spanV);
+  }
+  return geometry;
+}
+
+function primitive(shape, scale) {
   switch (shape) {
     case 'tetrahedron':return new T.TetrahedronGeometry(Math.sqrt(3)/2);
     case 'sphere': return new T.SphereGeometry(.5, 20, 12);
@@ -233,6 +254,15 @@ function primitive(shape) {
     case 'torus': return new T.TorusGeometry(.365, .135, 8, 24);
     case 'capsule': return new T.CapsuleGeometry(.28, .44, 6, 16);
     case 'diamond': return new T.OctahedronGeometry(.5);
+    case 'ramp': return normalizeUnitUv(rampGeometry(1, 1, 1));
+    case 'arch': return normalizeUnitUv(archGeometry(1, 1, 1));
+    case 'vault': return normalizeUnitUv(vaultGeometry(1, 1, 1));
+    case 'stairs': {
+      const w = Math.max(.05, scale?.[0] ?? 1), h = Math.max(.05, scale?.[1] ?? 1), d = Math.max(.05, scale?.[2] ?? 1);
+      const geometry = stairsGeometry(w, h, d);
+      geometry.scale(1 / w, 1 / h, 1 / d);
+      return normalizeUnitUv(geometry);
+    }
     default: return new T.BoxGeometry(1, 1, 1);
   }
 }
@@ -356,9 +386,10 @@ function partPoseMatrix(pose){
     new T.Quaternion().setFromEuler(new T.Euler(...pose.rotation.map(T.MathUtils.degToRad),'ZYX')),
     new T.Vector3(...pose.scale));
 }
-export function createModelPartGeometry(part,metricScale=new T.Vector3(...part.scale),metricTransform=null,strict=false) {
+export function createModelPartGeometry(part,metricScale=new T.Vector3(...(part.scale??[1,1,1])),metricTransform=null,strict=false) {
+  const partPos=part.position??[0,0,0],partRot=part.rotation??[0,0,0],partScale=part.scale??[1,1,1];
   const asset=part.shape==='asset'?getBuiltinAsset(part.assetId):null;
-  const primitiveGeometry = part.shape==='custom'?createSketchGeometry(part.profile):asset?.geometry?.clone()??primitive(part.shape);
+  const primitiveGeometry = part.shape==='custom'?createSketchGeometry(part.profile):asset?.geometry?.clone()??primitive(part.shape,partScale);
   let geometry = primitiveGeometry.index ? primitiveGeometry.toNonIndexed() : primitiveGeometry;
   if (geometry !== primitiveGeometry) primitiveGeometry.dispose();
   if(!geometry.attributes.uv)geometry.setAttribute('uv',new T.Float32BufferAttribute(new Float32Array(geometry.attributes.position.count*2),2));
@@ -384,12 +415,12 @@ export function createModelPartGeometry(part,metricScale=new T.Vector3(...part.s
     }finally{operand?.dispose();}
   }
   if(part.paint||part.stickers?.length)addModelStickerCoordinates(geometry);
-  const angles = part.rotation.map(T.MathUtils.degToRad);
-  geometry.scale(...part.scale);
+  const angles = partRot.map(T.MathUtils.degToRad);
+  geometry.scale(...partScale);
   geometry.rotateX(angles[0]);
   geometry.rotateY(angles[1]);
   geometry.rotateZ(angles[2]);
-  geometry.translate(...part.position);
+  geometry.translate(...partPos);
   const tint = new T.Color(part.surfaceMaterial?'#ffffff':part.color);
   const count = geometry.attributes.position.count;
   const colors = new Float32Array(count * 3);
@@ -596,19 +627,42 @@ export function modelCollisionGeometry(model,mapDimensions=null){
 }
 
 // Preserve openings and bends in automatic collisions for complex static structures.
+const archPrimitiveShapes=new Set(['ramp','arch','stairs','vault']);
+function isNonQuarterRotation(rotation){
+  return (rotation??[]).some(angle=>{
+    const mod=((angle%90)+90)%90;
+    return mod>1e-3&&90-mod>1e-3;
+  });
+}
 export function modelStaticCollisionGeometries(model,dimensions){
   if(model.kind!=='structure'||model.hitbox?.mode==='custom'||model.hitbox?.mode==='box'||
       model.parts.some(part=>part.zone==='trigger')||
-      !model.parts.some(part=>part.shape==='custom'&&['sweep','mesh'].includes(part.profile?.mode)||part.booleans?.length))return null;
+      !(model.parts.some(part=>part.shape==='custom'&&['sweep','mesh'].includes(part.profile?.mode)||part.booleans?.length||archPrimitiveShapes.has(part.shape))
+        ||(model.partCollisions===true&&model.parts.some(part=>part.zone!=='pass'&&isNonQuarterRotation(part.rotation)))))return null;
   const bounds=modelBounds(model),center=bounds.getCenter(new T.Vector3());
   const ratio=dimensions.clone().divide(bounds.getSize(new T.Vector3()).max(new T.Vector3(1e-5,1e-5,1e-5)));
   return model.parts.filter(part=>part.zone!=='pass').flatMap(part=>{
+    const angles=(part.rotation??[0,0,0]).map(T.MathUtils.degToRad);
+    const transform=geo=>geo.scale(...part.scale)
+      .rotateX(angles[0]).rotateY(angles[1]).rotateZ(angles[2])
+      .translate(part.position[0]-center.x,part.position[1]-center.y,part.position[2]-center.z)
+      .scale(ratio.x,ratio.y,ratio.z);
     if(part.booleans?.length||part.shape==='custom'&&part.profile?.mode==='mesh'){
       const shape=createModelPartGeometry(part);
       shape.translate(-center.x,-center.y,-center.z).scale(ratio.x,ratio.y,ratio.z);
       const hulls=solidCollisionGeometries(shape);
       shape.dispose();
       return hulls;
+    }
+    if(part.shape==='arch'||part.shape==='vault'){
+      const specs=part.shape==='vault'?vaultBoxSpecs(1,1,1):archBoxSpecs(1,1,1);
+      return specs.map(spec=>transform(new T.BoxGeometry(spec.w,spec.h,spec.d).translate(spec.x,spec.y,spec.z)));
+    }
+    if(part.shape==='ramp'||part.shape==='stairs'){
+      return [transform(rampGeometry(1,1,1))];
+    }
+    if(part.shape==='box'){
+      return [transform(new T.BoxGeometry(1,1,1))];
     }
     if(part.shape!=='custom'||part.profile?.mode!=='sweep'){
       const source=createModelPartGeometry(part);
@@ -617,11 +671,7 @@ export function modelStaticCollisionGeometries(model,dimensions){
       if(points.length<4)return [];
       return [new ConvexGeometry(points).translate(-center.x,-center.y,-center.z).scale(ratio.x,ratio.y,ratio.z)];
     }
-    const angles=part.rotation.map(T.MathUtils.degToRad);
-    return createSweepCollisionGeometries(part.profile).map(geometry=>geometry.scale(...part.scale)
-      .rotateX(angles[0]).rotateY(angles[1]).rotateZ(angles[2])
-      .translate(part.position[0]-center.x,part.position[1]-center.y,part.position[2]-center.z)
-      .scale(ratio.x,ratio.y,ratio.z));
+    return createSweepCollisionGeometries(part.profile).map(geometry=>transform(geometry));
   });
 }
 export function modelCollisionZones(model,mapDimensions=null){
@@ -632,6 +682,21 @@ export function modelCollisionZones(model,mapDimensions=null){
   const ratio=mapDimensions?mapDimensions.clone().divide(size):new T.Vector3(1,1,1);
   return model.parts.flatMap(part=>{
     if(part.zone==='pass')return [];
+    if((part.shape==='arch'||part.shape==='vault')&&part.zone!=='trigger'&&!part.booleans?.length){
+      const specs=part.shape==='vault'?vaultBoxSpecs(1,1,1):archBoxSpecs(1,1,1);
+      const angles=(part.rotation??[0,0,0]).map(T.MathUtils.degToRad);
+      return specs.map(spec=>{
+        const geometry=new T.BoxGeometry(spec.w,spec.h,spec.d).translate(spec.x,spec.y,spec.z)
+          .scale(...part.scale).rotateX(angles[0]).rotateY(angles[1]).rotateZ(angles[2]).translate(...part.position);
+        geometry.computeBoundingBox();
+        const box=geometry.boundingBox;
+        const zone={mode:'solid',name:part.name,notice:part.notice,portal:part.portal,
+          center:box.getCenter(new T.Vector3()).sub(center).multiply(ratio),
+          size:box.getSize(new T.Vector3()).multiply(ratio).max(new T.Vector3(.01,.01,.01))};
+        geometry.dispose();
+        return zone;
+      });
+    }
     const geometry=createModelPartGeometry(part);
     geometry.computeBoundingBox();
     const box=geometry.boundingBox;

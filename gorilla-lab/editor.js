@@ -111,7 +111,7 @@ const toolHelp = {
   model: 'Choisis un modèle dans la bibliothèque, puis clique dans la vue 3D ou sur le plan pour le poser.',
 };
 const spawnSelection=-2;
-let map, selected = -1, tool = 'move', gesture = null, ghost = null, audioEditor, trafficEditor, entityEditor;
+let map, selected = -1, tool = 'move', gesture = null, ghost = null, audioEditor, trafficEditor, entityEditor, generatorEditor;
 let pieceMeshStats=[],sceneMeshStats=null;
 const editorEvents=[];
 function editorTrace(event,details={},level='info'){
@@ -737,6 +737,95 @@ const ghostMarker = new T.Mesh(spawn.geometry, new T.MeshBasicMaterial({
 }));
 ghostBox.visible = ghostMarker.visible = false;
 scene.add(ghostBox, ghostMarker);
+const generatorPreviewGroup=new T.Group();
+generatorPreviewGroup.name='generator-live-preview';
+scene.add(generatorPreviewGroup);
+const generatorPreviewBoxEdges=new T.EdgesGeometry(sharedBox);
+const generatorPreviewEdgeMaterial=new T.LineBasicMaterial({color:'#6ee6ff',transparent:true,opacity:.46});
+const generatorPreviewZoneMaterial=new T.LineBasicMaterial({color:'#78f0e2',transparent:true,opacity:.82});
+const generatorPreviewTint=new T.Color('#68e1ff');
+const generatorSharedGeometries=new Set([sharedBox,sharedRamp,sharedArch,sharedStairs,sharedVault,generatorPreviewBoxEdges]);
+function clearGeneratorPreview(){
+  for(const node of [...generatorPreviewGroup.children]){
+    generatorPreviewGroup.remove(node);
+    node.traverse(child=>{
+      if(child.geometry&&!generatorSharedGeometries.has(child.geometry))child.geometry.dispose();
+      if(child.material&&child.material!==generatorPreviewEdgeMaterial&&child.material!==generatorPreviewZoneMaterial){
+        if(child.userData.isModelMaterial)disposeModelMaterial(child.material);
+        else if(Array.isArray(child.material))child.material.forEach(mat=>mat.dispose());
+        else child.material.dispose();
+      }
+    });
+  }
+}
+function setGeneratorPreview(pieces,zone=null){
+  clearGeneratorPreview();
+  if(!Array.isArray(pieces)||!pieces.length){queueRender();return;}
+  if(zone&&Number.isFinite(zone.x)&&Number.isFinite(zone.z)&&Number.isFinite(zone.w)&&Number.isFinite(zone.d)){
+    const hw=zone.w/2,hd=zone.d/2,y=(zone.y??0)+.04;
+    const pts=[
+      new T.Vector3(zone.x-hw,y,zone.z-hd),
+      new T.Vector3(zone.x+hw,y,zone.z-hd),
+      new T.Vector3(zone.x+hw,y,zone.z+hd),
+      new T.Vector3(zone.x-hw,y,zone.z+hd),
+    ];
+    const loop=new T.LineLoop(new T.BufferGeometry().setFromPoints(pts),generatorPreviewZoneMaterial);
+    loop.renderOrder=8;
+    generatorPreviewGroup.add(loop);
+  }
+  const showEdges=pieces.length<=160;
+  for(const piece of pieces){
+    const w=Math.max(.02,piece.w??1),h=Math.max(.02,piece.h??1),d=Math.max(.02,piece.d??1);
+    const pose={...piece,w,h,d,pitch:piece.pitch??0,yaw:piece.yaw??0,roll:piece.roll??0};
+    if(piece.model){
+      const geometry=createModelUnitGeometry(piece.model,new T.Vector3(w,h,d),piece.modelTextureScale);
+      const material=createModelMaterial(piece.model,piece.modelTextureScale);
+      for(const mat of Array.isArray(material)?material:[material]){
+        mat.transparent=true;
+        mat.opacity=Math.min(mat.opacity??1,.82);
+        mat.polygonOffset=true;mat.polygonOffsetFactor=-1;mat.polygonOffsetUnits=-1;
+        if(mat.emissive){mat.emissive.set('#145064');mat.emissiveIntensity=.28;}
+        else if(mat.color)mat.color.lerp(generatorPreviewTint,.14);
+      }
+      const mesh=new T.Mesh(geometry,material);
+      mesh.userData.isModelMaterial=true;
+      if(showEdges){
+        const outline=new T.LineSegments(generatorPreviewBoxEdges,generatorPreviewEdgeMaterial);
+        mesh.add(outline);
+      }
+      placeMesh(mesh,pose);
+      generatorPreviewGroup.add(mesh);
+      continue;
+    }
+    const primitive=piece.primitive??'box';
+    const geometry=primitive==='ramp'?sharedRamp:
+      primitive==='arch'?sharedArch:
+      primitive==='stairs'?sharedStairs:
+      primitive==='vault'?sharedVault:
+      primitive!=='box'?decorPrimitiveGeometry(primitive,w,h,d):sharedBox;
+    let material;
+    if(piece.lamp){
+      material=new T.MeshBasicMaterial({color:piece.lamp.color||'#ffe9a8',transparent:true,opacity:.86});
+    }else if(piece.water){
+      material=new T.MeshLambertMaterial({color:piece.water.color||'#3da4c4',transparent:true,opacity:.48,depthWrite:false});
+    }else{
+      const baseColor=new T.Color(materialColors[piece.material??0]??'#8fa4b0').multiply(new T.Color(piece.color||'#ffffff'));
+      baseColor.lerp(generatorPreviewTint,.18);
+      material=new T.MeshLambertMaterial({
+        color:baseColor,transparent:true,opacity:piece.solid===false?.45:.80,depthWrite:piece.solid!==false,
+        emissive:'#144b5c',emissiveIntensity:.26,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1,
+      });
+    }
+    const mesh=new T.Mesh(geometry,material);
+    if(showEdges&&primitive==='box'){
+      const outline=new T.LineSegments(generatorPreviewBoxEdges,generatorPreviewEdgeMaterial);
+      mesh.add(outline);
+    }
+    placeMesh(mesh,pose);
+    generatorPreviewGroup.add(mesh);
+  }
+  queueRender();
+}
 const wallPoints=[];
 const wallLine=new T.Line(new T.BufferGeometry(),new T.LineBasicMaterial({color:'#76dcf7',depthTest:false}));
 wallLine.renderOrder=12;wallLine.frustumCulled=false;scene.add(wallLine);
@@ -1611,6 +1700,7 @@ function updateInspector() {
     }
     for(const field of $('light-fields').querySelectorAll('[data-lamp-transform]'))field.value=piece[field.dataset.lampTransform];
   }
+  generatorEditor?.syncSelection?.();
 }
 
 function applyEnvironmentPreview(){
@@ -1779,7 +1869,7 @@ function addPiece(piece) {
   notice(piece.name + ' ajouté à la map.');
 }
 
-const generatorEditor=createDecorGeneratorEditor($('generator-dialog'),{
+generatorEditor=createDecorGeneratorEditor($('generator-dialog'),{
   groups:()=>map.generators??[],
   context:id=>map.pieces.filter(piece=>!id||piece.generatorId!==id),
   capacity:id=>maxPieces-map.pieces.filter(piece=>!id||piece.generatorId!==id).length,
@@ -1789,13 +1879,26 @@ const generatorEditor=createDecorGeneratorEditor($('generator-dialog'),{
     const piece=current();
     return piece&&!piece.water&&!piece.terrain&&!piece.flight&&!piece.excavation?piece:null;
   },
+  selectionGroupPieces(){
+    return selectedPieceIndices()
+      .map(index=>map.pieces[index])
+      .filter(piece=>piece&&!piece.water&&!piece.terrain&&!piece.flight&&!piece.excavation)
+      .map(piece=>structuredClone(piece));
+  },
   selectionGroup:()=>current()?.generatorId??null,
   initialZone(){
     const piece=current();
-    return piece?{x:piece.x,z:piece.z,y:piece.y+piece.h/2,w:24,d:24}:
-      {x:planRange.cx,z:planRange.cz,y:0,w:24,d:24};
+    if(piece)return {x:piece.x,z:piece.z,y:piece.y+piece.h/2,w:24,d:24};
+    return {
+      x:Math.round(controls.target.x*2)/2,
+      z:Math.round(controls.target.z*2)/2,
+      y:Math.max(0,Math.round(controls.target.y*4)/4),
+      w:24,d:24,
+    };
   },
+  preview3D(pieces,zone){setGeneratorPreview(pieces,zone);},
   apply(id,request,preview){
+    setGeneratorPreview(null);
     const generatorId=id??'gen-'+crypto.getRandomValues(new Uint32Array(2)).join('-');
     const generators=(map.generators??[]).filter(entry=>entry.id!==generatorId);
     generators.push({id:generatorId,...request});
@@ -1811,11 +1914,15 @@ const generatorEditor=createDecorGeneratorEditor($('generator-dialog'),{
     map.pieces=[...pieces,...validated];
     pieceViewIds=viewIds;
     multiSelection.clear();
-    selected=pieces.length;
+    if(validated.length>1&&validated.length<=12){
+      for(let i=0;i<validated.length;i++)multiSelection.add(pieces.length+i);
+    }
+    selected=validated.length?pieces.length:-1;
     sync();
-    notice(validated.length+' pièces générées.');
+    notice(validated.length+(validated.length>1?' objets générés.':' objet généré.')+' Ctrl Z pour annuler.');
   },
   detach(id){
+    setGeneratorPreview(null);
     remember();
     map.generators=map.generators.filter(entry=>entry.id!==id);
     if(!map.generators.length)delete map.generators;
@@ -1948,6 +2055,7 @@ function fitViews() {
 
 // Remplace la carte courante en conservant une entrée d’annulation.
 function loadMap(next, message) {
+  generatorEditor?.close?.();
   dryCamera=null;waterEditor.resetPreview();
   $('debug-wire').checked=false;
   remember();
