@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Atelier Gorilla Lab R112</title>
+<title>Atelier Gorilla Lab R114</title>
 <style>
   :root{color-scheme:dark;--page:#101b22;--panel:#192932;--border:#334b58;--text:#f5efdf;--muted:#b4cbd1;--accent:#ffda90;--field:#12232c}
   *{box-sizing:border-box}
@@ -420,7 +420,7 @@
 </head>
 <body>
   <header class="header">
-    <h1>Atelier des cartes <small style="font-size:11px;color:var(--muted)">Gorilla Lab R112</small></h1>
+    <h1>Atelier des cartes <small style="font-size:11px;color:var(--muted)">Gorilla Lab R114</small></h1>
     <a href="./">Retour au jeu</a>
     <a href="./model-editor.html" id="open-model-editor" title="Ouvrir GORILLA / FOUNDRY pour créer et modifier les modèles">✎ Atelier modèles</a>
     <div class="header-actions">
@@ -463,7 +463,7 @@
           <option value="fence">Barrière</option><option value="stair">Marche</option>
           <option value="tiny">Petit objet de décor</option>
           <option value="sphere">Sphère</option><option value="cylinder">Cylindre</option>
-          <option value="cone">Cône</option><option value="torus">Anneau</option><option value="capsule">Capsule</option>
+          <option value="cone">Cône</option><option value="torus">Anneau</option><option value="capsule">Capsule</option><option value="arch">Arche / Voûte</option><option value="stairs">Escalier plein</option><option value="vault">Voûte en berceau</option>
         </select></label>
         <button class="tool" data-tool="preset">Formes</button>
             <button class="tool" id="spawn-tool" data-tool="spawn" aria-pressed="false">Départ <kbd>4</kbd></button>
@@ -688,6 +688,7 @@
             <label>Rotation de texture (°)<input id="p-uvRotation" type="number" min="-360" max="360" step="5"></label>
             <label>Décalage texture X<input id="p-uvOffsetX" type="number" min="-100" max="100" step=".1"></label>
             <label>Décalage texture Y<input id="p-uvOffsetY" type="number" min="-100" max="100" step=".1"></label>
+            <label class="wide">Aligner texture au monde (sans raccords)<input id="p-worldUv" type="checkbox"></label>
             <button id="uv-reset" class="wide">Réinitialiser la position de texture</button>
             <label class="wide">Préréglage<select id="surface"><option value="">Choisir une surface</option><option value="normal">Normale</option><option value="ice">Glace</option><option value="rubber">Caoutchouc</option><option value="moon">Faible gravité</option></select></label>
             <label>Adhérence<input id="p-grip" type="number" step=".05"></label>
@@ -917,7 +918,7 @@
     <button data-context-action="focus">Cadrer</button>
     <button data-context-action="delete">Supprimer</button>
   </div>
-  <script defer src="./gorilla-editor-r39.js?v=R112"></script>
+  <script defer src="./gorilla-editor-r39.js?v=R114"></script>
 </body>
 </html>
 
