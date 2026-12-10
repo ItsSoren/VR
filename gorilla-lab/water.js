@@ -363,9 +363,12 @@ export function makeWaterMesh(piece,textures){
           vec2 foamPoint=vec2(dot(surfacePoint,heading),dot(surfacePoint,across))/max(.35,wavelength);
           foamPoint+=vec2(-t*pace*.18,t*pace*.025);
           float foamPatch=waterNoise(foamPoint*vec2(2.0,.83)+vec2(17.3,5.1));
-          float crest=smoothstep(foamThreshold+.04,foamThreshold+.32,swell+(foamPatch-.5)*.12);
+          float crestLevel=swell+(foamPatch-.5)*.12;
+          float crestAA=max(.025,fwidth(crestLevel));
+          float crest=smoothstep(foamThreshold+.04-crestAA,foamThreshold+.24+crestAA,crestLevel);
           float strand=waterNoise(foamPoint*vec2(25.,4.8)+driftField*.45);
-          float lace=1.-smoothstep(.06,.24,abs(strand-.50));
+          float strandAA=min(.20,fwidth(strand));
+          float lace=1.-smoothstep(.06,.24+strandAA,abs(strand-.50));
           float breakup=smoothstep(.42,.72,foamPatch);
           float mask=foam*crest*breakup*mix(.17,.86,lace)*smoothstep(.025,.18,waveMeters)
             *(1.-smoothstep(30.,100.,distance(cameraPosition,worldPoint)));
@@ -377,9 +380,8 @@ export function makeWaterMesh(piece,textures){
         #include <colorspace_fragment>
         #include <fog_fragment>
         #ifdef USE_FOG
-          #ifndef FOG_EXP2
-            gl_FragColor.a=mix(gl_FragColor.a,1.,smoothstep(fogNear,fogFar,vFogDepth));
-          #endif
+          // Match the fog on transparent water for both fog modes.
+          gl_FragColor.a=mix(gl_FragColor.a,1.,fogFactor);
         #endif
       }`,
   });

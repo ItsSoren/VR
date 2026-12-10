@@ -41,6 +41,11 @@ test('planar capture excludes sky and sun, preserves clear state and rate budget
  const reflect=createWaterReflection(renderer,scene,null);
  reflect([surface],camera.position,camera,0,true,7);assert.equal(passes,1);
  reflect([surface],camera.position,camera,17,true,7);assert.equal(passes,1);
+ const stationaryMix=mesh.material.uniforms.sceneReflectionMix.value;assert.ok(stationaryMix>.9);
+ camera.position.x+=1;camera.updateMatrixWorld();
+ reflect([surface],camera.position,camera,34,true,7);assert.equal(passes,1);assert.equal(mesh.material.uniforms.sceneReflectionMix.value,0);
+ reflect([surface],camera.position,camera,201,true,7);assert.equal(passes,2);assert.ok(mesh.material.uniforms.sceneReflectionMix.value>.9);
+ reflect([surface],camera.position,camera,220,false,7);assert.equal(mesh.material.uniforms.sceneReflection.value,null);
  assert.equal(scene.background,sky);assert.equal(sun.visible,true);assert.equal(clear.getHexString(),'abcdef');assert.equal(alpha,1);assert.equal(target,null);
 });
 
@@ -48,5 +53,12 @@ test('planar capture excludes sky and sun, preserves clear state and rate budget
 test('whitecap shader does not declare GLSL reserved identifiers',()=>{
  const mesh=makeWaterMesh({x:0,y:0,z:0,w:12,h:3,d:12,yaw:0,water:normalizeWater({...waterPresets.ocean})});
  assert.doesNotMatch(mesh.material.fragmentShader,/\b(?:float|vec[234])\s+patch\b/);
+ mesh.geometry.dispose();mesh.material.dispose();
+});
+
+ test('water surface opacity converges to fog for linear and exponential modes',()=>{
+ const mesh=makeWaterMesh({x:0,y:0,z:0,w:12,h:3,d:12,yaw:0,water:normalizeWater({...waterPresets.ocean})});
+ assert.match(mesh.material.fragmentShader,/gl_FragColor\.a=mix\(gl_FragColor\.a,1\.,fogFactor\)/);
+ assert.match(mesh.material.fragmentShader,/fwidth\(crestLevel\)/);
  mesh.geometry.dispose();mesh.material.dispose();
 });

@@ -1,9 +1,10 @@
-import {Color,MathUtils,Matrix4,PlaneGeometry,CubeCamera,WebGLCubeRenderTarget,PMREMGenerator} from 'three';
+import {Color,MathUtils,Matrix4,Vector3,Quaternion,PlaneGeometry,CubeCamera,WebGLCubeRenderTarget,PMREMGenerator} from 'three';
 import {Reflector} from 'three/addons/objects/Reflector.js';
 
 export function createWaterReflection(renderer,scene,mirror){
   let reflector,active,lastRender=-Infinity,previousWidth=0;
   const inverse=new Matrix4(),clearColor=new Color();
+  const capturedPosition=new Vector3(),capturedRotation=new Quaternion(),currentPosition=new Vector3(),currentRotation=new Quaternion();
   let probeOwner=null,probeTarget=null,probeAttempt=null,activeSince=0,probeEnvironment=null;
   function discardProbe(){
     if(probeOwner)delete probeOwner.mesh.userData.bakedReflection;
@@ -54,7 +55,10 @@ export function createWaterReflection(renderer,scene,mirror){
       if(distance<minDistance){minDistance=distance;next=surface;}
     }
     if(next!==active){
-      if(active)active.mesh.material.uniforms.sceneReflectionMix.value=0;
+      if(active){
+        const old=active.mesh.material.uniforms;
+        old.sceneReflectionMix.value=0;old.sceneReflection.value=null;
+      }
       active=next;activeSince=time;
       lastRender=-Infinity;
     }
@@ -64,7 +68,15 @@ export function createWaterReflection(renderer,scene,mirror){
     }
     const uniforms=active.mesh.material.uniforms;
     const nearWater=MathUtils.smoothstep(position.y-active.volume.top,.025,.19);
-    if(uniforms.sceneReflection.value)uniforms.sceneReflectionMix.value=.96*nearWater;
+    if(uniforms.sceneReflection.value){
+      camera.getWorldPosition(currentPosition);camera.getWorldQuaternion(currentRotation);
+      const movement=capturedPosition.distanceTo(currentPosition);
+      const rotation=capturedRotation.angleTo(currentRotation);
+      // Reprojection becomes unreliable with rapid head motion. Fade to the
+      // per-frame environment instead of increasing the planar capture budget.
+      const confidence=(1-MathUtils.smoothstep(movement,.12,.9))*(1-MathUtils.smoothstep(rotation,.06,.4));
+      uniforms.sceneReflectionMix.value=.96*nearWater*confidence;
+    }
     if(time-lastRender<(quality>=8?125:200))return;
     lastRender=time;
     if(!reflector){
@@ -96,6 +108,7 @@ export function createWaterReflection(renderer,scene,mirror){
       uniforms.sceneReflection.value=reflector.getRenderTarget().texture;
       inverse.copy(reflector.matrixWorld).invert();
       uniforms.sceneReflectionMatrix.value.multiplyMatrices(reflector.material.uniforms.textureMatrix.value,inverse);
+      camera.getWorldPosition(capturedPosition);camera.getWorldQuaternion(capturedRotation);
       uniforms.sceneReflectionMix.value=.96*nearWater;
     }finally{
       scene.background=background;renderer.setClearColor(clearColor,clearAlpha);if(sunDisk)sunDisk.visible=sunVisible;

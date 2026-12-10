@@ -1,7 +1,7 @@
 {
   "name": "gorilla-lab",
   "private": true,
-  "version": "0.111.2",
+  "version": "0.112.0",
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
