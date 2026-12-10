@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
-import {createWaterVision} from '../gorilla-lab/water.js';
+import {createWaterVision,makeWaterMesh,normalizeWater,waterPresets} from '../gorilla-lab/water.js';
 import {createWaterReflection} from '../gorilla-lab/water-reflection.js';
 const volume={config:{filter:'#183c66',clarity:20}};
 test('marine fog and background match at depth, restore original air and sky',()=>{
@@ -42,4 +42,11 @@ test('planar capture excludes sky and sun, preserves clear state and rate budget
  reflect([surface],camera.position,camera,0,true,7);assert.equal(passes,1);
  reflect([surface],camera.position,camera,17,true,7);assert.equal(passes,1);
  assert.equal(scene.background,sky);assert.equal(sun.visible,true);assert.equal(clear.getHexString(),'abcdef');assert.equal(alpha,1);assert.equal(target,null);
+});
+
+// GLSL reserves patch (tessellation qualifier); a valid JavaScript module alone cannot detect it.
+test('whitecap shader does not declare GLSL reserved identifiers',()=>{
+ const mesh=makeWaterMesh({x:0,y:0,z:0,w:12,h:3,d:12,yaw:0,water:normalizeWater({...waterPresets.ocean})});
+ assert.doesNotMatch(mesh.material.fragmentShader,/\b(?:float|vec[234])\s+patch\b/);
+ mesh.geometry.dispose();mesh.material.dispose();
 });
