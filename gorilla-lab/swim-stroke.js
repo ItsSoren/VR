@@ -1,12 +1,18 @@
 // A swim stroke is measured relative to the player, never from rig motion.
 // The power stroke follows the full gaze direction; recovery has much less drag.
+const MAX_STROKE_SPEED=9;
+const MAX_STROKE_SPEED_SQ=MAX_STROKE_SPEED*MAX_STROKE_SPEED;
+const SPIKE_SPEED_SQ=18*18;
+
 export function applySwimStroke(velocity,stroke,heading,side,propulsion,dt,lookY=0){
   const speedSq=stroke.lengthSq();
-  if(!Number.isFinite(speedSq)||speedSq<.06||speedSq>81||dt<=0||dt>.12)return false;
+  if(!Number.isFinite(speedSq)||speedSq<.06||speedSq>=SPIKE_SPEED_SQ||dt<=0||dt>.12)return false;
+  const clampScale=speedSq>MAX_STROKE_SPEED_SQ?MAX_STROKE_SPEED/Math.sqrt(speedSq):1;
+  const sx=stroke.x*clampScale,sy=stroke.y*clampScale,sz=stroke.z*clampScale;
   const sin=Math.sin(heading),cos=Math.cos(heading);
-  const forward=-sin*stroke.x-cos*stroke.z;
-  const lateral=cos*stroke.x-sin*stroke.z;
-  const vertical=stroke.y;
+  const forward=-sin*sx-cos*sz;
+  const lateral=cos*sx-sin*sz;
+  const vertical=sy;
   const pitchSin=Math.max(-1,Math.min(1,Number.isFinite(lookY)?lookY:0));
   const pitchCos=Math.sqrt(Math.max(0,1-pitchSin*pitchSin));
   // Rotate the hand reaction into the gaze frame, including vertical pitch.

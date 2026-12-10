@@ -239,7 +239,7 @@ test('VR gaze swimming, desktop 3D gaze swimming, and smooth ledge exit work acr
   // Invalid inputs (too slow, tracking spike, bad dt, NaN) are safely rejected
   const v=new T.Vector3();
   assert.equal(applySwimStroke(v,new T.Vector3(.1,0,0),0,'left',1,1/72),false);
-  assert.equal(applySwimStroke(v,new T.Vector3(0,10,0),0,'left',1,1/72),false);
+  assert.equal(applySwimStroke(v,new T.Vector3(0,20,0),0,'left',1,1/72),false);
   assert.equal(applySwimStroke(v,new T.Vector3(0,0,-2),0,'left',1,0),false);
   assert.equal(applySwimStroke(v,new T.Vector3(0,0,-2),0,'left',1,.2),false);
   assert.equal(applySwimStroke(v,new T.Vector3(NaN,0,0),0,'left',1,1/72),false);

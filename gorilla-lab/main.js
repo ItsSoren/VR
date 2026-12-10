@@ -2048,7 +2048,7 @@ function character(frame,space,pose,dt,inputDt=dt){
   const immersion=volume?T.MathUtils.clamp((maps.waterHeight(volume,worldHead.x,worldHead.z)-rig.position.y)/Math.max(.5,head.y),0,1):0;
   const swimming=Boolean(volume&&immersion>(swimmingLast?.20:.27)&&!riddenVehicle);
   if(swimming!==swimmingLast){
-    locomotion.reset();
+    if(!(inVR&&settings.vrTravel===1))locomotion.reset();
     if(swimming){
       underSurfaceCrouch=0;
       showGameHint(inVR?'Nage en repoussant l’eau avec les mains.':'Nage · Espace pour remonter · Ctrl pour plonger');
@@ -2064,8 +2064,18 @@ function character(frame,space,pose,dt,inputDt=dt){
     if(!menu&&!settings.mapEdit&&settings.vrTravel===2)readMoveStick(leftInput?.gamepad,moveStick);
     else moveStick.set(0,0);
     if(swimming){
+      if(useGorilla){
+        handBoxes.length=0;
+        for(const box of activeBoxes)handBoxes.push(box);
+        if(settings.collisions&&settings.objects)for(const body of blockers)if(body.handCollider&&!body.owner)handBoxes.push(body.handCollider);
+        locomotion.move({head:worldHead,dt,inputDt,gravity,settings,boxes:handBoxes,velocity,movement:delta,reach:armSegmentLength()*2+.16,inWater:true});
+      }
       for(const [i,h] of hands.entries()){
         const sample=swimSamples[i];
+        if(useGorilla&&h.surface){
+          sample.volume=null;
+          continue;
+        }
         const wet=h.valid&&!menu?maps.waterAt(h.target.x,h.target.z,h.target.y):null;
         if(wet){
           swimPoint.copy(h.target).sub(rig.position);
@@ -2076,15 +2086,17 @@ function character(frame,space,pose,dt,inputDt=dt){
           sample.point.copy(swimPoint);
         }
         sample.volume=wet;
-        if(h.valid){h.locomotionTarget.copy(h.target);h.surface=null;h.groundContact=false;}
+        if(!useGorilla&&h.valid){h.locomotionTarget.copy(h.target);h.surface=null;h.groundContact=false;}
       }
       if(settings.vrTravel===2){
         swimStickDirection(stickTarget,moveStick.x,moveStick.y,bodyYaw,headForward.y);
         velocity.addScaledVector(stickTarget,volume.config.propulsion*5*dt);
       }
-      applyWaterMotion(velocity,volume,immersion,dt,gravity);
-      velocity.clampLength(0,6+volume.config.propulsion*1.5);
-      delta.copy(velocity).multiplyScalar(dt);
+      if(!useGorilla||locomotion.contacts===0){
+        applyWaterMotion(velocity,volume,immersion,dt,gravity);
+        velocity.clampLength(0,6+volume.config.propulsion*1.5);
+        delta.copy(velocity).multiplyScalar(dt);
+      }
     }else{
       for(const sample of swimSamples)sample.volume=null;
       if(useGorilla){
@@ -2163,8 +2175,8 @@ function character(frame,space,pose,dt,inputDt=dt){
       removeInwardVelocity(velocity,playerNormal);
     }
   }
-  if(settings.collisions&&!riddenVehicle&&(!inVR||settings.vrTravel===2)&&
-      (swimming?((!inVR&&(swimAscendHeld||mobileGame?.ascending))||velocity.y>.02||immersion<.55):grounded)){
+  if(settings.collisions&&!riddenVehicle&&(!inVR||settings.vrTravel===2||swimming)&&
+      (swimming?((!inVR&&(swimAscendHeld||mobileGame?.ascending))||velocity.y>.02||immersion<.55||(inVR&&locomotion.contacts>0&&delta.y>.002)):grounded)){
     const minFeet=swimming?maps.waterHeight(volume,worldHead.x,worldHead.z)-.48:-Infinity;
     if(tryPlayerStep({position:worldHead,feetY:rig.position.y,headHeight:head.y,movement:delta,boxes:activeBoxes,swimming,minFeet}))
       velocity.y=Math.max(0,velocity.y);
@@ -2216,20 +2228,24 @@ function character(frame,space,pose,dt,inputDt=dt){
   steps.update({dt:inputDt,inVR,hands,grounded,travel:Math.hypot(appliedMove.x,appliedMove.z),
     volume:settings.stepVolume,enabled:settings.stepAudio&&!landedWithSound&&!swimming,surface:walkingSupport.surface??floor,
     position:rig.position,playSurface:mapAudio.playSurface});
-  if(inVR&&settings.vrTravel===1&&!swimming){
+  if(inVR&&settings.vrTravel===1){
     // L'impulsion utilise le déplacement réalisé, une fois les collisions du corps résolues.
-    const bracedUnderSurface=locomotion.hands.some(({hand,normal})=>hand.surface&&normal.y<-.55);
-    const previousCrouch=underSurfaceCrouch;
-    let nextCrouch=updateUnderSurfaceCrouch(previousCrouch,locomotion.planned.y,appliedMove.y,bracedUnderSurface,head.y,inputDt);
-    if(settings.collisions&&nextCrouch<previousCrouch){
-      candidate.copy(worldHead);candidate.y+=previousCrouch-nextCrouch;
-      const ceiling=handContact(worldHead,candidate,HEAD_RADIUS,activeBoxes,point,playerNormal);
-      if(ceiling&&playerNormal.y<-.35){
-        nextCrouch=previousCrouch-T.MathUtils.clamp(point.y-worldHead.y,0,previousCrouch-nextCrouch);
+    let viewOffsetDelta=0;
+    if(!swimming){
+      const bracedUnderSurface=locomotion.hands.some(({hand,normal})=>hand.surface&&normal.y<-.55);
+      const previousCrouch=underSurfaceCrouch;
+      let nextCrouch=updateUnderSurfaceCrouch(previousCrouch,locomotion.planned.y,appliedMove.y,bracedUnderSurface,head.y,inputDt);
+      if(settings.collisions&&nextCrouch<previousCrouch){
+        candidate.copy(worldHead);candidate.y+=previousCrouch-nextCrouch;
+        const ceiling=handContact(worldHead,candidate,HEAD_RADIUS,activeBoxes,point,playerNormal);
+        if(ceiling&&playerNormal.y<-.35){
+          nextCrouch=previousCrouch-T.MathUtils.clamp(point.y-worldHead.y,0,previousCrouch-nextCrouch);
+        }
       }
+      underSurfaceCrouch=nextCrouch;
+      viewOffsetDelta=nextCrouch-previousCrouch;
     }
-    underSurfaceCrouch=nextCrouch;
-    const result=locomotion.finish(appliedMove,velocity,nextCrouch-previousCrouch);
+    const result=locomotion.finish(appliedMove,velocity,viewOffsetDelta);
     if(result.contacts)contactFrames++;
     if(result.launched){launchCount++;lastLaunch={handSpeed:result.launchSpeed,velocity:velocity.toArray(),t:performance.now()};}
   }

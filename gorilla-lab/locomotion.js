@@ -4,10 +4,12 @@ import {palmCenter} from './hand-skin.js';
 import {extraGroundReach} from './player-pose.js';
 
 const HISTORY_SECONDS = .065;
+const IDLE_RESET_SECONDS = .028;
+const BREAKAWAY_SECONDS = .028;
 const RELEASE_SECONDS = .08;
-const MIN_PUSH_SECONDS = .020;
 export const TRACKING_GAP_SECONDS = .12;
 const STICK_DISTANCE = .035;
+const REACH_STICK_MARGIN = .12;
 const CONTACT_SKIN = .003;
 
 export function updateUnderSurfaceCrouch(offset, plannedY, appliedY, braced, eyeHeight, dt) {
@@ -28,8 +30,10 @@ export class GorillaLocomotion {
         previousPalm: new Vector3(), previousTarget: new Vector3(), offset: new Vector3(),
         normal: new Vector3(), localNormal: new Vector3(), localAnchor: new Vector3(),
         inverseRotation: hand.mesh.quaternion.clone(),
-        previousRotation: hand.mesh.quaternion.clone(), supportShape:null, supportId:null,
-        released: null, releaseSurface: null, releaseTime: 0, tracked: false, eligible: false,
+        previousRotation: hand.mesh.quaternion.clone(), supportShape: null, supportId: null,
+        released: null, releaseSurface: null, releaseTime: 0,
+        reachAssist: 0, previousReachAssist: 0,
+        tracked: false, eligible: false, hadContact: false,
       };
     });
     this.history = Array.from({length: 24}, () => ({duration: 0, distance: new Vector3()}));
@@ -58,66 +62,74 @@ export class GorillaLocomotion {
       state.hand.surface = null;
       state.released = state.releaseSurface = null;
       state.releaseTime = 0;
+      state.reachAssist = state.previousReachAssist = 0;
       state.tracked = state.eligible = state.hadContact = false;
     }
     this.dt = this.contacts = 0;
     this.released = false;
+    this.inWater = false;
   }
 
   clearHistory() {
     this.pushDuration = 0;
+    this.pushSamples = 0;
+    this.idleDuration = 0;
     for (const sample of this.history) sample.duration = 0;
   }
 
   sweep(state, from, to) {
     let boxes = this.boxes;
-    if (state.releaseTime > 0 && this.handMotion.subVectors(to,from).dot(state.normal)>=0 &&
-        boxes.includes(state.releaseSurface)) {
+    if (state.releaseTime > 0 && boxes.includes(state.releaseSurface) &&
+        (this.handMotion.subVectors(to, from).dot(state.normal) >= 0 ||
+         this.flight.dot(state.normal) > 0)) {
       this.castBoxes.length = 0;
       for (const box of boxes) if (box !== state.releaseSurface) this.castBoxes.push(box);
       boxes = this.castBoxes;
     }
-    return this.cast(state,from,to,boxes);
+    return this.cast(state, from, to, boxes);
   }
 
-  cast(state,from,to,boxes,rotate=true) {
-    const {hand,supportShape,previousRotation}=state;
-    const rotation=supportShape?hand.supportRotation:hand.mesh.quaternion;
-    return this.palmContact(from,to,rotation,boxes,this.hit,this.hitNormal,supportShape??undefined,
-      rotate&&supportShape&&state.tracked?previousRotation:rotation);
+  cast(state, from, to, boxes, rotate = true) {
+    const {hand, supportShape, previousRotation} = state;
+    const rotation = supportShape ? hand.supportRotation : hand.mesh.quaternion;
+    return this.palmContact(from, to, rotation, boxes, this.hit, this.hitNormal, supportShape ?? undefined,
+      rotate && supportShape && state.tracked ? previousRotation : rotation);
   }
 
-  move({head, dt, inputDt=dt, gravity, settings, boxes, velocity, movement, reach}) {
+  move({head, dt, inputDt = dt, gravity, settings, boxes, velocity, movement, reach, inWater = false}) {
     this.dt = dt;
     this.inputDt = inputDt;
     this.settings = settings;
     this.boxes = boxes;
+    this.inWater = Boolean(inWater);
     this.contacts = 0;
     this.released = false;
     this.intent.set(0, 0, 0);
     movement.set(0, 0, 0);
     this.flight.copy(velocity);
-    this.flight.y -= gravity * dt;
+    if (!this.inWater) this.flight.y -= gravity * dt;
     this.flight.multiplyScalar(dt);
 
+    let maxReach = reach;
     for (const state of this.hands) {
       const {hand, normal, offset} = state;
-      const shape=hand.hasSupport?hand.supportShape??null:null;
-      const id=hand.hasSupport?hand.held??(hand.remoteHeld||null):null;
-      if(state.supportShape!==shape||state.supportId!==id){
-        if(state.hadContact) this.clearHistory();
-        state.tracked=state.hadContact=false;
-        state.releaseSurface=hand.surface=null;
-        state.releaseTime=0;
-        state.supportShape=shape;
-        state.supportId=id;
+      const shape = hand.hasSupport ? hand.supportShape ?? null : null;
+      const id = hand.hasSupport ? hand.held ?? (hand.remoteHeld || null) : null;
+      if (state.supportShape !== shape || state.supportId !== id) {
+        if (state.hadContact) this.clearHistory();
+        state.tracked = state.hadContact = false;
+        state.releaseSurface = hand.surface = null;
+        state.releaseTime = 0;
+        state.reachAssist = state.previousReachAssist = 0;
+        state.supportShape = shape;
+        state.supportId = id;
       }
       const previous = hand.surface;
       state.released = null;
       hand.surface = null;
       hand.groundContact = false;
       state.releaseTime = Math.max(0, state.releaseTime - dt);
-      state.eligible = hand.valid && ((!hand.held&&!hand.remoteHeld)||hand.hasSupport) && settings.movement !== false;
+      state.eligible = hand.valid && ((!hand.held && !hand.remoteHeld) || hand.hasSupport) && settings.movement !== false;
       if (!state.eligible) {
         if (state.tracked && (state.hadContact || previous || state.releaseSurface)) this.clearHistory();
         state.releaseSurface = null;
@@ -125,20 +137,22 @@ export class GorillaLocomotion {
       }
       if (!hand.valid) continue;
       const target = hand.locomotionTarget.subVectors(hand.target, head);
-      let reachAssist=0,statureReach=0,handReach=reach;
-      if(state.eligible&&!hand.held&&!hand.remoteHeld){
+      let reachAssist = 0, statureReach = 0, handReach = reach;
+      if (state.eligible && !hand.held && !hand.remoteHeld) {
         // Map the lowered controller to the longer virtual arm while keeping horizontal reach intact.
-        const lower=Math.min(1,Math.max(0,(-target.y-.39)/.33));
-        const lowered=lower*lower*(3-2*lower);
+        const lower = Math.min(1, Math.max(0, (-target.y - .39) / .33));
+        const lowered = lower * lower * (3 - 2 * lower);
         // Extend the lowest part of the reach without accelerating an ordinary downstroke.
-        const nearFloor=Math.min(1,Math.max(0,(-target.y-.65)/.11));
-        statureReach=extraGroundReach(settings.size,nearFloor*nearFloor*(3-2*nearFloor));
-        reachAssist=lowered*(.02+(settings.arms??5)*.016)+statureReach;
-        handReach+=statureReach;
-        target.y-=reachAssist;
+        const nearFloor = Math.min(1, Math.max(0, (-target.y - .65) / .11));
+        statureReach = extraGroundReach(settings.size, nearFloor * nearFloor * (3 - 2 * nearFloor));
+        reachAssist = lowered * (.02 + (settings.arms ?? 5) * .016) + statureReach;
+        handReach += statureReach;
+        target.y -= reachAssist;
       }
+      state.reachAssist = reachAssist;
+      if (handReach > maxReach) maxReach = handReach;
       target.clampLength(0, handReach).add(head);
-      if(hand.hasSupport)offset.copy(hand.supportOffset);
+      if (hand.hasSupport) offset.copy(hand.supportOffset);
       else offset.copy(palmCenter).applyQuaternion(hand.mesh.quaternion);
       if (!state.eligible) continue;
 
@@ -152,21 +166,21 @@ export class GorillaLocomotion {
 
       this.from.copy(target).add(offset);
       if (state.tracked) this.from.copy(state.previousPalm);
-      else this.from.y+=statureReach;
+      else this.from.y += statureReach;
       this.to.copy(target).add(offset);
       if (!priorActive) this.to.add(this.flight);
-      this.to.y -= Math.min(CONTACT_SKIN, gravity * dt * dt);
+      if (!this.inWater) this.to.y -= Math.min(CONTACT_SKIN, gravity * dt * dt);
       let surface = this.sweep(state, this.from, this.to);
       if (priorActive) {
         const difference = this.correction.subVectors(target, hand.anchor);
-        const nearAnchor = difference.dot(normal) <= STICK_DISTANCE &&
-          hand.anchor.distanceToSquared(head) <= (handReach + STICK_DISTANCE) ** 2 &&
-          difference.lengthSq() <= Math.max(.12, reach * .5) ** 2;
+        const liftDistance = difference.dot(normal);
+        const nearAnchor = liftDistance <= STICK_DISTANCE &&
+          hand.anchor.distanceToSquared(head) <= (handReach + REACH_STICK_MARGIN) ** 2;
         if (nearAnchor && (!surface || (!state.supportShape && surface === previous && this.hitNormal.dot(normal) > .7))) {
           surface = previous;
           this.hit.copy(hand.anchor).add(offset);
           this.hitNormal.copy(normal);
-        } else if (!nearAnchor && surface === previous && difference.dot(normal) > STICK_DISTANCE) {
+        } else if (surface === previous && liftDistance > STICK_DISTANCE) {
           surface = null;
         }
         if (!surface && state.tracked) {
@@ -179,17 +193,19 @@ export class GorillaLocomotion {
       hand.anchor.copy(this.hit).sub(offset);
       normal.copy(this.hitNormal);
       const friction = surface.friction ?? .8;
-      const grip = Math.min(1, Math.max(0, friction * (settings.grip<=5?.75+settings.grip*.18:1.65+(settings.grip-5)*.09)));
+      const gripSetting = settings.grip ?? 6;
+      const slideSetting = settings.slide ?? 3;
+      const grip = Math.min(1, Math.max(0, friction * (gripSetting <= 5 ? .75 + gripSetting * .18 : 1.65 + (gripSetting - 5) * .09)));
       // Ordinary inclines keep a planted palm. Near-vertical contacts can still
       // slide slowly with low grip; ice keeps its own low adhesion at any angle.
       const wall = Math.max(0, 1 - Math.abs(normal.y) / .28);
-      const slip = Math.min(.97, Math.max(0, 1 - grip + wall * .24 + (settings.slide - 3) * .035));
+      const slip = Math.min(.97, Math.max(0, 1 - grip + wall * .24 + (slideSetting - 3) * .035));
       const correction = this.correction.subVectors(hand.anchor, target);
       correction.addScaledVector(normal, -correction.dot(normal));
       this.slideTarget.copy(correction).multiplyScalar(-slip);
-      if (priorActive) {
+      if (priorActive && !this.inWater) {
         this.downhill.set(0, -1, 0).addScaledVector(normal, normal.y);
-        this.slideTarget.addScaledVector(this.downhill, gravity * dt * .11 * slip * Math.max(wall,Math.max(0,1-2*grip)));
+        this.slideTarget.addScaledVector(this.downhill, gravity * dt * .11 * slip * Math.max(wall, Math.max(0, 1 - 2 * grip)));
       }
       if (this.slideTarget.lengthSq() > 1e-8) {
         // Sweep along the contact plane before probing for support at the new point.
@@ -199,11 +215,17 @@ export class GorillaLocomotion {
         this.from.copy(this.to);
         this.to.addScaledVector(normal, -CONTACT_SKIN * 2.5);
         this.supportBoxes[0] = surface;
-        const support = this.cast(state,this.from,this.to,this.supportBoxes,false);
+        const support = this.cast(state, this.from, this.to, this.supportBoxes, false);
         if (support) {
           hand.anchor.copy(this.hit).sub(offset);
           normal.copy(this.hitNormal);
-        } else if (slip > .5 && correction.lengthSq() > STICK_DISTANCE ** 2) continue;
+        } else if (slip > .5 && correction.lengthSq() > STICK_DISTANCE ** 2) {
+          if (priorActive && state.tracked) {
+            state.released = previous;
+            this.released = true;
+          }
+          continue;
+        }
       }
       correction.subVectors(hand.anchor, target);
       // Existing anchors support the palm when pressed, but lifting off does not pull the body toward the surface.
@@ -218,22 +240,24 @@ export class GorillaLocomotion {
       hand.surface = surface;
       hand.groundContact = normal.y > .55;
       this.contacts++;
-      // Initial contact from the reach assist can brace the hand without creating a jump by itself.
-      const assistedContact=!priorActive&&hand.groundContact&&reachAssist*normal.y>correction.dot(normal);
-      if (state.tracked&&!assistedContact) {
+      if (state.tracked) {
         const intent = this.handMotion.subVectors(state.previousTarget, target);
+        // Remove artificial downward extension added by reachAssist this frame while keeping real hand push intact.
+        const reachAssistDelta = Math.max(0, reachAssist - state.previousReachAssist);
+        if (reachAssistDelta > 0 && intent.y > 0) intent.y = Math.max(0, intent.y - reachAssistDelta);
         const push = intent.dot(normal);
         intent.multiplyScalar(1 - slip).addScaledVector(normal, Math.max(0, push) - push * (1 - slip));
         this.intent.add(intent);
       }
     }
     if (this.contacts) {
-      movement.multiplyScalar(1 / this.contacts).clampLength(0, dt * 13);
+      const maxStep = Math.min(maxReach, Math.max(.45, dt * 40));
+      movement.multiplyScalar(1 / this.contacts).clampLength(0, maxStep);
       this.intent.multiplyScalar(1 / this.contacts);
       velocity.set(0, 0, 0);
     } else {
       movement.copy(this.flight);
-      velocity.y -= gravity * dt;
+      if (!this.inWater) velocity.y -= gravity * dt;
     }
     this.planned.copy(movement);
   }
@@ -251,7 +275,8 @@ export class GorillaLocomotion {
       state.tracked = state.eligible;
       state.hadContact = Boolean(hand.surface);
       if (!hand.valid) continue;
-      if(state.supportShape)state.previousRotation.copy(hand.supportRotation);
+      state.previousReachAssist = state.reachAssist;
+      if (state.supportShape) state.previousRotation.copy(hand.supportRotation);
       previousTarget.copy(hand.locomotionTarget).add(appliedMove);
       previousPalm.copy(previousTarget).add(offset);
       // The next controller pose includes the new virtual crouch offset.
@@ -269,35 +294,52 @@ export class GorillaLocomotion {
       return result;
     }
 
-    const sample = history[this.historyIndex];
-    // Window length tracks real controller samples, even during debug slow motion.
-    sample.duration = this.inputDt;
-    sample.distance.set(0, 0, 0);
-    const moving = this.intent.dot(appliedMove) > 0 && this.planned.dot(appliedMove) > 0 && contacts;
+    const appliedLen = appliedMove.length();
+    const moving = Boolean(contacts && appliedLen > 1e-6 &&
+      this.intent.dot(appliedMove) > 0 && this.planned.dot(appliedMove) > 0);
+    let currentSpeed = 0;
+    let currentOutwardSpeed = 0;
     if (moving) {
+      this.idleDuration = 0;
       this.pushDuration += this.inputDt;
-      const aligned = this.intent.dot(appliedMove) / appliedMove.length();
+      this.pushSamples++;
+      const sample = history[this.historyIndex];
+      // Window length tracks real controller samples, even during debug slow motion.
+      sample.duration = this.inputDt;
+      const aligned = this.intent.dot(appliedMove) / appliedLen;
       sample.distance.copy(appliedMove).clampLength(0, Math.min(aligned, this.planned.length()));
-    } else if (!this.released) this.pushDuration = 0;
+      currentSpeed = sample.distance.length() / this.inputDt;
+      for (const {hand, normal} of this.hands) {
+        if (hand.surface) {
+          currentOutwardSpeed = Math.max(currentOutwardSpeed, sample.distance.dot(normal) / this.inputDt);
+        }
+      }
+      this.historyIndex = (this.historyIndex + 1) % history.length;
+    } else if (contacts) {
+      this.idleDuration += this.inputDt;
+      if (this.idleDuration > IDLE_RESET_SECONDS) this.clearHistory();
+    }
 
     let remaining = HISTORY_SECONDS;
+    let coveredDuration = 0;
     this.average.set(0, 0, 0);
-    for (let i = 0; i < history.length && remaining > 0; i++) {
+    for (let i = 1; i <= history.length && remaining > 0; i++) {
       const entry = history[(this.historyIndex - i + history.length) % history.length];
       if (!entry.duration) break;
       const duration = Math.min(remaining, entry.duration);
       this.average.addScaledVector(entry.distance, duration / entry.duration);
+      coveredDuration += duration;
       remaining -= duration;
     }
-    this.historyIndex = (this.historyIndex + 1) % history.length;
-    this.average.multiplyScalar(1 / HISTORY_SECONDS);
-    if (this.settings.movement === false || (!moving && (hasContact || !this.released))) return result;
+    if (coveredDuration <= 0) {
+      if (this.released && !hasContact) this.clearHistory();
+      return result;
+    }
+    this.average.multiplyScalar(1 / coveredDuration);
 
-    // Wait for a second direction sample before firing from a planted hand.
-    // A hand that is already leaving the surface can release immediately.
-    const groundPush = moving && this.hands.some(({hand}) => hand.groundContact);
-    const firmGroundPush = groundPush && sample.distance.y > 8 * this.inputDt;
-    if (groundPush && !this.released && !firmGroundPush && this.pushDuration < MIN_PUSH_SECONDS) return result;
+    if (this.settings.movement === false) return result;
+    const releasedAll = this.released && !hasContact;
+    if (!releasedAll && !moving) return result;
 
     // A launch cannot point back into the surfaces that produced it.
     for (let pass = 0; pass < 2; pass++) {
@@ -308,12 +350,32 @@ export class GorillaLocomotion {
         }
       }
     }
-    const {jump, weight} = this.settings;
     if (this.average.y < 0 && underSurface) this.average.y = 0;
-    if (this.average.lengthSq() < (1.05 + .04 * weight) ** 2) return result;
-    const jumpPower=jump<=5?jump*2:10+(jump-5)*.65;
-    velocity.copy(this.average).multiplyScalar((.93 + .15 * jumpPower) / (.72 + .056 * weight));
-    velocity.clampLength(0, 8.5 + .28 * jumpPower);
+
+    const jump = this.settings.jump ?? 5;
+    const weight = this.settings.weight ?? 5;
+    const speed = this.average.length();
+    const releaseMinSpeed = 1.0 + .03 * weight;
+    const breakawaySpeed = 2.2 + .04 * weight;
+    const fastSlapSpeed = 4.2 + .06 * weight;
+    const minOutwardBreakaway = 1.0 + .04 * weight;
+    const canLaunch = releasedAll
+      ? speed >= releaseMinSpeed
+      : currentOutwardSpeed >= minOutwardBreakaway && (
+          (this.pushSamples >= 2 && speed >= fastSlapSpeed && currentSpeed >= fastSlapSpeed * .75) ||
+          (this.pushDuration >= BREAKAWAY_SECONDS && speed >= breakawaySpeed && currentSpeed >= breakawaySpeed * .75)
+        );
+    if (!canLaunch) {
+      if (releasedAll) this.clearHistory();
+      return result;
+    }
+
+    // True GorillaLocomotion proportional launch: ~1.20x at default (jump=5, weight=5),
+    // bounded cleanly by maxJumpSpeed (~7.2 m/s at default).
+    const weightScale = .85 + .03 * weight;
+    const jumpMultiplier = (.95 + .05 * jump) / weightScale;
+    const maxJumpSpeed = (5.2 + .40 * jump) / weightScale;
+    velocity.copy(this.average).multiplyScalar(jumpMultiplier).clampLength(0, maxJumpSpeed);
     for (const state of this.hands) {
       const surface = state.hand.surface ?? state.released;
       if (!surface) continue;
