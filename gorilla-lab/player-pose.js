@@ -1,5 +1,8 @@
 // Shared, allocation-free rules for player calibration and collision response.
 const standingEyeBase=.43, sizeStep=.088;
+const REF_STANDING_HEIGHT=1.70, REF_OBSERVED_REACH=.78;
+const MIN_PLAYER_HEIGHT=.65, MAX_PLAYER_HEIGHT=2.35;
+const MIN_VALID_SAMPLE=.55, MAX_VALID_SAMPLE=2.50;
 export const vrTorsoStretch=.27;
 export function standingEyeHeight(size,inVR=false) {
   return standingEyeBase+sizeStep*size-(inVR?.13:0);
@@ -19,6 +22,181 @@ export function calibratedHeight(previous, sample) {
   // Rising from a seated start updates the reference; crouching keeps its range.
   return Number.isFinite(previous) ? Math.max(previous, sample) : sample;
 }
+
+function clamp(value,min,max){
+  return value<min?min:value>max?max:value;
+}
+
+export function createBodyCalibration(referenceHeight=NaN){
+  const valid=Number.isFinite(referenceHeight)&&referenceHeight>=MIN_VALID_SAMPLE&&referenceHeight<=MAX_VALID_SAMPLE;
+  const clamped=valid?clamp(referenceHeight,MIN_PLAYER_HEIGHT,MAX_PLAYER_HEIGHT):NaN;
+  return {
+    standingHeight:clamped,
+    candidateHeight:clamped,
+    candidateTime:0,
+    prevSample:clamped,
+    observedReach:NaN,
+    reachSamples:0,
+    calibrated:valid,
+  };
+}
+
+export function resetBodyCalibration(state){
+  state.standingHeight=NaN;
+  state.candidateHeight=NaN;
+  state.candidateTime=0;
+  state.prevSample=NaN;
+  state.observedReach=NaN;
+  state.reachSamples=0;
+  state.calibrated=false;
+  return state;
+}
+
+// Smoothly calibrate standing/seated eye height from stable grounded samples:
+// rejects transient jumps/headset lifts and outliers while adapting to seated <-> standing changes.
+export function updateHeightCalibration(state,sampleY,dt=.014,grounded=true){
+  if(!Number.isFinite(sampleY)||sampleY<MIN_VALID_SAMPLE||sampleY>MAX_VALID_SAMPLE){
+    return state.standingHeight;
+  }
+  const safeDt=Number.isFinite(dt)&&dt>0?Math.min(dt,.12):.014;
+  const clamped=clamp(sampleY,MIN_PLAYER_HEIGHT,MAX_PLAYER_HEIGHT);
+  if(!Number.isFinite(state.standingHeight)){
+    state.standingHeight=clamped;
+    state.candidateHeight=clamped;
+    state.candidateTime=0;
+    state.prevSample=clamped;
+    state.calibrated=true;
+    return state.standingHeight;
+  }
+  const headSpeed=Math.abs(clamped-state.prevSample)/Math.max(safeDt,.001);
+  state.prevSample=clamped;
+  const stable=Boolean(grounded)&&headSpeed<.35;
+  if(stable){
+    if(Math.abs(clamped-state.candidateHeight)<=.12){
+      state.candidateTime=Math.min(10,state.candidateTime+safeDt);
+      state.candidateHeight+=(clamped-state.candidateHeight)*(1-Math.exp(-safeDt*4));
+    }else{
+      state.candidateHeight=clamped;
+      state.candidateTime=0;
+    }
+  }else{
+    state.candidateTime=Math.max(0,state.candidateTime-safeDt*2);
+    if(headSpeed>=.65)state.candidateTime=0;
+    return state.standingHeight;
+  }
+  const diff=state.candidateHeight-state.standingHeight;
+  const absDiff=Math.abs(diff);
+  if(absDiff<=.08){
+    if(state.candidateTime>=.25){
+      const step=diff*(1-Math.exp(-safeDt*2.5));
+      state.standingHeight=clamp(state.standingHeight+step,MIN_PLAYER_HEIGHT,MAX_PLAYER_HEIGHT);
+    }
+  }else if(diff>0){
+    const holdRequired=diff>.35?1.2:.9;
+    if(state.candidateTime>=holdRequired){
+      const rawStep=diff*(1-Math.exp(-safeDt*3.0));
+      const maxStep=.45*safeDt;
+      state.standingHeight=clamp(state.standingHeight+Math.min(rawStep,maxStep),MIN_PLAYER_HEIGHT,MAX_PLAYER_HEIGHT);
+    }
+  }else{
+    // Downward adaptation waits long enough that ordinary physical squats/ducks stay 1:1,
+    // while sustained seated play smoothly recalibrates without snapping.
+    if(state.candidateTime>=2.2){
+      const rawStep=diff*(1-Math.exp(-safeDt*1.8));
+      const maxStep=.35*safeDt;
+      state.standingHeight=clamp(state.standingHeight+Math.max(rawStep,-maxStep),MIN_PLAYER_HEIGHT,MAX_PLAYER_HEIGHT);
+    }
+  }
+  state.calibrated=true;
+  return state.standingHeight;
+}
+
+// Observe natural extended controller reach from head without per-frame allocations.
+export function updateArmReachCalibration(state,headPos,leftHandPos,rightHandPos,dt=.014){
+  if(!headPos||!Number.isFinite(headPos.x)||!Number.isFinite(headPos.y)||!Number.isFinite(headPos.z)){
+    return state.observedReach;
+  }
+  const safeDt=Number.isFinite(dt)&&dt>0?Math.min(dt,.12):.014;
+  let maxDist=0;
+  for(let i=0;i<2;i++){
+    const hand=i===0?leftHandPos:rightHandPos;
+    if(!hand||!Number.isFinite(hand.x)||!Number.isFinite(hand.y)||!Number.isFinite(hand.z))continue;
+    const dx=hand.x-headPos.x, dy=hand.y-headPos.y, dz=hand.z-headPos.z;
+    const d=Math.hypot(dx,dy,dz);
+    if(d>=.35&&d<=1.25&&d>maxDist)maxDist=d;
+  }
+  if(maxDist<=0)return state.observedReach;
+  if(!Number.isFinite(state.observedReach)){
+    if(maxDist>=.48){
+      state.observedReach=maxDist;
+      state.reachSamples=1;
+    }
+    return state.observedReach;
+  }
+  if(maxDist>state.observedReach){
+    const step=Math.min((maxDist-state.observedReach)*(1-Math.exp(-safeDt*2.0)),.15*safeDt);
+    state.observedReach=clamp(state.observedReach+step,.45,1.15);
+    state.reachSamples=Math.min(600,state.reachSamples+1);
+  }else if(maxDist>=.45){
+    // Gentle downward relaxation if a shorter player takes over the headset.
+    const step=(maxDist-state.observedReach)*(1-Math.exp(-safeDt*.05));
+    state.observedReach=clamp(state.observedReach+step,.45,1.15);
+    state.reachSamples=Math.min(600,state.reachSamples+1);
+  }
+  return state.observedReach;
+}
+
+// Derive proportional eye height, body width, torso stretch, arm segment, and proxy scale
+// blended cleanly with user size/arms fine-tuning settings. PC/mobile mode stays untouched.
+export function computeBodyProportions(calibration,settingsSize=5,settingsArms=5,inVR=true,out={}){
+  const size=Number.isFinite(settingsSize)?settingsSize:5;
+  const arms=Number.isFinite(settingsArms)?settingsArms:5;
+  const baseEye=standingEyeHeight(size,inVR);
+  const baseWidth=avatarWidth(size);
+  const baseArm=.24+arms*.036;
+  if(!inVR||!calibration||!calibration.calibrated||!Number.isFinite(calibration.standingHeight)){
+    out.eyeScale=1;
+    out.armScale=1;
+    out.proxyScale=1;
+    out.targetEye=baseEye;
+    out.bodyScale=baseWidth;
+    out.torsoScale=inVR?vrTorsoStretch:baseWidth*.68;
+    out.armSegment=baseArm;
+    return out;
+  }
+  const rawRatio=clamp(calibration.standingHeight/REF_STANDING_HEIGHT,.65,1.25);
+  const eyeScale=clamp(1+(rawRatio-1)*.65,.76,1.18);
+  const widthScale=clamp(1+(rawRatio-1)*.45,.82,1.16);
+  const heightArmScale=clamp(1+(rawRatio-1)*.55,.84,1.18);
+  let armScale=heightArmScale;
+  if(Number.isFinite(calibration.observedReach)&&calibration.reachSamples>0){
+    const observedScale=clamp(calibration.observedReach/REF_OBSERVED_REACH,.80,1.25);
+    const weight=Math.min(.65,(calibration.reachSamples/90)*.65);
+    armScale=heightArmScale*(1-weight)+observedScale*weight;
+  }
+  const proxyScale=clamp(eyeScale,.78,1.15);
+  out.eyeScale=eyeScale;
+  out.armScale=armScale;
+  out.proxyScale=proxyScale;
+  out.targetEye=baseEye*eyeScale;
+  out.bodyScale=baseWidth*widthScale;
+  out.torsoScale=vrTorsoStretch*eyeScale;
+  out.armSegment=baseArm*armScale;
+  return out;
+}
+
+// Smoothly absorb vertical ceiling compression into underSurfaceCrouch so feet stay on the floor
+// without vertical bounce/jitter when standing up under low arches or ceilings.
+export function updateCeilingCrouch(currentCrouch,ceilingPush,headY,dt=.014){
+  const safeDt=Number.isFinite(dt)&&dt>0?Math.min(dt,.12):.014;
+  const maxCrouch=Math.min(.42,Math.max(0,headY+currentCrouch-.28));
+  if(ceilingPush>0){
+    const step=Math.min(ceilingPush,safeDt*3.0);
+    return clamp(currentCrouch+step,0,maxCrouch);
+  }
+  return clamp(currentCrouch,0,maxCrouch);
+}
+
 export function torsoBend(lookDown, forward) {
   const t = Math.max(0, Math.min(1, (lookDown - .2) / .72));
   return -1.12 * t * t * (3 - 2 * t) - forward * .45;
@@ -33,13 +211,17 @@ export function bodyProxyOffset(inVR, back, distance, out) {
 }
 
 // Compact VR body; keep the lower sphere tangent to the floor and preserve PC dimensions.
-export function bodyProxyRadius(index,inVR){
-  return index===2?.105:index===0?(inVR?.135:.18):(inVR?.13:.17);
+export function bodyProxyRadius(index,inVR,scale=1){
+  const s=inVR&&Number.isFinite(scale)?clamp(scale,.78,1.18):1;
+  if(index===2)return .105;
+  if(index===0)return inVR?clamp(.135*s,.11,.16):.18;
+  return inVR?clamp(.13*s,.105,.155):.17;
 }
-export function bodyProxyHeight(index,headHeight,inVR){
+export function bodyProxyHeight(index,headHeight,inVR,scale=1){
   if(index===2)return headHeight;
-  if(index===0)return bodyProxyRadius(0,inVR);
-  return inVR?Math.max(.135,headHeight-.24):Math.max(.26,headHeight*.57);
+  if(index===0)return bodyProxyRadius(0,inVR,scale);
+  const s=inVR&&Number.isFinite(scale)?clamp(scale,.78,1.18):1;
+  return inVR?Math.max(bodyProxyRadius(0,true,s),headHeight-.24*s):Math.max(.26,headHeight*.57);
 }
 
 // Separate clamped simulation step from true controller sample duration (up to trackingGap).
@@ -57,7 +239,9 @@ export function computeFrameStep(actual,speed=1,trackingGap=.12,out={}){
 
 // Keep virtual eye height above the floor proxy even during a deep physical squat.
 export function vrHeadDrop(standingHeight,targetEye,physicalHeadY,underSurfaceCrouch=0,minEyeHeight=.22){
-  const base=Math.max(-.65,Math.min(1.7,standingHeight-targetEye))+underSurfaceCrouch;
+  const ref=Number.isFinite(standingHeight)?standingHeight:(Number.isFinite(physicalHeadY)?physicalHeadY:targetEye);
+  const crouch=Number.isFinite(underSurfaceCrouch)?Math.max(0,underSurfaceCrouch):0;
+  const base=Math.max(-.65,Math.min(1.7,ref-targetEye))+crouch;
   if(!Number.isFinite(physicalHeadY))return base;
   return Math.max(-.65,Math.min(base,physicalHeadY-minEyeHeight));
 }

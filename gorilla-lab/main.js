@@ -24,7 +24,7 @@ import {drawQuickSettings,panelButtonAt} from './vr-settings-panel.js';
 import {createDiagnostics} from './diagnostics.js';
 import {createSphereBenchmark} from './sphere-benchmark.js';
 import {restoreObject,outsideObjectWorld} from './object-lifecycle.js';
-import {calibratedHeight,torsoBend,bodyProxyOffset,standingEyeHeight,avatarWidth,vrTorsoStretch,bodyProxyRadius,bodyProxyHeight,computeFrameStep,vrHeadDrop,sweepHeadSlide} from './player-pose.js';
+import {calibratedHeight,createBodyCalibration,resetBodyCalibration,updateHeightCalibration,updateArmReachCalibration,computeBodyProportions,updateCeilingCrouch,torsoBend,bodyProxyOffset,standingEyeHeight,avatarWidth,vrTorsoStretch,bodyProxyRadius,bodyProxyHeight,computeFrameStep,vrHeadDrop,sweepHeadSlide} from './player-pose.js';
 
 import * as T from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
@@ -183,8 +183,10 @@ const bodyBack=new T.Vector3(),bodyEuler=new T.Euler(0,0,0,'YXZ');
 const neck=new T.Vector3(), wristReach=new T.Vector3(), torsoTilt=new T.Vector2();
 const inverseYaw=new T.Quaternion();
 let currentGravity=9.81,lastPlayerDiagnostics=null;
+const bodyCalibration=createBodyCalibration();
+const bodyProportions=computeBodyProportions(bodyCalibration,settings.size,settings.arms,false,{});
 const bodyInverse=new T.Quaternion(),bodyHands=[null,null];
-function armSegmentLength(){return .24+settings.arms*.036;}
+function armSegmentLength(){return renderer.xr.isPresenting&&bodyCalibration.calibrated?bodyProportions.armSegment:.24+settings.arms*.036;}
 function animateFingers(hand,buttons,dt){
   const thumbDown=Math.max(...[3,4,5].map(i=>buttons[i]?.pressed?1:buttons[i]?.touched?.48:0));
   const blend=1-Math.exp(-dt*22);
@@ -386,7 +388,7 @@ function resetPlayer(){
   swimmingLast=false;for(const sample of swimSamples)sample.volume=null;
   cancelTeleport();
   waterFx.reset();
-  standingHeight=NaN;drop=0;underSurfaceCrouch=0;
+  standingHeight=NaN;drop=0;underSurfaceCrouch=0;resetBodyCalibration(bodyCalibration);
   blaster.reset();
   rig.position.copy(boot);yaw=T.MathUtils.degToRad(maps.yaw);pitch=0;rig.rotation.y=yaw;
   velocity.set(0,0,0);snapState.armed=true;grounded=false;jumpBuffer=0;walkingSupport.normal.set(0,0,0);walkingSupport.surface=null;hasPreviousHead=false;locomotion.reset();steps.reset();torsoTilt.set(0,0);
@@ -521,7 +523,7 @@ function saveReport(mode, automatic=false){
     performance:{fps,frames:captured.frames.length,frameMs:captured.metrics.frameMs},
     xr:mode==='VR'?lastVR:null,previousVR:lastVR,renderer:renderStats,terrainSeed:arena.hillSeed,
     map:maps.active?{name:maps.name,pieces:maps.nodes,load:maps.loadMetrics,...(maps.exercise?{exercise:maps.exercise}:{})}:null,
-    objects:{physics:{...objectPhysicsStats},total:objects.length,held:objects.filter(o=>o.owner).length,frozen:objects.filter(o=>o.frozen).length},cloud:{role:spectator.role,connected:spectator.connected,replicas:spectator.replicaCount,...spectator.stats},locomotion:{trackedFrames,contactFrames,launchCount,lastLaunch,standingHeight:Number.isFinite(standingHeight)?standingHeight:null,viewOffset:drop,underSurfaceCrouch},
+    objects:{physics:{...objectPhysicsStats},total:objects.length,held:objects.filter(o=>o.owner).length,frozen:objects.filter(o=>o.frozen).length},cloud:{role:spectator.role,connected:spectator.connected,replicas:spectator.replicaCount,...spectator.stats},locomotion:{trackedFrames,contactFrames,launchCount,lastLaunch,standingHeight:Number.isFinite(standingHeight)?standingHeight:null,viewOffset:drop,underSurfaceCrouch,calibration:bodyCalibration.calibrated?{standingHeight:bodyCalibration.standingHeight,observedReach:Number.isFinite(bodyCalibration.observedReach)?bodyCalibration.observedReach:null,bodyScale:bodyProportions.bodyScale,armSegment:bodyProportions.armSegment}:null},
   };
   document.querySelector('#download-report').disabled=false;
   hudDirty=true;
@@ -1960,7 +1962,7 @@ function cancelTeleport(){
 function canLandAt(point){
   teleportFeet.copy(point);teleportFeet.x-=trackedHeadOffset.x;teleportFeet.z-=trackedHeadOffset.z;
   const boundary=maps.boundary,limits=maps.worldLimits;
-  const headroom=Math.max(head.y,standingEyeHeight(settings.size,true))+.14;
+  const headroom=Math.max(head.y,bodyCalibration.calibrated?bodyProportions.targetEye:standingEyeHeight(settings.size,true))+.14;
   if(boundary&&(Math.max(Math.hypot(point.x,point.z),Math.hypot(teleportFeet.x,teleportFeet.z))>boundary.diameter/2-.28||
       point.y+headroom>boundary.ceiling))return false;
   if(maps.active){
@@ -1981,7 +1983,7 @@ function updateTeleport(frame,space,source,blockers){
   trackedHeadOffset.copy(head).applyAxisAngle(up,yaw);
   teleportObstacles.length=0;
   if(settings.objects)for(const body of blockers)if(body.handCollider&&!body.owner)teleportObstacles.push(body.handCollider);
-  const headroom=Math.max(head.y,standingEyeHeight(settings.size,true));
+  const headroom=Math.max(head.y,bodyCalibration.calibrated?bodyProportions.targetEye:standingEyeHeight(settings.size,true));
   const result=traceTeleport(teleportOrigin,teleportDirection,arena.boxes,headroom,canLandAt,teleportObstacles);
   if(gesture==='aim'){teleportGuide.show(result);return;}
   teleportGuide.hide();
@@ -2012,10 +2014,13 @@ function character(frame,space,pose,dt,inputDt=dt,strokeDt=dt){
   const blockers=spectator.guestActive?replicaBlockers():objects;
   let leftInput;
   if(riddenVehicle&&(inVR||spectator.role||!objects.includes(riddenVehicle)||riddenVehicle.owner))riddenVehicle=null;
-  const targetEye=standingEyeHeight(settings.size,inVR);
+  let targetEye=standingEyeHeight(settings.size,inVR);
   if(inVR){
     const p=pose.transform.position;
-    standingHeight=calibratedHeight(standingHeight,p.y);
+    const stableGround=grounded||locomotion.contacts>0||!hasPreviousHead;
+    standingHeight=updateHeightCalibration(bodyCalibration,p.y,inputDt,stableGround);
+    computeBodyProportions(bodyCalibration,settings.size,settings.arms,true,bodyProportions);
+    targetEye=bodyProportions.targetEye;
     drop=vrHeadDrop(standingHeight,targetEye,p.y,underSurfaceCrouch);
     eye.position.y=-drop;
     head.set(p.x,p.y-drop,p.z);
@@ -2037,6 +2042,7 @@ function character(frame,space,pose,dt,inputDt=dt,strokeDt=dt){
     }
     if(settings.vrTravel===3)updateTeleport(frame,space,leftInput,blockers);
   }else{
+    computeBodyProportions(bodyCalibration,settings.size,settings.arms,false,bodyProportions);
     eye.position.y=0;head.set(0,targetEye,0);camera.position.copy(head);camera.rotation.set(pitch,0,0,'YXZ');
   }
   worldHead.copy(head).applyAxisAngle(up,yaw).add(rig.position);
@@ -2062,6 +2068,8 @@ function character(frame,space,pose,dt,inputDt=dt,strokeDt=dt){
   priorPlayer.copy(rig.position);
   if(inVR){
     trackHands(frame,space,inputDt);
+    updateArmReachCalibration(bodyCalibration,worldHead,hands[0].valid?hands[0].gripPosition:null,hands[1].valid?hands[1].gripPosition:null,inputDt);
+    computeBodyProportions(bodyCalibration,settings.size,settings.arms,true,bodyProportions);
     updateTorso(true,inputDt);
     if(hands.some(h=>h.valid))trackedFrames++;
     const useGorilla=settings.vrTravel===1;
@@ -2180,8 +2188,10 @@ function character(frame,space,pose,dt,inputDt=dt,strokeDt=dt){
     }
   }
 
+  let ceilingPush=0;
   if(settings.collisions&&hasPreviousHead&&!riddenVehicle){
-    sweepHeadSlide(previousHead,worldHead,delta,velocity,HEAD_RADIUS,activeBoxes,handContact,headSweepScratch);
+    const swept=sweepHeadSlide(previousHead,worldHead,delta,velocity,HEAD_RADIUS,activeBoxes,handContact,headSweepScratch);
+    if(swept&&headSweepScratch.firstNormal.y<-.5&&delta.y<-.001)ceilingPush=Math.max(ceilingPush,-delta.y);
   }
   const stepAllowed=(!inVR||settings.vrTravel===2||swimming)
     ?(swimming?((!inVR&&(swimAscendHeld||mobileGame?.ascending))||velocity.y>.02||immersion<.55||(inVR&&locomotion.contacts>0&&delta.y>.002)):grounded)
@@ -2211,11 +2221,12 @@ function character(frame,space,pose,dt,inputDt=dt,strokeDt=dt){
     bodyCollisionBack.set(0,-1,0).applyQuaternion(monkey.quaternion);
     bodyCollisionBack.y=0;
     bodyCollisionBack.addScaledVector(bodyBack.set(0,0,1).applyAxisAngle(up,bodyYaw),.12);
+    const proxyScale=inVR?bodyProportions.proxyScale:1;
     for(let i=0;i<3;i++){
-      const radius=bodyProxyRadius(i,inVR),height=bodyProxyHeight(i,head.y,inVR);
+      const radius=bodyProxyRadius(i,inVR,proxyScale),height=bodyProxyHeight(i,head.y,inVR,proxyScale);
       bodyProxies[i].radius=radius;
       point.set(worldHead.x,rig.position.y+height,worldHead.z);
-      if(i<2)point.add(bodyProxyOffset(inVR,bodyCollisionBack,Math.min(.30,Math.max(0,head.y-height)),scratch));
+      if(i<2)point.add(bodyProxyOffset(inVR,bodyCollisionBack,Math.min(.30*proxyScale,Math.max(0,head.y-height)),scratch));
       prior.copy(point);
       const proxyDrag=i===0?(inVR&&settings.vrTravel===1&&swimming?0:3+settings.grip):0;
       const supported=solve(point,radius,arena.boxes,velocity,0,proxyDrag,dt,i===0?walkingSupport:null);
@@ -2230,6 +2241,7 @@ function character(frame,space,pose,dt,inputDt=dt,strokeDt=dt){
       }
       if(hitObject)solve(point,radius,arena.boxes,velocity,0,0,dt);
       scratch.subVectors(point,prior);
+      if(inVR&&i===2&&scratch.y<-.001)ceilingPush=Math.max(ceilingPush,-scratch.y);
       rig.position.add(scratch);worldHead.add(scratch);
       for(let j=0;j<i;j++)bodyProxies[j].position.add(scratch);
       bodyProxies[i].position.copy(point);
@@ -2250,6 +2262,7 @@ function character(frame,space,pose,dt,inputDt=dt,strokeDt=dt){
       const bracedUnderSurface=!swimming&&locomotion.hands.some(({hand,normal})=>hand.surface&&normal.y<-.55);
       const previousCrouch=underSurfaceCrouch;
       let nextCrouch=updateUnderSurfaceCrouch(previousCrouch,locomotion.planned.y,appliedMove.y,bracedUnderSurface,head.y,inputDt);
+      if(!swimming&&grounded&&ceilingPush>0)nextCrouch=Math.max(nextCrouch,updateCeilingCrouch(previousCrouch,ceilingPush,head.y,inputDt));
       if(settings.collisions&&nextCrouch<previousCrouch){
         candidate.copy(worldHead);candidate.y+=previousCrouch-nextCrouch;
         const ceiling=handContact(worldHead,candidate,HEAD_RADIUS,activeBoxes,point,playerNormal);
@@ -2263,6 +2276,19 @@ function character(frame,space,pose,dt,inputDt=dt,strokeDt=dt){
     const result=locomotion.finish(appliedMove,velocity,viewOffsetDelta);
     if(result.contacts)contactFrames++;
     if(result.launched){launchCount++;lastLaunch={handSpeed:result.launchSpeed,velocity:velocity.toArray(),t:performance.now()};}
+  }else if(inVR&&(!swimming||underSurfaceCrouch>0)){
+    const previousCrouch=underSurfaceCrouch;
+    let nextCrouch=!swimming&&grounded&&ceilingPush>0
+      ?updateCeilingCrouch(previousCrouch,ceilingPush,head.y,inputDt)
+      :Math.max(0,previousCrouch-inputDt*.65);
+    if(settings.collisions&&nextCrouch<previousCrouch){
+      candidate.copy(worldHead);candidate.y+=previousCrouch-nextCrouch;
+      const ceiling=handContact(worldHead,candidate,HEAD_RADIUS,activeBoxes,point,playerNormal);
+      if(ceiling&&playerNormal.y<-.35){
+        nextCrouch=previousCrouch-T.MathUtils.clamp(point.y-worldHead.y,0,previousCrouch-nextCrouch);
+      }
+    }
+    underSurfaceCrouch=nextCrouch;
   }
   if(maps.active?outsideObjectWorld(rig.position,maps.worldLimits??true):(rig.position.y<-9||Math.abs(rig.position.x)>33||rig.position.z<-57||rig.position.z>13)){
     resetPlayer();worldHead.copy(head).applyAxisAngle(up,yaw).add(rig.position);
@@ -2278,13 +2304,13 @@ function character(frame,space,pose,dt,inputDt=dt,strokeDt=dt){
     }
     if(!inVR)h.mesh.visible=false;
   }
-  const bodyScale=avatarWidth(settings.size);
-  const torsoScale=inVR?vrTorsoStretch:bodyScale*.68;
+  const bodyScale=inVR?bodyProportions.bodyScale:avatarWidth(settings.size);
+  const torsoScale=inVR?bodyProportions.torsoScale:bodyScale*.68;
   monkey.visible=settings.body&&(inVR||!pcAvatar);
   avatarHead.position.copy(worldHead);
   if(inVR)avatarHead.quaternion.copy(headRotation).premultiply(spin.setFromAxisAngle(up,yaw));
   else avatarHead.quaternion.setFromEuler(new T.Euler(pitch,yaw,0,'YXZ'));
-  neck.set(0,-.145,.045).applyQuaternion(avatarHead.quaternion).add(worldHead);
+  neck.set(0,-.145*(inVR?bodyProportions.eyeScale:1),.045*(inVR?bodyProportions.proxyScale:1)).applyQuaternion(avatarHead.quaternion).add(worldHead);
   // Le sommet du maillage (profil dans body-skin.js) reste au cou malgré le tilt.
   monkey.position.set(0,.46*torsoScale,.04*bodyScale).applyQuaternion(monkey.quaternion).negate().add(neck);
   if(monkey.visible)poseBody(bodyScale,torsoScale);

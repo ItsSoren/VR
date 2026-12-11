@@ -542,7 +542,7 @@ export function palmContact(from,to,rotation,boxes,out,hitNormal,shape=palmHull,
   const hasMotion=distance>1e-8;
   if(hasMotion)sweepDir.subVectors(to,from).multiplyScalar(1/distance);
   const r=shape.radius;
-  const travel=distance+startRotation.angleTo(rotation)*r;
+  const travel=distance+(shape.sphereRadius?0:startRotation.angleTo(rotation)*r);
   const thickness=shape.thickness||r*2;
   const stride=Math.min(.018,Math.max(.005,thickness*.35));
   const steps=Math.min(96,Math.max(1,Math.ceil(travel/stride)));

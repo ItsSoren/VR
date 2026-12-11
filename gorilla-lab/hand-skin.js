@@ -25,6 +25,7 @@ const palmBack = Math.max(...palmContour.map(point => point[1]));
 // through the wrist seam with matching cardinal extents and full diagonal/knuckle edges.
 export const palmCenter = new T.Vector3(0, 0, (palmFront + palmBack) / 2);
 export const palmHalfExtent = new T.Vector3(.047, .027, (palmBack - palmFront) / 2);
+export const palmContactRadius = .036;
 export function createPalmHullGeometry() {
   return new T.OctahedronGeometry(1, 1).scale(palmHalfExtent.x, palmHalfExtent.y, palmHalfExtent.z);
 }

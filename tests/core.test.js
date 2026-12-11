@@ -1,6 +1,6 @@
 import {encodeRoomMapLink,decodeRoomMapLink,splitRoomMap,receiveMapFragment} from '../gorilla-lab/room-map-link.js';
 import {avatarTemplateParts,createAvatarRig} from '../gorilla-lab/avatar-rig.js';
-import {palmCenter,palmHalfExtent} from '../gorilla-lab/hand-skin.js';
+import {palmCenter,palmHalfExtent,palmContactRadius} from '../gorilla-lab/hand-skin.js';
 import {createSettings,readScreenRenderSettings,saveScreenRenderSettings} from '../gorilla-lab/game-settings.js';
 import {GorillaLocomotion} from '../gorilla-lab/locomotion.js';
 import {boxCollider,colliderFor,solveObjects,palmContact,playerObjectContact,penetration} from '../gorilla-lab/physics.js';
@@ -378,8 +378,8 @@ test('a rotated palm stops with its collision center aligned to the visual hand'
   rig.hand.mesh.quaternion.copy(rotation);
   assert.equal(rig.step(0,.18,.10).contacts,0);
   assert.equal(rig.step(0,.18,-.018).contacts,1);
-  const palm=rig.hand.anchor.clone().add(palmCenter.clone().applyQuaternion(rotation));
-  assert.ok(Math.abs(palm.dot(normal)-palmHalfExtent.y)<.001);
+  const palm=rig.hand.anchor.clone();
+  assert.ok(Math.abs(palm.dot(normal)-palmContactRadius)<.001);
 });
 
 test('a composite model survives map export with its decorative or physical identity',()=>{
