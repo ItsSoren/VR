@@ -1,7 +1,7 @@
 
 import * as T from 'three';
 import {boxCollider} from './physics.js';
-import {tiledBox} from './texture-geometry.js';
+import {tiledBox,archGeometry,stairsGeometry,vaultGeometry} from './texture-geometry.js';
 import {environmentPreset} from './map-environment.js';
 import {createLabSky,reflectionPanorama,fogPanorama} from './sky-texture.js';
 import {labBounds,labFloors,labMaterialSample,labProbe,labStructures,labZones,labHillSeed} from './lab-layout.js';
@@ -259,14 +259,14 @@ export function buildArena(scene,renderer) {
     const size=detailedTiles.has(index)?512:256;
     const tex=canvasTexture(size,size,ctx=>drawTile(ctx,index,size));
     tex.wrapS=tex.wrapT=T.RepeatWrapping;
-    const material=new T.MeshStandardMaterial({map:tex,roughness,metalness,flatShading:true,opacity,
+    const material=new T.MeshStandardMaterial({map:tex,roughness,metalness,flatShading:false,opacity,
       transparent:opacity<1,depthWrite:opacity===1});
     material.name=name;
     return material;
   });
   const originals=tiles.map(m=>m.map.image);
   let textureSize=512;
-  const alt=tiles.map(m=>new T.MeshLambertMaterial({map:m.map,flatShading:true,opacity:m.opacity,transparent:m.transparent,depthWrite:m.depthWrite}));
+  const alt=tiles.map(m=>new T.MeshLambertMaterial({map:m.map,flatShading:false,opacity:m.opacity,transparent:m.transparent,depthWrite:m.depthWrite}));
   const focusAmount={value:0}, focusRadius={value:.24};
   const lightmap={value:null}, bakedStrength={value:0},bakedBounds={value:new T.Vector4(-26,-54,52,64)};
   // Cette texture d’occlusion approximative est réutilisée jusqu’à la prochaine modification de carte.
@@ -348,42 +348,46 @@ export function buildArena(scene,renderer) {
   box('Butée ouest',xMin+.3,1.05,(zMin+zMax)/2,.6,2.1,zMax-zMin,2);
   box('Butée est',xMax-.3,1.05,(zMin+zMax)/2,.6,2.1,zMax-zMin,2);
 
-  const {xMin:hillX,xMax:hillRight,zMin:hillZ,zMax:hillBack}=labZones.hills.bounds;
-  const hillWidth=hillRight-hillX,hillDepth=hillBack-hillZ,hillCols=16,hillRows=64;
-  const hillGeometry=new T.PlaneGeometry(hillWidth,hillDepth,hillCols,hillRows).rotateX(-Math.PI/2)
-    .translate(hillX+hillWidth/2,0,hillZ+hillDepth/2);
-  const hillUV=hillGeometry.attributes.uv;
-  for(let i=0;i<hillUV.count;i++)hillUV.setXY(i,hillUV.getX(i)*hillWidth/2.6,hillUV.getY(i)*hillDepth/2.6);
-  const hillPositions=hillGeometry.attributes.position;
-  let hillSeed;
-  function setHillSeed(seed){
-    if(hillSeed===seed)return;
-    hillSeed=seed;
-    const phase=hillSeed*.017;
-    for(let i=0;i<hillPositions.count;i++){
-      const x=hillPositions.getX(i),z=hillPositions.getZ(i);
-      const edge=Math.sin(Math.PI*T.MathUtils.clamp((x-hillX)/hillWidth,0,1));
-      const ends=Math.min(1,(z-hillZ)*.48,(hillBack-z)*.48);
-      const rolling=.93+.56*Math.sin(z*.36+phase)+.32*Math.cos(x*.67+z*.26+phase*1.4)+.19*Math.sin(z*.81+phase*.67);
-      hillPositions.setY(i,Math.max(0,edge*ends*rolling));
-    }
-    hillPositions.needsUpdate=true;
-    hillGeometry.computeVertexNormals();hillGeometry.computeBoundingSphere();
+  let hillSeed=labHillSeed;
+  function setHillSeed(seed){hillSeed=seed;}
+  function addCollider(name,x,y,z,w,h,d,friction=1,angle=0){
+    const half=new T.Vector3(w/2,h/2,d/2);
+    const position=new T.Vector3(x,y,z);
+    const quaternion=new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),angle);
+    boxes.push({position,quaternion,half,min:half.clone().negate(),friction,gravity:1,name});
   }
-  setHillSeed(labHillSeed);
-  const hill=new T.Mesh(hillGeometry,tiles[3]);
-  hill.userData.editorAssetId='lab-hill';
-  hill.receiveShadow=hill.castShadow=true;scene.add(hill);
-  const height=(x,z)=>{
-    const gx=T.MathUtils.clamp((x-hillX)/hillWidth*hillCols,0,hillCols-1e-6);
-    const gz=T.MathUtils.clamp((z-hillZ)/hillDepth*hillRows,0,hillRows-1e-6);
-    const i=Math.floor(gx),j=Math.floor(gz),u=gx-i,v=gz-j;
-    const row=hillCols+1,idx=j*row+i;
-    const a=hillPositions.getY(idx),b=hillPositions.getY(idx+1),c=hillPositions.getY(idx+row),d=hillPositions.getY(idx+row+1);
-    return u+v<=1?a+(b-a)*u+(c-a)*v:d+(c-d)*(1-u)+(b-d)*(1-v);
-  };
-  boxes.push({heightfield:true,mesh:hill,editorAssetId:'lab-hill',height,...labZones.hills.bounds,friction:.81,gravity:1});
-
+  function addArch(name,x,y,z,w,h,d,type=4,friction=1){
+    const mesh=new T.Mesh(archGeometry(w,h,d),tiles[type]);
+    mesh.position.set(x,y,z);mesh.receiveShadow=true;mesh.castShadow=true;
+    scene.add(mesh);props.push(mesh);
+    const legW=Math.max(.18,w*.24),lintelH=Math.max(.18,h*.28);
+    addCollider(name+" pilier O",x-(w-legW)/2,y,z,legW,h,d,friction);
+    addCollider(name+" pilier E",x+(w-legW)/2,y,z,legW,h,d,friction);
+    addCollider(name+" linteau",x,y+(h-lintelH)/2,z,w,lintelH,d,friction);
+    return mesh;
+  }
+  function addStairs(name,x,y,z,w,h,d,type=3,friction=1){
+    const mesh=new T.Mesh(stairsGeometry(w,h,d),tiles[type]);
+    mesh.position.set(x,y,z);mesh.receiveShadow=true;mesh.castShadow=true;
+    scene.add(mesh);props.push(mesh);
+    const slope=Math.atan2(h,d),len=Math.hypot(h,d);
+    addCollider(name,x,y-h*.06,z,w,Math.max(.22,h*.36),len,friction,slope);
+    return mesh;
+  }
+  function addVault(name,x,y,z,w,h,d,type=1,friction=1){
+    const mesh=new T.Mesh(vaultGeometry(w,h,d),tiles[type]);
+    mesh.position.set(x,y,z);mesh.receiveShadow=true;mesh.castShadow=true;
+    scene.add(mesh);props.push(mesh);
+    const legW=Math.max(.18,w*.22),roofH=Math.max(.18,h*.28);
+    addCollider(name+" mur O",x-(w-legW)/2,y,z,legW,h,d,friction);
+    addCollider(name+" mur E",x+(w-legW)/2,y,z,legW,h,d,friction);
+    addCollider(name+" voûte",x,y+(h-roofH)/2,z,w,roofH,d,friction);
+    return mesh;
+  }
+  addArch("Arche accueil",0,2.25,-4.6,8.4,4.5,1.1,4);
+  addArch("Arche terrasses",-16,1.8,-27.2,6.4,3.6,.9,4);
+  addStairs("Escalier parcours",-3.75,.8,-33.4,2.4,1.6,7.6,3);
+  addVault("Voûte arrivée",1.02,4.35,-46.42,3.4,3.2,3.2,1);
   function sign(text,x,z,color,y=1.45) {
     const texture=canvasTexture(384,72,(c,w,h)=>{
       c.fillStyle='#202a32';c.fillRect(0,0,w,h);c.fillStyle=color;
@@ -392,15 +396,22 @@ export function buildArena(scene,renderer) {
     const mesh=new T.Mesh(new T.PlaneGeometry(3.2,.6),new T.MeshBasicMaterial({map:texture,side:T.DoubleSide}));
     mesh.position.set(x,y,z);scene.add(mesh);props.push(mesh);
   }
+  const outlineVertices=[],outlineColors=[];
   for(const zone of Object.values(labZones)){
-    sign(zone.name.toLocaleUpperCase('fr'),...zone.sign,zone.color);
+    sign(zone.name.toLocaleUpperCase("fr"),...zone.sign,zone.color);
     const {xMin,xMax,zMin,zMax}=zone.bounds;
-    const outline=new T.LineLoop(new T.BufferGeometry().setFromPoints([
-      new T.Vector3(xMin,.025,zMin),new T.Vector3(xMax,.025,zMin),
-      new T.Vector3(xMax,.025,zMax),new T.Vector3(xMin,.025,zMax),
-    ]),new T.LineBasicMaterial({color:zone.color,transparent:true,opacity:.72}));
-    scene.add(outline);props.push(outline);
+    const c=new T.Color(zone.color);
+    const segs=[[xMin,zMin,xMax,zMin],[xMax,zMin,xMax,zMax],[xMax,zMax,xMin,zMax],[xMin,zMax,xMin,zMin]];
+    for(const [x1,z1,x2,z2] of segs){
+      outlineVertices.push(x1,.025,z1,x2,.025,z2);
+      outlineColors.push(c.r,c.g,c.b,c.r,c.g,c.b);
+    }
   }
+  const outlineGeo=new T.BufferGeometry();
+  outlineGeo.setAttribute("position",new T.Float32BufferAttribute(outlineVertices,3));
+  outlineGeo.setAttribute("color",new T.Float32BufferAttribute(outlineColors,3));
+  const outline=new T.LineSegments(outlineGeo,new T.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.72}));
+  scene.add(outline);props.push(outline);
   sign('PALIERS ET RAMPE',-3.75,-28.4,'#e8d2ff');
   sign('MURS HAUTS',3,-31,'#e8d2ff');
   sign('ARRIVÉE',1.02,-48.15,'#e8d2ff',3.4);
@@ -421,7 +432,7 @@ export function buildArena(scene,renderer) {
     sun.castShadow=sunShadows;
     shadowMaterial.opacity=shadows===2?.17:.11;
     bakedStrength.value=baked?.38+lighting*.04:0;
-    const shadowSize=shadows>=9?2048:shadows>=5?1024:512;
+    const shadowSize=shadows>=9?2048:shadows>=7?1024:512;
     sun.shadow.intensity=sunShadows?Math.min(1,.64+shadows*.036):0;
     sun.shadow.radius=.65+shadows*.12;
     lastShadowLevel=shadows;
@@ -445,7 +456,6 @@ export function buildArena(scene,renderer) {
     }
     const standard=level>=4;
     for(const b of boxes) if(b.mesh?.isMesh&&!b.zone) b.mesh.material=standard?tiles[b.type]:alt[b.type];
-    hill.material=standard?tiles[3]:alt[3];
     for(let i=0;i<display.length;i++)display[i].material=standard?tiles[i]:alt[i];
     tiles.forEach((m,i)=>{for(const material of [m,alt[i]]) {
       if(!material.userData.texture) material.userData.texture=material.map;

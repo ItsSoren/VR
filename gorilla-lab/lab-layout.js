@@ -12,7 +12,7 @@ export const labZones={
   ice:{name:'Glace',color:'#a0d4e0',bounds:bounds(-23,-9,-23,-8),sign:[-16,-9.2]},
   jumping:{name:'Sauts muraux',color:'#d7ac84',bounds:bounds(-6,6,-23,-8),sign:[-4.55,-9.5]},
   throwing:{name:'Lancers',color:'#dfc78a',bounds:bounds(9,23,-23,-8),sign:[12,-9.25]},
-  hills:{name:'Terrain vallonné',color:'#b5cb99',bounds:bounds(-23,-9,-49,-27),sign:[-16,-28.5]},
+  hills:{name:'Terrasses & Arches',color:'#98c9b8',bounds:bounds(-23,-9,-49,-27),sign:[-16,-28.5]},
   course:{name:'Parcours en hauteur',color:'#c5b4da',bounds:bounds(-6,6,-49,-27),sign:[0,-28.4]},
   openArea:{name:'Zone libre',color:'#a4c99c',bounds:bounds(9,23,-34,-27),sign:[12,-28.25]},
   gravity:{name:'Gravité faible',color:'#dfd3a1',bounds:bounds(9,23,-48,-37),sign:[16,-38.2]},
@@ -27,8 +27,8 @@ export const labFloors=[
   {name:'Glace',bounds:labZones.ice.bounds,type:12,friction:.035},
   {name:'Gravité faible',bounds:labZones.gravity.bounds,type:3,friction:.75,gravity:.28},
   {name:'Sol central',bounds:bounds(-9,9,-51,7)},
-  {name:'Sol ouest',bounds:bounds(-23,-9,-51,-23)},
-  {name:'Sol ouest',bounds:bounds(-23,-9,-8,7)},
+  {name:'Sol ouest',bounds:bounds(-23,-9,-51,-8)},
+  {name:'Sol ouest avant',bounds:bounds(-23,-9,-8,7)},
   {name:'Bordure ouest',bounds:bounds(-24,-23,-51,7)},
   {name:'Sol est',bounds:bounds(9,23,-51,-48)},
   {name:'Sol est',bounds:bounds(9,23,-37,7)},
@@ -48,22 +48,30 @@ export const labMaterialSample=i=>({x:-20+(i%6)*1.52,z:.5-Math.floor(i/6)*1.25})
 
 // Entries match the arena box builder: name, x/y/z, width/height/depth, material, pitch, grip.
 export const labStructures={
-  start:[['Tapis de départ',0,-.06,3.45,6.7,.13,4.2,13]],
+  start:[
+    ['Tapis de départ',0,-.06,3.45,7.4,.13,4.8,13],
+    ['Socle miroir',labMirror.x,.08,labMirror.z+.2,2.4,.16,.7,0],
+    ['Pilier accueil ouest',-4.2,1.65,1.4,.55,3.3,.55,4],
+    ['Pilier accueil est',4.2,1.65,1.4,.55,3.3,.55,4],
+  ],
   jumping:[
     ['Pente',0,.47,-11.35,3.75,.43,4.7,2,.28,.88],
-    ['Mur gauche',-2.55,2.2,-16.55,.38,4.4,6.2,2],
-    ['Mur droit',2.55,2.2,-16.55,.38,4.4,6.2,2],
-    ['Palier',0,1.55,-19.2,2.7,.38,1.4,3],
-    ['Portique haut',0,3.15,-20.8,5.5,.45,.58,2],
+    ['Mur gauche',-2.65,2.4,-16.55,.42,4.8,6.8,2],
+    ['Mur droit',2.65,2.4,-16.55,.42,4.8,6.8,2],
+    ['Palier',0,1.65,-19.2,2.9,.38,1.5,3],
+    ['Portique haut',0,3.35,-20.8,5.7,.45,.62,2],
     ['Marche',4.65,.21,-11,1.1,.42,1.6,3],
     ['Appui haut',4.65,.48,-13.3,1.1,.96,1.8,0],
   ],
   throwing:[['Pas de tir',16,-.096,-14,4.2,.2,4.7,16]],
+  hills:[
+    ['Terrasse sud',-16,.38,-31.2,9.2,.76,4.2,1],
+    ['Rampe ouest',-19,.88,-35.6,2.8,.36,5.2,2,.22],
+    ['Terrasse centrale',-16,1.45,-40.8,8.8,.52,4.8,4],
+    ['Rampe est',-13,2.05,-44.8,2.6,.34,4.4,5,.24],
+    ['Belvédère ouest',-16,2.65,-47.8,7.6,.48,3.2,1],
+  ],
   course:[
-    ...Array.from({length:5},(_,i)=>{
-      const height=.3+i*.265;
-      return ['Palier '+(i+1),-3.75,height*.5,-29.65-i*1.7,2.1,height,1.35,i%2?2:3];
-    }),
     ['Rampe longue',-3.75,1.9,-40.52,2.65,.4,7.8,2,.18],
     ['Balcon',-3.75,2.52,-45.93,3.8,.44,3.3,3],
     ['Passerelle',-1.12,2.54,-45.93,1.5,.4,1.4,0],

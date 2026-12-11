@@ -1723,7 +1723,8 @@ enter.onclick=async()=>{
     const granted=performance.now();
     xrStatus.textContent='Connexion du rendu au casque…';
     if(settings.auto){resetAutoQuality(autoQuality,qualityCaps(),true);liveLevel=autoQuality.detail;qualityTimer=lowCount=highCount=0;}
-    renderer.xr.setFramebufferScaleFactor(.45+settings.resolution*.055);
+    const xrRes=settings.auto?autoQuality.resolution:settings.resolution;
+    renderer.xr.setFramebufferScaleFactor(.45+xrRes*.055);
     await renderer.xr.setSession(session);
     refreshRate=session.frameRate||72;
     refreshOptions=Array.from(session.supportedFrameRates??[]).sort((a,b)=>a-b);
@@ -2350,15 +2351,16 @@ function grade(material){
     previous.call(this,shader,renderer);
     Object.assign(shader.uniforms,{uPhotoContrast:photoContrast,uPhotoSaturation:photoSaturation,uPhotoWarmth:photoWarmth,uLabShader:shaderMode});
     shader.fragmentShader='uniform float uPhotoContrast; uniform float uPhotoSaturation; uniform float uPhotoWarmth; uniform int uLabShader;\n'+shader.fragmentShader;
-    if(shader.fragmentShader.includes('#include <lights_fragment_end>')){
-      shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_end>',`
+    const dirShadowLine='directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;';
+    if(shader.fragmentShader.includes('#include <lights_fragment_begin>')&&shader.fragmentShader.includes('#include <lights_fragment_end>')&&T.ShaderChunk.lights_fragment_begin.includes(dirShadowLine)){
+      shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_begin>',
+        'float labSunVis = 1.0;\n'+T.ShaderChunk.lights_fragment_begin.replace(dirShadowLine,
+          'float labDirVis = ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;\n\t\tif ( i == 0 ) labSunVis = labDirVis;\n\t\tdirectLight.color *= labDirVis;'
+        )
+      ).replace('#include <lights_fragment_end>',`
         #include <lights_fragment_end>
         #if defined( USE_SHADOWMAP ) && ( NUM_DIR_LIGHT_SHADOWS > 0 ) && defined( RE_IndirectSpecular )
-          if ( receiveShadow ) {
-            DirectionalLightShadow labSunShadowData = directionalLightShadows[ 0 ];
-            float labSunVis = getShadow( directionalShadowMap[ 0 ], labSunShadowData.shadowMapSize, labSunShadowData.shadowIntensity, labSunShadowData.shadowBias, labSunShadowData.shadowRadius, vDirectionalShadowCoord[ 0 ] );
-            reflectedLight.indirectSpecular *= mix( 0.22, 1.0, labSunVis );
-          }
+          reflectedLight.indirectSpecular *= mix( 0.22, 1.0, labSunVis );
         #endif
       `);
     }
@@ -2383,7 +2385,7 @@ function grade(material){
       gl_FragColor.rgb=clamp(photo,0.,1.);
     `);
   };
-  material.customProgramCacheKey=()=>cacheKey+'-lab-style-v3';
+  material.customProgramCacheKey=()=>cacheKey+'-lab-style-v4';
   material.needsUpdate=true;
 }
 for(const material of arena.materials) grade(material);
@@ -3026,7 +3028,7 @@ function runGameFrame(time,frame){
       }):[]};
   }
   updatePropLights(remoteWorld);
-  const far=renderer.xr.isPresenting?210:Math.max(210,maps.worldSize*1.5,maps.fogDistance+10);
+  const far=renderer.xr.isPresenting?150:Math.max(210,maps.worldSize*1.5,maps.fogDistance+10);
   if(camera.far!==far){camera.far=far;camera.updateProjectionMatrix();}
   arena.centerSky(lightView,camera.far);
   arena.centerShadows(lightView);

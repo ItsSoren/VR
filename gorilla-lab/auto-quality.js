@@ -42,8 +42,8 @@ export function resetAutoQuality(state, caps = {}, inVR = false) {
     state.shadows = Math.min(cap('shadows', 10), 5);
     state.lights = Math.min(cap('lights', 10), 6);
     state.reflections = Math.min(cap('reflections', 10), 5);
-    state.resolution = Math.min(cap('resolution', 7), 7);
-    state.foveation = 3;
+    state.resolution = Math.min(cap('resolution', 7), 5);
+    state.foveation = 4;
   } else {
     state.detail = cap('detail', 7);
     state.shadows = cap('shadows', 10);

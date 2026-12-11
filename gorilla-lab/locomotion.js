@@ -401,6 +401,7 @@ export class GorillaLocomotion {
       this.intent.dot(appliedMove) > 1e-9 * appliedLen && this.planned.dot(appliedMove) > 1e-9 * appliedLen);
     let currentSpeed = 0;
     let currentOutwardSpeed = 0;
+    let currentTangentialSpeed = 0;
     let hasWallContact = false;
     let wallOutwardOk = false;
     const sampleDuration = this.inputDt * this.contactFraction;
@@ -417,7 +418,9 @@ export class GorillaLocomotion {
       for (const {hand, normal} of this.hands) {
         if (hand.surface) {
           const outward = sample.distance.dot(normal) / speedDuration;
+          const tangentialSq = Math.max(0, currentSpeed * currentSpeed - outward * outward);
           currentOutwardSpeed = Math.max(currentOutwardSpeed, outward);
+          currentTangentialSpeed = Math.max(currentTangentialSpeed, Math.sqrt(tangentialSq));
           if (Math.abs(normal.y) < .45) {
             hasWallContact = true;
             if (outward >= -.15) wallOutwardOk = true;
@@ -485,13 +488,15 @@ export class GorillaLocomotion {
     const wallBreakawaySpeed = 3.2 + .04 * weight;
     const fastSlapSpeed = 4.2 + .06 * weight;
     const minOutwardBreakaway = 1.0 + .04 * weight;
+    const horizontalFloorStroke = !hasWallContact &&
+      currentTangentialSpeed > currentOutwardSpeed * 1.15 && currentOutwardSpeed < 2.4;
     const isWallRunLaunch = hasWallContact && wallOutwardOk && !isPinching && (
       (this.pushDuration >= FAST_SLAP_SECONDS && speed >= fastSlapSpeed && currentSpeed >= fastSlapSpeed * .75) ||
       (this.pushDuration >= BREAKAWAY_SECONDS && speed >= wallBreakawaySpeed && currentSpeed >= wallBreakawaySpeed * .75)
     );
     const canLaunch = releasedAll
       ? speed >= releaseMinSpeed
-      : isWallRunLaunch || (currentOutwardSpeed >= minOutwardBreakaway && (
+      : isWallRunLaunch || (!horizontalFloorStroke && currentOutwardSpeed >= minOutwardBreakaway && (
           (this.pushDuration >= FAST_SLAP_SECONDS && speed >= fastSlapSpeed && currentSpeed >= fastSlapSpeed * .75) ||
           (this.pushDuration >= BREAKAWAY_SECONDS && speed >= breakawaySpeed && currentSpeed >= breakawaySpeed * .75)
         ));
