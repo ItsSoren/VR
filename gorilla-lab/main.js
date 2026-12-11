@@ -2355,7 +2355,7 @@ function grade(material){
     if(shader.fragmentShader.includes('#include <lights_fragment_begin>')&&shader.fragmentShader.includes('#include <lights_fragment_end>')&&T.ShaderChunk.lights_fragment_begin.includes(dirShadowLine)){
       shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_begin>',
         'float labSunVis = 1.0;\n'+T.ShaderChunk.lights_fragment_begin.replace(dirShadowLine,
-          'float labDirVis = ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;\n\t\tif ( i == 0 ) labSunVis = labDirVis;\n\t\tdirectLight.color *= labDirVis;'
+          'float labDirVis = ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;\n\t\t#if ( UNROLLED_LOOP_INDEX == 0 )\n\t\tlabSunVis = labDirVis;\n\t\t#endif\n\t\tdirectLight.color *= labDirVis;'
         )
       ).replace('#include <lights_fragment_end>',`
         #include <lights_fragment_end>
