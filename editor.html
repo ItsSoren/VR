@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Atelier Gorilla Lab R114</title>
+<title>Atelier Gorilla Lab R118</title>
 <style>
   :root{color-scheme:dark;--page:#101b22;--panel:#192932;--border:#334b58;--text:#f5efdf;--muted:#b4cbd1;--accent:#ffda90;--field:#12232c}
   *{box-sizing:border-box}
@@ -376,32 +376,185 @@
   #create-menu summary{cursor:pointer;white-space:nowrap;color:#cde7da;padding:5px 8px}
   #create-menu .precision-options{position:absolute;z-index:12;right:0;min-width:175px;padding:8px;display:grid;gap:4px;background:#24353d;border:1px solid #536775;border-radius:6px}
   #create-menu .precision-options a{color:#cde7da;padding:6px}
-  #generator-dialog{width:min(1060px,96vw);max-height:92dvh;overflow:auto;background:#202d36;color:#eef3ed;
-    border:1px solid #536a76;border-radius:8px;padding:16px}
-  #generator-dialog::backdrop{background:#071019b8}
-  #generator-dialog header,#generator-dialog footer,#generator-dialog .generator-actions{
-    display:flex;align-items:center;gap:7px;flex-wrap:wrap}
-  #generator-dialog header{justify-content:space-between;margin-bottom:12px}
-  #generator-dialog header h2{margin:0;font-size:18px}
-  #generator-dialog input,#generator-dialog select{width:100%;min-width:0}
-  #generator-dialog input[type=checkbox]{width:auto}
-  #generator-dialog .generator-workspace{display:grid;grid-template-columns:1fr 1.05fr;gap:16px;margin:12px 0}
-  #generator-dialog .generator-controls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
-  #generator-dialog label{display:block;color:#aabfcb;font-size:11px}
-  #generator-dialog .generator-wide{grid-column:span 2}
-  #generator-plan{width:100%;height:auto;max-height:40vh;border:1px solid #3e5863;border-radius:5px;
-    touch-action:none;cursor:crosshair;margin-top:8px}
-  #generator-dialog th{text-align:left;color:#b5cbd6;font-size:11px;font-weight:600}
-  #generator-dialog table{width:100%;margin-top:8px}
-  #generator-dialog td{font-size:11px}
-  #generator-dialog td input[type=number]{min-width:52px}
-  #generator-dialog .generator-actions select{width:auto;flex:1}
-  #generator-dialog footer{position:sticky;bottom:-16px;background:#202d36;border-top:1px solid #465761;padding:8px 0}
-  #generator-status{flex:1;min-width:210px;margin:0;font-size:12px}
-  #generator-status[data-error=true]{color:#ffb99f}
-  #generator-dialog button[aria-pressed=true]{background:#354f59;border-color:#76c5ba}
-  @media(max-width:780px){#generator-dialog .generator-workspace{grid-template-columns:1fr}
-    #generator-dialog{padding:10px}#generator-dialog footer{bottom:-10px}}
+  #generator-dialog{
+    position:fixed;top:54px;right:10px;bottom:10px;left:auto;margin:0;z-index:120;
+    width:min(440px,94vw);max-width:94vw;max-height:calc(100dvh - 64px);height:auto;
+    padding:0;overflow:hidden;border-radius:12px;
+    background:rgba(16,23,30,.90);
+    backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+    color:#eff4f8;border:1px solid rgba(110,162,188,.42);
+    box-shadow:0 20px 56px rgba(4,9,15,.68),0 0 0 1px rgba(255,255,255,.04) inset;
+  }
+  #generator-dialog[open]{display:flex;flex-direction:column}
+  #generator-dialog:not([open]){display:none}
+  #generator-dialog .gen-head{
+    display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0;
+    padding:10px 13px;background:rgba(24,35,46,.88);border-bottom:1px solid rgba(108,150,174,.28);
+  }
+  #generator-dialog .gen-title-wrap{display:flex;flex-direction:column;gap:2px;min-width:0}
+  #generator-dialog .gen-head h2{margin:0;font-size:15px;font-weight:700;color:#f5f8fb;letter-spacing:-.01em}
+  #generator-dialog .gen-live-tag{
+    display:inline-flex;align-items:center;gap:5px;font-size:10px;color:#8ee4f5;letter-spacing:.02em;
+  }
+  #generator-dialog .gen-live-dot{
+    width:6px;height:6px;border-radius:50%;background:#4be8c7;box-shadow:0 0 8px #4be8c7;flex:none;
+  }
+  #generator-dialog #generator-close{
+    min-height:26px;padding:3px 9px;font-size:12px;background:rgba(43,56,68,.85);border-color:rgba(122,154,174,.45);
+  }
+  #generator-dialog .gen-body{
+    flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:11px 13px;
+    display:flex;flex-direction:column;gap:10px;scrollbar-width:thin;
+  }
+  #generator-dialog .gen-card{
+    background:rgba(25,35,45,.72);border:1px solid rgba(94,130,152,.30);border-radius:8px;
+    padding:9px 10px;display:flex;flex-direction:column;gap:8px;
+  }
+  #generator-dialog .gen-card-title{
+    display:flex;align-items:center;justify-content:space-between;gap:6px;
+    font-size:10px;font-weight:750;text-transform:uppercase;letter-spacing:.08em;color:#e9b77c;margin:0;
+  }
+  #generator-dialog .gen-presets{display:flex;flex-wrap:wrap;gap:5px}
+  #generator-dialog .gen-pill{
+    min-height:26px;padding:4px 9px;font-size:11px;border-radius:999px;
+    background:rgba(34,49,62,.9);border:1px solid rgba(102,138,160,.45);color:#dce8f0;
+    transition:background .12s,border-color .12s,color .12s;white-space:nowrap;
+  }
+  #generator-dialog .gen-pill:hover{background:rgba(50,74,92,.95);border-color:#7ccbe0}
+  #generator-dialog .gen-pill[aria-pressed="true"]{
+    background:rgba(41,102,120,.88);border-color:#7be6f8;color:#ffffff;font-weight:650;
+    box-shadow:0 0 0 1px rgba(123,230,248,.28);
+  }
+  #generator-dialog .gen-pill-custom{
+    background:rgba(82,58,31,.88);border-color:#d89c56;color:#ffecc8;font-weight:650;
+  }
+  #generator-dialog .gen-pill-custom:hover{background:rgba(112,79,40,.95);border-color:#f0bb74}
+  #generator-dialog .gen-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  #generator-dialog .gen-row>*{min-width:0}
+  #generator-dialog .gen-grow{flex:1}
+  #generator-dialog .gen-2col{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+  #generator-dialog .gen-3col{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+  #generator-dialog .gen-segmented{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+  #generator-dialog .gen-seg-btn{
+    min-height:27px;padding:4px 5px;font-size:11px;border-radius:6px;text-align:center;
+    background:rgba(28,40,51,.9);border:1px solid rgba(92,126,148,.4);color:#c8dbe6;white-space:nowrap;
+  }
+  #generator-dialog .gen-seg-btn:hover{background:rgba(44,64,80,.95)}
+  #generator-dialog .gen-seg-btn[aria-pressed="true"]{
+    background:rgba(46,112,126,.92);border-color:#79e3d8;color:#fff;font-weight:700;
+  }
+  #generator-dialog .gen-perf-pill{
+    display:flex;align-items:center;justify-content:space-between;gap:8px;
+    padding:5px 9px;border-radius:999px;font-size:11px;font-weight:600;
+    background:rgba(22,48,46,.82);border:1px solid rgba(90,210,170,.48);color:#a8f7de;
+  }
+  #generator-dialog .gen-perf-pill[data-level="warn"]{
+    background:rgba(58,47,24,.82);border-color:rgba(232,182,88,.52);color:#ffe2a8;
+  }
+  #generator-dialog .gen-perf-pill[data-level="heavy"]{
+    background:rgba(66,33,31,.85);border-color:rgba(238,126,112,.55);color:#ffc4ba;
+  }
+  #generator-dialog .gen-slider-field{
+    display:flex;flex-direction:column;gap:3px;min-width:0;color:#b8cdd9;font-size:11px;
+  }
+  #generator-dialog .gen-slider-head{
+    display:flex;align-items:center;justify-content:space-between;gap:6px;
+  }
+  #generator-dialog .gen-val{
+    font-variant-numeric:tabular-nums;font-size:11px;font-weight:700;color:#8ce6f8;
+    background:rgba(16,32,44,.9);border:1px solid rgba(92,140,164,.35);
+    border-radius:4px;padding:1px 6px;min-width:34px;text-align:center;
+  }
+  #generator-dialog input[type="range"]{
+    width:100%;height:18px;margin:0;padding:0;accent-color:#68d8ee;cursor:pointer;background:transparent;border:0;
+  }
+  #generator-dialog input:not([type="checkbox"],[type="range"]),#generator-dialog select{
+    width:100%;min-width:0;min-height:27px;height:27px;padding:3px 7px;font-size:12px;
+    background:rgba(14,22,30,.92);border:1px solid rgba(98,132,154,.45);border-radius:5px;color:#f0f6fa;
+  }
+  #generator-dialog input[type="checkbox"]{width:auto;min-height:0;accent-color:#68d8ee}
+  #generator-dialog label{display:flex;flex-direction:column;gap:3px;color:#adc2cf;font-size:11px;min-width:0}
+  #generator-dialog label.gen-inline-check{flex-direction:row;align-items:center;gap:5px;color:#d0e0ea}
+  #generator-dialog details.gen-details{
+    margin:0;padding:0;border:1px solid rgba(94,130,152,.32);border-radius:8px;
+    background:rgba(25,35,45,.72);overflow:hidden;
+  }
+  #generator-dialog details.gen-details>summary{
+    list-style:none;display:flex;align-items:center;justify-content:space-between;gap:8px;
+    padding:8px 10px;cursor:pointer;font-size:11px;font-weight:700;color:#e9b77c;
+    text-transform:uppercase;letter-spacing:.07em;user-select:none;
+  }
+  #generator-dialog details.gen-details>summary::-webkit-details-marker{display:none}
+  #generator-dialog details.gen-details>summary::after{content:"▾";color:#9bb5c5;font-size:12px;transition:transform .15s}
+  #generator-dialog details.gen-details[open]>summary::after{transform:rotate(180deg)}
+  #generator-dialog .gen-details-body{padding:0 10px 10px;display:flex;flex-direction:column;gap:8px}
+  #generator-dialog .gen-badge-active{
+    font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;text-transform:none;letter-spacing:0;
+    background:rgba(56,138,158,.45);border:1px solid #68d8ee;color:#d6f8ff;margin-left:auto;margin-right:4px;
+  }
+  #generator-dialog .gen-prim-bar{display:flex;flex-wrap:wrap;gap:4px}
+  #generator-dialog .gen-prim-btn{
+    min-height:25px;padding:3px 8px;font-size:11px;border-radius:5px;
+    background:rgba(38,56,70,.9);border:1px solid rgba(114,158,180,.42);color:#e2f0f7;
+  }
+  #generator-dialog .gen-prim-btn:hover{background:rgba(56,84,104,.95);border-color:#7be6f8}
+  #generator-dialog .gen-custom-cta{
+    background:rgba(48,88,68,.9);border-color:#77be94;color:#ebfff3;font-weight:650;font-size:11px;min-height:27px;padding:4px 9px;
+  }
+  #generator-dialog .gen-custom-cta:hover:not(:disabled){background:rgba(62,110,86,.95)}
+  #generator-dialog .gen-rules-list{display:flex;flex-direction:column;gap:6px}
+  #generator-dialog .gen-rules-empty{
+    padding:10px;border:1px dashed rgba(118,154,174,.42);border-radius:6px;
+    color:#9eb5c4;font-size:11px;text-align:center;line-height:1.45;
+  }
+  #generator-dialog .gen-rule-card{
+    background:rgba(16,25,34,.85);border:1px solid rgba(90,124,146,.36);border-radius:7px;
+    padding:7px 8px;display:flex;flex-direction:column;gap:6px;
+  }
+  #generator-dialog .gen-rule-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
+  #generator-dialog .gen-rule-name{
+    font-size:12px;font-weight:650;color:#f3f8fb;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  }
+  #generator-dialog .gen-rule-tag{
+    font-size:9px;padding:1px 5px;border-radius:4px;background:rgba(62,92,112,.65);
+    color:#bce2f2;border:1px solid rgba(110,158,182,.35);flex:none;
+  }
+  #generator-dialog .gen-rule-del{
+    min-height:22px;padding:1px 7px;font-size:11px;background:rgba(76,38,38,.75);
+    border-color:rgba(190,104,96,.48);color:#ffcbc4;
+  }
+  #generator-dialog .gen-rule-del:hover{background:rgba(112,48,48,.9)}
+  #generator-dialog .gen-rule-grid{display:grid;grid-template-columns:1.1fr .65fr 1.15fr auto;gap:5px;align-items:end}
+  #generator-dialog .gen-rule-grid input,#generator-dialog .gen-rule-grid select{height:25px;min-height:25px;font-size:11px;padding:2px 5px}
+  #generator-dialog .gen-sockets{
+    display:flex;align-items:center;gap:5px;padding-top:4px;border-top:1px solid rgba(84,116,136,.25);
+  }
+  #generator-dialog .gen-sockets-label{font-size:10px;color:#9eb8c7;margin-right:auto}
+  #generator-dialog .gen-socket-btn{
+    min-width:28px;min-height:24px;padding:2px 7px;font-size:11px;font-weight:700;border-radius:5px;
+    background:rgba(28,39,50,.9);border:1px solid rgba(98,128,148,.42);color:#93aab8;
+  }
+  #generator-dialog .gen-socket-btn[aria-pressed="true"]{
+    background:rgba(46,128,140,.92);border-color:#7beaf8;color:#ffffff;box-shadow:0 0 8px rgba(102,226,244,.32);
+  }
+  #generator-dialog .gen-mini-btn{min-height:25px;padding:3px 7px;font-size:11px}
+  #generator-dialog .gen-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  #generator-plan{
+    width:100%;height:auto;max-height:210px;border:1px solid rgba(86,134,154,.45);border-radius:6px;
+    touch-action:none;cursor:crosshair;background:#0e1a22;
+  }
+  #generator-dialog .gen-foot{
+    flex-shrink:0;display:flex;flex-direction:column;gap:6px;
+    padding:9px 13px;background:rgba(22,32,42,.95);border-top:1px solid rgba(108,150,174,.32);
+  }
+  #generator-dialog .gen-foot-actions{display:flex;align-items:center;gap:6px;justify-content:flex-end;flex-wrap:wrap}
+  #generator-status{margin:0;font-size:11px;color:#b8d0dc;line-height:1.35}
+  #generator-status[data-error="true"]{color:#ffb499}
+  #generator-dialog button[aria-pressed="true"]{background:#2a6778;border-color:#78e3f4;color:#fff}
+  @media(max-width:600px){
+    #generator-dialog{top:50px;right:4px;bottom:4px;width:calc(100vw - 8px);max-width:none}
+    #generator-dialog .gen-segmented{grid-template-columns:repeat(2,minmax(0,1fr))}
+  }
   #world-dialog{width:min(980px,95vw);max-height:90dvh;overflow:auto;background:#202d36;color:#eef3ed;
     border:1px solid #536a76;border-radius:8px;padding:16px}
   #world-dialog::backdrop{background:#071019b8}
@@ -420,7 +573,7 @@
 </head>
 <body>
   <header class="header">
-    <h1>Atelier des cartes <small style="font-size:11px;color:var(--muted)">Gorilla Lab R114</small></h1>
+    <h1>Atelier des cartes <small style="font-size:11px;color:var(--muted)">Gorilla Lab R118</small></h1>
     <a href="./">Retour au jeu</a>
     <a href="./model-editor.html" id="open-model-editor" title="Ouvrir GORILLA / FOUNDRY pour créer et modifier les modèles">✎ Atelier modèles</a>
     <div class="header-actions">
@@ -852,60 +1005,181 @@
     <footer id="world-status" role="status"></footer>
   </dialog>
   <dialog id="generator-dialog" aria-labelledby="generator-title">
-    <header><h2 id="generator-title">Générateurs de décors</h2><button type="button" id="generator-close">Fermer</button></header>
-    <div class="generator-actions">
-      <select id="generator-groups" aria-label="Groupe dans la carte"></select>
-      <select id="generator-recipes" aria-label="Bibliothèque de recettes"></select>
-      <button type="button" id="generator-new">Nouvelle recette</button>
-      <button type="button" id="generator-save">Mémoriser</button>
-      <button type="button" id="generator-import">Importer</button>
-      <button type="button" id="generator-export">Exporter</button>
-      <input type="file" id="generator-file" accept=".json,application/json" hidden>
-    </div>
-    <div class="generator-workspace">
-      <section>
-        <div class="generator-controls">
-          <label class="generator-wide">Nom de la recette<input id="generator-name" maxlength="40"></label>
-          <label>Disposition<select id="generator-layout"><option value="grid">Grille</option><option value="rows">Rangées</option><option value="maze">Labyrinthe</option></select></label>
-          <label>Pas (m)<input id="generator-spacing" type="number" min="2" max="64" step=".1"></label>
-          <label>Espacement libre (m)<input id="generator-gap" type="number" min="0" max="32" step=".1"></label>
-          <label>Densité (%)<input id="generator-density" type="number" min="0" max="100"></label>
-          <label class="generator-wide">Graine<input id="generator-seed" maxlength="64"></label>
-          <button type="button" id="generator-seed-random">Nouvelle graine</button>
-          <label class="generator-wide">Un luminaire toutes les N cases · 0 = aucun<input id="generator-lights" type="number" min="0" max="12"></label>
+    <header class="gen-head">
+      <div class="gen-title-wrap">
+        <h2 id="generator-title">Studio Générateur 3D</h2>
+        <span class="gen-live-tag"><span class="gen-live-dot" aria-hidden="true"></span>Aperçu 3D en direct · Orbite &amp; zoom libres</span>
+      </div>
+      <button type="button" id="generator-close" title="Fermer le studio (l’aperçu disparaît)">Fermer</button>
+    </header>
+    <div class="gen-body">
+      <section class="gen-card">
+        <div class="gen-card-title">
+          <span>Presets &amp; Recettes</span>
+          <div class="gen-row">
+            <button type="button" id="generator-save" class="gen-mini-btn" title="Mémoriser cette recette dans le navigateur">Mémoriser</button>
+            <button type="button" id="generator-import" class="gen-mini-btn">Importer</button>
+            <button type="button" id="generator-export" class="gen-mini-btn">Exporter</button>
+            <input type="file" id="generator-file" accept=".json,application/json" hidden>
+          </div>
         </div>
-        <h3>Règles de placement</h3>
-        <div class="generator-actions">
-          <select id="generator-source" aria-label="Modèle à utiliser"></select>
-          <button type="button" id="generator-source-add">Ajouter le modèle</button>
-          <button type="button" id="generator-selection-add">Ajouter la pièce sélectionnée</button>
+        <div class="gen-presets" id="generator-preset-pills" role="group" aria-label="Recettes prêtes à l’emploi"></div>
+        <div class="gen-2col">
+          <label>Groupe dans la carte<select id="generator-groups" aria-label="Groupe dans la carte"></select></label>
+          <label>Bibliothèque<select id="generator-recipes" aria-label="Bibliothèque de recettes"></select></label>
         </div>
-        <table>
-          <thead><tr><th>Pièce</th><th>Rôle</th><th>Poids</th><th>Orientation</th><th>Obligatoire</th><th></th></tr></thead>
-          <tbody id="generator-rules"></tbody>
-        </table>
+        <div class="gen-row">
+          <label class="gen-grow">Nom<input id="generator-name" maxlength="40"></label>
+          <label style="width:118px">Graine<input id="generator-seed" maxlength="64"></label>
+          <button type="button" id="generator-seed-random" class="gen-mini-btn" style="align-self:flex-end" title="Tirer une nouvelle graine aléatoire">🎲 Graine</button>
+        </div>
       </section>
-      <section>
-        <div class="generator-actions">
-          <button type="button" id="generator-draw-zone">Tracer la zone</button>
-          <button type="button" id="generator-draw-reserve">Réserver un espace</button>
-          <button type="button" id="generator-remove-reserve">Retirer la dernière réserve</button>
+
+      <section class="gen-card">
+        <div class="gen-card-title"><span>Disposition &amp; Structure</span></div>
+        <div class="gen-presets" id="generator-layout-pills" role="group" aria-label="Disposition">
+          <button type="button" class="gen-pill" data-gen-layout="grid" aria-pressed="false">Grille</button>
+          <button type="button" class="gen-pill" data-gen-layout="rows" aria-pressed="false">Rangées</button>
+          <button type="button" class="gen-pill" data-gen-layout="maze" aria-pressed="false">Labyrinthe</button>
+          <button type="button" class="gen-pill" data-gen-layout="jigsaw" aria-pressed="false">Jigsaw N/S/E/O</button>
+          <button type="button" class="gen-pill" data-gen-layout="curve" aria-pressed="false">Courbe / Spirale</button>
         </div>
-        <canvas id="generator-plan" width="640" height="400" aria-label="Aperçu du décor sur le plan"></canvas>
-        <div class="generator-controls">
-          <label>Centre X (m)<input id="generator-x" type="number" step=".1"></label>
-          <label>Centre Z (m)<input id="generator-z" type="number" step=".1"></label>
-          <label>Altitude (m)<input id="generator-y" type="number" step=".1"></label>
-          <label>Largeur (m)<input id="generator-w" type="number" step=".1" min="2" max="512"></label>
-          <label>Longueur (m)<input id="generator-d" type="number" step=".1" min="2" max="512"></label>
+        <select id="generator-layout" class="gen-sr-only" aria-label="Disposition">
+          <option value="grid">Grille</option>
+          <option value="rows">Rangées</option>
+          <option value="maze">Labyrinthe</option>
+          <option value="jigsaw">Jigsaw N/S/E/O</option>
+          <option value="curve">Courbe / Spirale</option>
+        </select>
+        <div class="gen-2col">
+          <label class="gen-slider-field">
+            <span class="gen-slider-head"><span>Complexité</span><output class="gen-val" id="generator-complexity-val">5</output></span>
+            <input id="generator-complexity" type="range" min="1" max="10" step="1" value="5">
+          </label>
+          <label class="gen-slider-field">
+            <span class="gen-slider-head"><span>Étages</span><output class="gen-val" id="generator-levels-val">1</output></span>
+            <input id="generator-levels" type="range" min="1" max="4" step="1" value="1">
+          </label>
+          <label class="gen-slider-field">
+            <span class="gen-slider-head"><span>Pas (m)</span><output class="gen-val" id="generator-spacing-val">6 m</output></span>
+            <input id="generator-spacing" type="range" min="2" max="32" step=".5" value="6">
+          </label>
+          <label class="gen-slider-field">
+            <span class="gen-slider-head"><span>Densité</span><output class="gen-val" id="generator-density-val">65%</output></span>
+            <input id="generator-density" type="range" min="0" max="100" step="1" value="65">
+          </label>
+          <label class="gen-slider-field">
+            <span class="gen-slider-head"><span>Espacement libre</span><output class="gen-val" id="generator-gap-val">0.8 m</output></span>
+            <input id="generator-gap" type="range" min="0" max="12" step=".1" value=".8">
+          </label>
+          <label class="gen-slider-field" id="generator-lights-wrap">
+            <span class="gen-slider-head"><span>Luminaires (1/N)</span><output class="gen-val" id="generator-lights-val">3</output></span>
+            <input id="generator-lights" type="range" min="0" max="12" step="1" value="3">
+          </label>
         </div>
-        <p id="generator-reserves" class="hint"></p>
       </section>
+
+      <section class="gen-card">
+        <div class="gen-card-title"><span>Optimisation / Fusion GPU</span></div>
+        <div class="gen-segmented" id="generator-output-pills" role="group" aria-label="Mode de fusion">
+          <button type="button" class="gen-seg-btn" data-gen-output="separate" aria-pressed="false">Plein d’objets</button>
+          <button type="button" class="gen-seg-btn" data-gen-output="merged-1" aria-pressed="false">1 gros objet</button>
+          <button type="button" class="gen-seg-btn" data-gen-output="merged-3" aria-pressed="false">3 objets</button>
+          <button type="button" class="gen-seg-btn" data-gen-output="merged-6" aria-pressed="false">6 objets</button>
+        </div>
+        <select id="generator-outputMode" class="gen-sr-only" aria-label="Optimisation et fusion">
+          <option value="separate">Plein d’objets</option>
+          <option value="merged-1">1 gros objet</option>
+          <option value="merged-3">3 objets</option>
+          <option value="merged-6">6 objets</option>
+        </select>
+        <div id="generator-perf" class="gen-perf-pill" data-level="good" role="status">0 élément → 0 objet · ~0 appel GPU</div>
+      </section>
+
+      <details id="generator-deforms" class="gen-details">
+        <summary>
+          <span>Déformations (façon Blender)</span>
+          <span id="generator-deforms-badge" class="gen-badge-active" hidden>Actives</span>
+        </summary>
+        <div class="gen-details-body">
+          <div class="gen-2col">
+            <label class="gen-slider-field">
+              <span class="gen-slider-head"><span>Courbure (°)</span><output class="gen-val" id="generator-bend-val">0°</output></span>
+              <input id="generator-bend" type="range" min="-360" max="360" step="5" value="0">
+            </label>
+            <label class="gen-slider-field">
+              <span class="gen-slider-head"><span>Pente / Dénivelé (m)</span><output class="gen-val" id="generator-elevation-val">0 m</output></span>
+              <input id="generator-elevation" type="range" min="-8" max="8" step=".1" value="0">
+            </label>
+            <label class="gen-slider-field">
+              <span class="gen-slider-head"><span>Torsion (°)</span><output class="gen-val" id="generator-twist-val">0°</output></span>
+              <input id="generator-twist" type="range" min="-90" max="90" step="1" value="0">
+            </label>
+            <label class="gen-slider-field">
+              <span class="gen-slider-head"><span>Variation taille (%)</span><output class="gen-val" id="generator-scaleJitter-val">0%</output></span>
+              <input id="generator-scaleJitter" type="range" min="0" max="50" step="1" value="0">
+            </label>
+            <label class="gen-slider-field" style="grid-column:1/-1">
+              <span class="gen-slider-head"><span>Décalage organique (m)</span><output class="gen-val" id="generator-posJitter-val">0 m</output></span>
+              <input id="generator-posJitter" type="range" min="0" max="2" step=".05" value="0">
+            </label>
+          </div>
+          <div class="gen-row" style="justify-content:flex-end">
+            <button type="button" id="generator-deforms-reset" class="gen-mini-btn">Réinitialiser les déformations</button>
+          </div>
+        </div>
+      </details>
+
+      <section class="gen-card">
+        <div class="gen-card-title">
+          <span>Modules &amp; Règles (Full Custom)</span>
+          <button type="button" id="generator-new" class="gen-mini-btn gen-pill-custom">+ Full Custom (vide)</button>
+        </div>
+        <div class="gen-prim-bar" role="group" aria-label="Ajout rapide de primitive architecturale">
+          <button type="button" class="gen-prim-btn" data-gen-prim="arch">+ Arche</button>
+          <button type="button" class="gen-prim-btn" data-gen-prim="stairs">+ Escalier</button>
+          <button type="button" class="gen-prim-btn" data-gen-prim="vault">+ Voûte</button>
+          <button type="button" class="gen-prim-btn" data-gen-prim="cylinder">+ Colonne</button>
+          <button type="button" class="gen-prim-btn" data-gen-prim="box">+ Bloc</button>
+        </div>
+        <div class="gen-row">
+          <select id="generator-source" class="gen-grow" aria-label="Modèle Foundry à utiliser"></select>
+          <button type="button" id="generator-source-add" class="gen-mini-btn">+ Modèle</button>
+        </div>
+        <div class="gen-row">
+          <button type="button" id="generator-selection-add" class="gen-mini-btn">+ Pièce sélectionnée</button>
+          <button type="button" id="generator-selection-group-add" class="gen-custom-cta gen-grow">+ Sélection → 1 module</button>
+        </div>
+        <div id="generator-rules" class="gen-rules-list"></div>
+      </section>
+
+      <details id="generator-zone-details" class="gen-details">
+        <summary><span>Zone, Réserves &amp; Plan 2D</span></summary>
+        <div class="gen-details-body">
+          <div class="gen-row">
+            <button type="button" id="generator-draw-zone" class="gen-mini-btn">Tracer zone</button>
+            <button type="button" id="generator-draw-reserve" class="gen-mini-btn">Réserver</button>
+            <button type="button" id="generator-remove-reserve" class="gen-mini-btn">− Réserve</button>
+            <button type="button" id="generator-zone-center" class="gen-mini-btn" title="Centrer la zone sur la cible de la caméra 3D">Centrer vue</button>
+          </div>
+          <canvas id="generator-plan" width="400" height="240" aria-label="Aperçu du décor sur le plan"></canvas>
+          <div class="gen-3col">
+            <label>Centre X (m)<input id="generator-x" type="number" step=".5"></label>
+            <label>Centre Z (m)<input id="generator-z" type="number" step=".5"></label>
+            <label>Altitude Y (m)<input id="generator-y" type="number" step=".25"></label>
+            <label>Largeur (m)<input id="generator-w" type="number" step="1" min="2" max="512"></label>
+            <label>Longueur (m)<input id="generator-d" type="number" step="1" min="2" max="512"></label>
+          </div>
+          <p id="generator-reserves" style="margin:0;font-size:11px;color:#9eb5c4"></p>
+        </div>
+      </details>
     </div>
-    <footer>
+    <footer class="gen-foot">
       <p role="status" id="generator-status"></p>
-      <button type="button" id="generator-detach">Détacher les pièces</button>
-      <button type="button" id="generator-apply" class="primary">Créer les pièces</button>
+      <div class="gen-foot-actions">
+        <button type="button" id="generator-detach" class="gen-mini-btn">Détacher</button>
+        <button type="button" id="generator-apply" class="primary">Créer dans la carte</button>
+      </div>
     </footer>
   </dialog>
   <div id="context-actions" role="menu" hidden aria-label="Actions rapides sur une pièce">
@@ -918,7 +1192,7 @@
     <button data-context-action="focus">Cadrer</button>
     <button data-context-action="delete">Supprimer</button>
   </div>
-  <script defer src="./gorilla-editor-r39.js?v=R114"></script>
+  <script defer src="./gorilla-editor-r39.js?v=R118"></script>
 </body>
 </html>
 
