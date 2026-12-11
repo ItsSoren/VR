@@ -25,6 +25,7 @@ import {createDiagnostics} from './diagnostics.js';
 import {createSphereBenchmark} from './sphere-benchmark.js';
 import {restoreObject,outsideObjectWorld} from './object-lifecycle.js';
 import {calibratedHeight,createBodyCalibration,resetBodyCalibration,updateHeightCalibration,updateArmReachCalibration,computeBodyProportions,updateCeilingCrouch,torsoBend,bodyProxyOffset,standingEyeHeight,avatarWidth,vrTorsoStretch,bodyProxyRadius,bodyProxyHeight,computeFrameStep,vrHeadDrop,sweepHeadSlide} from './player-pose.js';
+import {createAutoQuality,resetAutoQuality,stepAutoQuality,targetMinFps,autoQualitySummary} from './auto-quality.js';
 
 import * as T from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
@@ -154,6 +155,7 @@ let launchCount=0,lastLaunch=null;
 let refreshOptions=[],fpsGoal=100;
 const up=new T.Vector3(0,1,0), spin=new T.Quaternion();
 let yaw=0,bodyYaw=0,pitch=0, drop=0, underSurfaceCrouch=0, standingHeight=NaN, snapState={armed:true}, frameTime=0,fps=0,windowFrames=0,windowElapsed=0,qualityTimer=0,lowCount=0,highCount=0,liveLevel=settings.quality,refreshRate=72;
+const autoQuality=createAutoQuality(settings.quality);
 let vrRowsPage=0;
 let menu=false,panelHand='left',page=new URLSearchParams(location.search).has('room')?5:0,renderPage=0,spawnPage=0,mapPage=0,hudDirty=true,lastDraw=0;
 const blocked=[],handBoxes=[],beamObjectBoxes=[];
@@ -397,8 +399,11 @@ function resetPlayer(){
 }
 resetObjects();
 function useQualityBudget(){return settings.auto||mobileScreen&&!renderer.xr.isPresenting;}
-function shadowLevel(){return useQualityBudget()?Math.min(settings.shadowQuality,liveLevel):settings.shadowQuality;}
-function lightLevel(){return useQualityBudget()?Math.min(settings.lightQuality,liveLevel):settings.lightQuality;}
+function qualityCaps(){return {detail:settings.quality,shadows:settings.shadowQuality,lights:settings.lightQuality,reflections:10,resolution:settings.resolution};}
+function shadowLevel(){return useQualityBudget()?Math.min(settings.shadowQuality,autoQuality.shadows):settings.shadowQuality;}
+function lightLevel(){return useQualityBudget()?Math.min(settings.lightQuality,autoQuality.lights):settings.lightQuality;}
+function reflectionLevel(){return useQualityBudget()?autoQuality.reflections:liveLevel;}
+function resolutionLevel(){return useQualityBudget()?Math.min(settings.resolution,autoQuality.resolution):liveLevel;}
 // La qualité automatique borne les niveaux numériques. Les interrupteurs restent indépendants.
 function applyVisual(){
   const effectiveTexture=settings.texturePower;
@@ -418,7 +423,7 @@ function applyVisual(){
   photoContrast.value=.55+settings.contrast*.09;
   photoSaturation.value=settings.saturation*.20;
   photoWarmth.value=(settings.warmth-5)*.022;
-  renderer.xr.setFoveation(settings.focus?T.MathUtils.clamp((settings.focusStrength+1)*.105+(5-settings.focusSize)*.028+(settings.auto?(7-liveLevel)*.045:0),0,1):0);
+  renderer.xr.setFoveation(settings.focus?T.MathUtils.clamp((settings.focusStrength+1)*.105+(5-settings.focusSize)*.028+(settings.auto?autoQuality.foveation*.045:0),0,1):(settings.auto?T.MathUtils.clamp(autoQuality.foveation*.055,0,.6):0));
   if(!renderer.xr.isPresenting) resize();
   hudDirty=true;
   fixtures.redraw();
@@ -430,7 +435,7 @@ function resize(){
   const {clientWidth:width,clientHeight:height}=gameCanvas;
   if(!width||!height)return;
   screenSizeDirty=false;
-  const scale=screenPixelRatio(liveLevel,devicePixelRatio,mobileScreen,width,height);
+  const scale=screenPixelRatio(resolutionLevel(),devicePixelRatio,mobileScreen,width,height);
   if(width!==renderWidth||height!==renderHeight||scale!==renderScale){
     renderer.setDrawingBufferSize(width,height,scale);
     renderWidth=width;renderHeight=height;renderScale=scale;
@@ -1717,12 +1722,12 @@ enter.onclick=async()=>{
     session=await navigator.xr.requestSession('immersive-vr',{requiredFeatures:['local-floor']});
     const granted=performance.now();
     xrStatus.textContent='Connexion du rendu au casque…';
-    if(settings.auto){liveLevel=Math.min(liveLevel,4);qualityTimer=lowCount=highCount=0;}
+    if(settings.auto){resetAutoQuality(autoQuality,qualityCaps(),true);liveLevel=autoQuality.detail;qualityTimer=lowCount=highCount=0;}
     renderer.xr.setFramebufferScaleFactor(.45+settings.resolution*.055);
     await renderer.xr.setSession(session);
     refreshRate=session.frameRate||72;
     refreshOptions=Array.from(session.supportedFrameRates??[]).sort((a,b)=>a-b);
-    fpsGoal=Math.min(90,refreshRate);
+    fpsGoal=targetMinFps({inVR:true,refreshRate});
     rawFrameMs=[];diagnostics.reset();frameSampleIndex=0;diagAt=0;contactFrames=trackedFrames=launchCount=0;lastLaunch=null;reportHadVR=true;capturedVRThisSession=false;lastVR=null;
     const connected=performance.now();
     standingHeight=NaN;drop=0;frameTime=0;resetPlayer();applyVisual();
@@ -2323,16 +2328,13 @@ function updateFps(dt,inVR){
   if(windowElapsed<1)return;
   fps=Math.round(windowFrames/windowElapsed);
   windowFrames=0;windowElapsed=0;hudDirty=true;
-  readings.textContent=fps+' FPS · qualité '+liveLevel+'/10 · '+(settings.auto?'auto':'manuel');
-  if(!settings.auto||qualityTimer<(inVR?2:5))return;
+  readings.textContent=fps+' FPS · '+(settings.auto?'auto '+autoQualitySummary(autoQuality):'qualité '+liveLevel+'/10 · manuel');
+  if(!settings.auto||qualityTimer<(inVR?1.5:3))return;
   qualityTimer=0;
-  const target=inVR?Math.min(90,renderer.xr.getSession()?.frameRate||refreshRate):mobileScreen?45:60;
-  if(inVR)fpsGoal=target;
-  lowCount=fps<target-4?lowCount+1:0;
-  highCount=fps>=target-1?highCount+1:0;
-  const next=T.MathUtils.clamp(liveLevel+(lowCount>=1?-1:highCount>=(inVR?4:2)?1:0),1,10);
-  if(next!==liveLevel){
-    liveLevel=next;qualityTimer=lowCount=highCount=0;applyVisual();
+  const step=stepAutoQuality(autoQuality,{fps,inVR,refreshRate,mobile:mobileScreen,caps:qualityCaps(),now:performance.now()*.001});
+  if(inVR)fpsGoal=step.minFps;
+  if(step.changed){
+    liveLevel=autoQuality.detail;applyVisual();
   }
 }
 arena.bakeLightmap();
@@ -2348,6 +2350,18 @@ function grade(material){
     previous.call(this,shader,renderer);
     Object.assign(shader.uniforms,{uPhotoContrast:photoContrast,uPhotoSaturation:photoSaturation,uPhotoWarmth:photoWarmth,uLabShader:shaderMode});
     shader.fragmentShader='uniform float uPhotoContrast; uniform float uPhotoSaturation; uniform float uPhotoWarmth; uniform int uLabShader;\n'+shader.fragmentShader;
+    if(shader.fragmentShader.includes('#include <lights_fragment_end>')){
+      shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_end>',`
+        #include <lights_fragment_end>
+        #if defined( USE_SHADOWMAP ) && ( NUM_DIR_LIGHT_SHADOWS > 0 ) && defined( RE_IndirectSpecular )
+          if ( receiveShadow ) {
+            DirectionalLightShadow labSunShadowData = directionalLightShadows[ 0 ];
+            float labSunVis = getShadow( directionalShadowMap[ 0 ], labSunShadowData.shadowMapSize, labSunShadowData.shadowIntensity, labSunShadowData.shadowBias, labSunShadowData.shadowRadius, vDirectionalShadowCoord[ 0 ] );
+            reflectedLight.indirectSpecular *= mix( 0.22, 1.0, labSunVis );
+          }
+        #endif
+      `);
+    }
     shader.fragmentShader=shader.fragmentShader.replace('#include <colorspace_fragment>',`
       #include <colorspace_fragment>
       vec3 photo=gl_FragColor.rgb;
@@ -2369,7 +2383,7 @@ function grade(material){
       gl_FragColor.rgb=clamp(photo,0.,1.);
     `);
   };
-  material.customProgramCacheKey=()=>cacheKey+'-lab-style-v2';
+  material.customProgramCacheKey=()=>cacheKey+'-lab-style-v3';
   material.needsUpdate=true;
 }
 for(const material of arena.materials) grade(material);
@@ -2823,7 +2837,7 @@ function runGameFrame(time,frame){
     if(outOfMap){
       if(!object.owner)restoreObject(object);
     }
-    object.shadow.visible=!remoteWorld&&settings.shadows&&shadowLevel()<3&&settings.objects&&object.mesh.position.y<2;
+    object.shadow.visible=!remoteWorld&&settings.shadows&&shadowLevel()<1&&settings.objects&&object.mesh.position.y<2;
     if(object.shadow.visible){
       const {x,z}=object.mesh.position;
       const hills=arena.boxes.find(b=>b.heightfield&&x>=b.xMin&&x<=b.xMax&&z>=b.zMin&&z<=b.zMax);
@@ -3016,7 +3030,7 @@ function runGameFrame(time,frame){
   if(camera.far!==far){camera.far=far;camera.updateProjectionMatrix();}
   arena.centerSky(lightView,camera.far);
   arena.centerShadows(lightView);
-  const interval=inVR?Math.max(50,120-shadowLevel()*7):25+(10-shadowLevel())*4;
+  const interval=inVR?Math.max(55,145-shadowLevel()*9):25+(10-shadowLevel())*4;
   if(renderer.shadowMap.enabled&&time-lastShadowRender>=interval){
     renderer.shadowMap.needsUpdate=true;lastShadowRender=time;
   }
@@ -3056,7 +3070,7 @@ function runGameFrame(time,frame){
   }
   const wetView=maps.waterAt(lightView.x,lightView.z,lightView.y);
   const wetDepth=wetView?maps.waterHeight(wetView,lightView.x,lightView.z)-lightView.y:0;
-  renderWaterReflection(maps.waterSurfaces,lightView,camera,time,!wetView&&!inVR&&!mobileScreen&&settings.reflections&&liveLevel>=1,liveLevel);
+  renderWaterReflection(maps.waterSurfaces,lightView,camera,time,!wetView&&!inVR&&!mobileScreen&&settings.reflections&&reflectionLevel()>=1,reflectionLevel());
   const restoreWaterView=waterVision(scene,wetView,wetDepth,time/1000);
   try{
 

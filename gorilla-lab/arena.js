@@ -54,7 +54,7 @@ export function buildArena(scene,renderer) {
   sun.shadow.mapSize.set(1024,1024);
   Object.assign(sun.shadow.camera,{left:-25,right:25,top:25,bottom:-25,near:1,far:72});
   sun.shadow.bias=-.00025;
-  sun.shadow.normalBias=.025;
+  sun.shadow.normalBias=.014;
   scene.add(ambient,sun,sun.target);
   const lightOffset=new T.Vector3();
 
@@ -181,7 +181,7 @@ export function buildArena(scene,renderer) {
   function centerShadows(point){
     if(!sun.castShadow)return;
     const target=sun.target.position;
-    const x=Math.round(point.x/4)*4,y=Math.round(point.y/4)*4,z=Math.round(point.z/4)*4;
+    const x=Math.round(point.x/2)*2,y=Math.round(point.y/2)*2,z=Math.round(point.z/2)*2;
     if(target.x===x&&target.y===y&&target.z===z)return;
     target.set(x,y,z);sun.position.copy(target).add(lightOffset);
   }
@@ -416,13 +416,13 @@ export function buildArena(scene,renderer) {
   const shadowMaterial=new T.MeshBasicMaterial({color:0x564b38,transparent:true,opacity:.13,depthWrite:false});
   function shadow(r) {const mesh=new T.Mesh(shadowGeo,shadowMaterial);mesh.scale.setScalar(r);scene.add(mesh);return mesh;}
   function visual(level,shadows,lighting,reflections,textures,size,baked) {
-    const expensive=shadows>=3;
-    renderer.shadowMap.enabled=expensive;
-    sun.castShadow=expensive;
+    const sunShadows=shadows>=1;
+    renderer.shadowMap.enabled=sunShadows;
+    sun.castShadow=sunShadows;
     shadowMaterial.opacity=shadows===2?.17:.11;
     bakedStrength.value=baked?.38+lighting*.04:0;
-    const shadowSize=shadows>=9?2048:shadows>=6?1024:shadows>=4?512:256;
-    sun.shadow.intensity=.45+shadows*.055;
+    const shadowSize=shadows>=9?2048:shadows>=5?1024:512;
+    sun.shadow.intensity=sunShadows?Math.min(1,.64+shadows*.036):0;
     sun.shadow.radius=.65+shadows*.12;
     lastShadowLevel=shadows;
     if(sun.shadow.mapSize.x!==shadowSize){sun.shadow.map?.dispose();sun.shadow.map=null;sun.shadow.mapSize.set(shadowSize,shadowSize);}
