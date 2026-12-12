@@ -94,7 +94,7 @@ export function parseMap(input){
         ...(excavation?{excavation}:{}),
         ...(water?{water}:{}),
         ...(surfaceMaterial?{surfaceMaterial}:{}),
-        ...(!water&&!model&&!lamp&&typeof p.normalMap==='string'&&p.normalMap.length<=1_000_000&&
+        ...(!water&&!lamp&&typeof p.normalMap==='string'&&p.normalMap.length<=1_000_000&&
           /^data:image\/(?:png|jpeg|webp);base64,[a-z0-9+/=\r\n]+$/i.test(p.normalMap)?
           {normalMap:p.normalMap,normalStrength:number(p.normalStrength,0,4,1)}:{}),
         ...(flight?{flight}:{}),...(lamp?{lamp}:{}),

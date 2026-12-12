@@ -13,7 +13,7 @@ import {poolRoom} from './pool-room.js';
 import {miningCourse} from './mining-course.js';
 import {createValidationCourse} from './validation-course.js';
 import {createLunarCourse} from './lunar-course.js';
-import {surfaceNormalImage} from './surface-normal-map.js';
+import {surfaceNormalImage,normalMapFromSource} from './surface-normal-map.js';
 import {createMapTextureCache} from './map-textures.js';
 import {blackwaterLab} from './blackwater-lab.js';
 import {createScreenBloom} from './hdr-bloom.js';
@@ -1359,6 +1359,10 @@ function rebuildScene() {
         createModelMaterial(piece.model,piece.modelTextureScale));
       for(const material of Array.isArray(mesh.material)?mesh.material:[mesh.material]){
         material.userData.stickersReady?.then(queueRender);
+        if(piece.normalMap){
+          const normalEntry=mapTextures.acquire(piece.normalMap,material,'normalMap');
+          if(normalEntry&&material.normalScale)material.normalScale.setScalar(piece.normalStrength??1);
+        }
       }
       mesh.castShadow=mesh.receiveShadow=true;
       // Complex models can contain gaps or thin/back-facing faces. This invisible
@@ -1614,8 +1618,10 @@ function updateInspector() {
   $('delete').firstChild.textContent=piece?.model?'Retirer ':'Supprimer ';
   $('texture-clear').disabled = !piece?.texture;
   $('texture-paint').disabled = !piece||Boolean(piece.model);
-  $('surface-relief').hidden=!piece||Boolean(piece.model||piece.water||piece.lamp);
+  $('surface-relief').hidden=!piece||Boolean(piece.water||piece.lamp);
   $('surface-material-editor').hidden=!piece||Boolean(piece.model||piece.water||piece.lamp);
+  const canGenerateNormal=selectedPieces().some(p=>!p.water&&!p.lamp&&(p.texture||map.arenaBase||p.model?.parts?.some(part=>part.texture)));
+  $('normal-from-texture').disabled=!canGenerateNormal;
   $('normal-map-remove').disabled=$('normal-map-strength').disabled=!piece?.normalMap;
   $('normal-map-strength').value=piece?.normalStrength??1;
   $('flight-controls').hidden=!piece||piece.solid||Boolean(piece.terrain)||piece.model?.kind==='prop';
@@ -2780,36 +2786,95 @@ $('texture-file').onchange = async event => {
     const texture = canvas.toDataURL('image/webp', .82);
     if (texture.length > 1_000_000) throw Error('Texture trop lourde pour une map.');
     if (!map.pieces.includes(piece)) return notice('Sélectionne à nouveau la pièce et son image.');
+    const autoNormal = $('normal-auto-generate')?.checked;
+    const normal = autoNormal
+      ? await normalMapFromSource(texture, {invert: Boolean($('normal-map-invert')?.checked)})
+      : null;
     remember();
-    piece.texture = texture;
+    for (const target of selectedPieces()) {
+      if (target.water || target.model) continue;
+      target.texture = texture;
+      if (normal) {
+        target.normalMap = normal;
+        target.normalStrength ??= 1;
+      }
+    }
+    if (!piece.model) piece.texture = texture;
+    if (normal && !piece.model) { piece.normalMap = normal; piece.normalStrength ??= 1; }
     sync();
-    notice('Texture intégrée à ' + canvas.width + ' × ' + canvas.height + '.');
+    notice(normal
+      ? 'Texture et relief (Normal Map) intégrés à ' + canvas.width + ' × ' + canvas.height + '.'
+      : 'Texture intégrée à ' + canvas.width + ' × ' + canvas.height + '.');
   } catch (error) {
     notice(error.message);
   } finally {
     event.target.value = '';
   }
 };
-for(const [id,height] of [['normal-map-file',false],['height-map-file',true]])$(id).onchange=async event=>{
-  const file=event.target.files?.[0],piece=current();
-  if(!file||!piece||piece.model||piece.water||piece.lamp)return;
+function reliefTargets(){
+  return selectedPieces().filter(p=>!p.water&&!p.lamp);
+}
+function sourceTextureForPiece(target){
+  if(target.texture)return target.texture;
+  const partTex=target.model?.parts?.find(part=>part.texture)?.texture;
+  if(partTex)return partTex;
+  if(map.arenaBase){
+    const img=previewArena.mapMaterial(target.material,7)?.map?.image;
+    if(img?.toDataURL)return img.toDataURL('image/png');
+  }
+  return null;
+}
+$('normal-from-texture').onclick=async()=>{
+  const targets=reliefTargets();
+  if(!targets.length)return;
+  const button=$('normal-from-texture');
+  button.disabled=true;
   try{
-    const normal=await surfaceNormalImage(file,height);
-    if(!map.pieces.includes(piece))return;
-    remember();piece.normalMap=normal;piece.normalStrength??=1;sync();
+    const invert=Boolean($('normal-map-invert')?.checked);
+    const cache=new Map();
+    let updated=0;
+    for(const target of targets){
+      const src=sourceTextureForPiece(target);
+      if(!src)continue;
+      if(!cache.has(src))cache.set(src,await normalMapFromSource(src,{invert}));
+      if(!updated)remember();
+      target.normalMap=cache.get(src);
+      target.normalStrength??=1;
+      updated++;
+    }
+    if(!updated)return notice('Ajoute d’abord une texture sur la pièce pour générer son relief.');
+    sync();
+    notice(updated>1?`Relief Sobel généré sur ${updated} pièces.`:'Carte de normales générée depuis la texture.');
+  }catch(error){notice(error.message);}
+  finally{button.disabled=false;}
+};
+for(const [id,height] of [['normal-map-file',false],['height-map-file',true]])$(id).onchange=async event=>{
+  const file=event.target.files?.[0],targets=reliefTargets();
+  if(!file||!targets.length)return;
+  try{
+    const invert=Boolean($('normal-map-invert')?.checked);
+    const normal=await surfaceNormalImage(file,height,{invert,smooth:true});
+    remember();
+    for(const target of targets){target.normalMap=normal;target.normalStrength??=1;}
+    sync();
     notice(height?'Carte de normales générée.':'Carte de normales importée.');
   }catch(error){notice(error.message);}
   finally{event.target.value='';}
 };
 $('normal-map-strength').onchange=()=>{
-  const piece=current();
-  if(!piece?.normalMap)return;
-  remember();piece.normalStrength=$('normal-map-strength').valueAsNumber;sync();
+  const targets=reliefTargets().filter(t=>t.normalMap);
+  if(!targets.length)return;
+  const value=$('normal-map-strength').valueAsNumber;
+  remember();
+  for(const target of targets)target.normalStrength=value;
+  sync();
 };
 $('normal-map-remove').onclick=()=>{
-  const piece=current();
-  if(!piece?.normalMap)return;
-  remember();delete piece.normalMap;delete piece.normalStrength;sync();
+  const targets=reliefTargets().filter(t=>t.normalMap);
+  if(!targets.length)return;
+  remember();
+  for(const target of targets){delete target.normalMap;delete target.normalStrength;}
+  sync();
 };
 $('texture-paint').onclick=()=>{
   const piece=current();
@@ -2822,6 +2887,11 @@ $('texture-paint').onclick=()=>{
       if(!map.pieces.includes(piece))throw Error('La pièce sélectionnée a changé ou été supprimée.');
       remember();piece.texture=data;
       map=parseMap(map);sync();notice('Texture peinte appliquée. Export JSON pour la conserver dans la carte.');
+    },
+    onApplyNormal:async ({texture,normalMap,normalStrength})=>{
+      if(!map.pieces.includes(piece))throw Error('La pièce sélectionnée a changé ou été supprimée.');
+      remember();piece.texture=texture;piece.normalMap=normalMap;piece.normalStrength=normalStrength;
+      map=parseMap(map);sync();notice('Texture peinte et carte de normales appliquées.');
     }
   });
 };

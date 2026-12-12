@@ -8,16 +8,19 @@ export const surfaceMaterialPresets=Object.freeze({
   metal:Object.freeze({name:'Métal brossé',color:'#a9b5bf',roughness:.32,metalness:.86,anisotropy:.45}),
   rubber:Object.freeze({name:'Caoutchouc',color:'#343638',roughness:.81}),
   glass:Object.freeze({name:'Verre',color:'#c5e1e6',roughness:.14,clearcoat:.60,clearcoatRoughness:.10,opacity:.38}),
+  iridescent:Object.freeze({name:'Prisme irisé',color:'#dce6f2',roughness:.18,metalness:.25,clearcoat:.9,clearcoatRoughness:.08,iridescence:.92,iridescenceIOR:1.45}),
 });
 
 export function normalizeSurfaceMaterial(raw){
   if(!raw||typeof raw!=='object'||Array.isArray(raw))return null;
+  const iridescence=range(raw.iridescence,0);
   return {
     name:typeof raw.name==='string'?raw.name.trim().slice(0,48)||'Matériau':'Matériau',
     color:/^#[0-9a-f]{6}$/i.test(raw.color??'')?raw.color.toLowerCase():'#ffffff',
     roughness:range(raw.roughness,.70),metalness:range(raw.metalness,0),
     clearcoat:range(raw.clearcoat,0),clearcoatRoughness:range(raw.clearcoatRoughness,.20),
     anisotropy:range(raw.anisotropy,0),opacity:range(raw.opacity,1,.10),
+    ...(iridescence>0||raw.iridescence!==undefined?{iridescence,iridescenceIOR:range(raw.iridescenceIOR,1.35,1,2.3)}:{})
   };
 }
 
@@ -30,6 +33,11 @@ export function applySurfaceMaterial(material,config){
   material.clearcoat=surface.clearcoat;
   material.clearcoatRoughness=surface.clearcoatRoughness;
   material.anisotropy=surface.anisotropy;
+  if('iridescence' in material){
+    material.iridescence=surface.iridescence??0;
+    material.iridescenceIOR=surface.iridescenceIOR??1.35;
+    material.iridescenceThicknessRange=[120,420];
+  }
   material.opacity=surface.opacity;
   material.transparent=surface.opacity<1;
   material.depthWrite=!material.transparent;
@@ -59,7 +67,7 @@ export function createSurfaceMaterialEditor({container,current,apply}){
     ['name','Nom du matériau','text'],['color','Teinte','color'],
     ['roughness','Rugosité','number'],['metalness','Métallité','number'],
     ['clearcoat','Vernis','number'],['clearcoatRoughness','Rugosité du vernis','number'],
-    ['anisotropy','Aspect brossé','number'],['opacity','Opacité','number'],
+    ['anisotropy','Aspect brossé','number'],['iridescence','Iridescence prisme','number'],['opacity','Opacité','number'],
   ]){
     const row=make('label',label),input=make('input');
     input.type=type;input.id=prefix+'-'+key;input.dataset.materialField=key;
@@ -95,7 +103,7 @@ export function createSurfaceMaterialEditor({container,current,apply}){
     const selected=normalizeSurfaceMaterial(current());
     fields.hidden=save.hidden=reset.hidden=!selected;
     manual.hidden=Boolean(selected);
-    if(selected)for(const [key,input] of inputs)input.value=selected[key];
+    if(selected)for(const [key,input] of inputs)input.value=selected[key]??(key==='iridescence'?0:'');
   }
   presets.onchange=()=>{
     if(!presets.value)return;

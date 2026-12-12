@@ -405,6 +405,13 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
       const geometry=createModelUnitGeometry(piece.model,dimensions,piece.modelTextureScale);
       geometry.scale(piece.w,piece.h,piece.d);
       const material=createModelMaterial(piece.model,piece.modelTextureScale);
+      if(piece.normalMap){
+        for(const mat of Array.isArray(material)?material:[material]){
+          if(textures.acquire(piece.normalMap,mat,'normalMap')&&mat.normalScale){
+            mat.normalScale.setScalar(piece.normalStrength??1);
+          }
+        }
+      }
       const mesh=new T.Mesh(geometry,material);
       mesh.position.set(piece.x,piece.y,piece.z);
       mesh.rotation.set(T.MathUtils.degToRad(piece.pitch),T.MathUtils.degToRad(piece.yaw),T.MathUtils.degToRad(piece.roll??0),'YXZ');
@@ -579,7 +586,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
           row.mesh.geometry=row.lowGeometry;
         }else row.mesh.geometry=row.fullGeometry;
       }
-      if((model.worldLink&&model.worldLink.mode!=='use')||row.ownTexture||row.model||model.lamp||model.water||model.surfaceMaterial&&!map.arenaBase||model.sceneryId==='transit-field')continue;
+      if((model.worldLink&&model.worldLink.mode!=='use')||row.ownTexture||row.model||model.normalMap||model.lamp||model.water||model.surfaceMaterial&&!map.arenaBase||model.sceneryId==='transit-field')continue;
       const base=arena.mapMaterial(model.material,getLevel());
       if(!row.custom)row.mesh.material=base;
       else if(row.mesh.material.map!==base.map){

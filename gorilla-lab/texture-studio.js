@@ -1,5 +1,6 @@
 // Shared 2D texture workshop for map surfaces and Gorilla model parts.
 // Entirely client-side, seamless brush strokes, no extra dependencies.
+import {normalCanvasFromCanvas,normalMapFromCanvas} from './surface-normal-map.js';
 const SIZE=512;
 const patterns=[
   ['solid','Uni'],['grain','Grain fin'],['rock','Pierre'],['soil','Terre'],
@@ -36,32 +37,8 @@ function readTextureShelf(){
     return Array.isArray(shelf)?shelf:[];
   }catch{return [];}
 }
-export function generateNormalMapCanvas(sourceCanvas,strength=2.4){
-  const w=sourceCanvas.width,h=sourceCanvas.height;
-  const src=sourceCanvas.getContext('2d',{willReadFrequently:true}).getImageData(0,0,w,h).data;
-  const out=document.createElement('canvas');out.width=w;out.height=h;
-  const octx=out.getContext('2d'),img=octx.createImageData(w,h),dst=img.data;
-  const lum=(x,y)=>{
-    const wx=((x%w)+w)%w,wy=((y%h)+h)%h,i=(wy*w+wx)*4;
-    return (src[i]*.299+src[i+1]*.587+src[i+2]*.114)/255;
-  };
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
-    const tl=lum(x-1,y-1),t=lum(x,y-1),tr=lum(x+1,y-1);
-    const l=lum(x-1,y),r=lum(x+1,y);
-    const bl=lum(x-1,y+1),b=lum(x,y+1),br=lum(x+1,y+1);
-    const dx=(tr+2*r+br)-(tl+2*l+bl);
-    const dy=(bl+2*b+br)-(tl+2*t+tr);
-    let nx=-dx*strength,ny=-dy*strength,nz=1;
-    const inv=1/Math.hypot(nx,ny,nz);
-    nx*=inv;ny*=inv;nz*=inv;
-    const i=(y*w+x)*4;
-    dst[i]=Math.round((nx*.5+.5)*255);
-    dst[i+1]=Math.round((ny*.5+.5)*255);
-    dst[i+2]=Math.round((nz*.5+.5)*255);
-    dst[i+3]=255;
-  }
-  octx.putImageData(img,0,0);
-  return out;
+export function generateNormalMapCanvas(sourceCanvas,strength=2.4,options={}){
+  return normalCanvasFromCanvas(sourceCanvas,{strength,maxSize:Math.max(sourceCanvas.width,sourceCanvas.height),...options});
 }
 
 export function paintPattern(target,{pattern='grain',base='#667985',scale=1,seed=23}={}){
@@ -207,7 +184,7 @@ async function loadImage(src,canvas){
   ctx.clearRect(0,0,SIZE,SIZE);
   ctx.drawImage(image,0,0,SIZE,SIZE);
 }
-export function openTextureStudio({initial=null,tint='#687a86',name='Texture',pattern='solid',maxDataBytes=750000,onApply=()=>{}}={}){
+export function openTextureStudio({initial=null,tint='#687a86',name='Texture',pattern='solid',maxDataBytes=750000,onApply=()=>{},onApplyNormal=null}={}){
   addStyles();
   const backdrop=document.createElement('div');
   backdrop.className='texture-backdrop';
@@ -282,10 +259,19 @@ export function openTextureStudio({initial=null,tint='#687a86',name='Texture',pa
           <button data-cmd="import">Choisir PNG / JPG / WebP</button>
           <input data-field="file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
         </div>
+        <div class="texture-section">
+          <strong>RELIEF AUTO (NORMAL MAP)</strong>
+          <div class="texture-setting-row">
+            <label>Intensité Sobel<input type="range" min=".5" max="6" step=".2" value="2.6" data-field="normalStrength"></label>
+            <label>Inverser creux/bosse<input type="checkbox" data-field="normalInvert"></label>
+          </div>
+          <small style="color:#a3b3bc">Génère une carte de normales sans couture depuis ton motif.</small>
+        </div>
       </div>
     </div>
     <footer class="texture-foot"><span data-status>Peins, gomme ou régénère, puis applique au modèle.</span>
-      <div class="texture-foot-actions"><button data-cmd="normal-download">Exporter relief (normales)</button><button data-cmd="cancel">Annuler</button>
+      <div class="texture-foot-actions"><button data-cmd="normal-download">Exporter relief</button><button data-cmd="cancel">Annuler</button>
+      ${onApplyNormal?'<button class="apply" data-cmd="apply-with-normal">Appliquer + relief</button>':''}
       <button class="apply" data-cmd="apply">Appliquer la texture</button></div>
     </footer>
   </section>`;
@@ -570,9 +556,26 @@ export function openTextureStudio({initial=null,tint='#687a86',name='Texture',pa
   };
   refreshShelf();
   find('[data-cmd=normal-download]').onclick=()=>{
-    downloadCanvas(generateNormalMapCanvas(display),'texture-normales');
-    setStatus('Carte de normales générée et téléchargée.');
+    const strength=Number(find('[data-field=normalStrength]')?.value)||2.6;
+    const invert=Boolean(find('[data-field=normalInvert]')?.checked);
+    downloadCanvas(generateNormalMapCanvas(display,strength,{invert}),'texture-normales');
+    setStatus('Carte de normales Sobel générée et téléchargée.');
   };
+  const applyNormalBtn=find('[data-cmd=apply-with-normal]');
+  if(applyNormalBtn&&onApplyNormal){
+    applyNormalBtn.onclick=async()=>{
+      applyNormalBtn.disabled=true;
+      try{
+        const strength=Number(find('[data-field=normalStrength]')?.value)||2.6;
+        const invert=Boolean(find('[data-field=normalInvert]')?.checked);
+        const texture=saveData();
+        const normalMap=normalMapFromCanvas(display,{strength,invert,maxBytes:1_000_000});
+        await onApplyNormal({texture,normalMap,normalStrength:1.2});
+        changed=false;close(true);
+      }catch(error){setStatus(error.message||'Impossible d’appliquer texture et relief.');}
+      finally{applyNormalBtn.disabled=false;}
+    };
+  }
   find('[data-cmd=apply]').onclick=async()=>{
     const button=find('[data-cmd=apply]');
     button.disabled=true;
