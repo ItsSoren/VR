@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Atelier Gorilla Lab R121</title>
+<title>Atelier Gorilla Lab R122</title>
 <style>
   :root{color-scheme:dark;--page:#101b22;--panel:#192932;--border:#334b58;--text:#f5efdf;--muted:#b4cbd1;--accent:#ffda90;--field:#12232c}
   *{box-sizing:border-box}
@@ -573,7 +573,7 @@
 </head>
 <body>
   <header class="header">
-    <h1>Atelier des cartes <small style="font-size:11px;color:var(--muted)">Gorilla Lab R121</small></h1>
+    <h1>Atelier des cartes <small style="font-size:11px;color:var(--muted)">Gorilla Lab R122</small></h1>
     <a href="./">Retour au jeu</a>
     <a href="./model-editor.html" id="open-model-editor" title="Ouvrir GORILLA / FOUNDRY pour créer et modifier les modèles">✎ Atelier modèles</a>
     <div class="header-actions">
@@ -822,8 +822,11 @@
             <section id="surface-material-editor" class="wide" hidden></section>
             <h3 class="wide">Textures et création</h3>
           <label class="file">Image de texture<input id="texture-file" type="file" accept="image/png,image/jpeg,image/webp"></label>
+          <label class="check wide"><input id="normal-auto-generate" type="checkbox"><span>Auto-relief à l’import d’image (Normal Map)</span></label>
           <details id="surface-relief">
-            <summary>Relief à la lumière</summary>
+            <summary>Relief à la lumière (Normal Map)</summary>
+            <button type="button" id="normal-from-texture" class="wide">Générer depuis la texture de la pièce</button>
+            <label class="check wide"><input id="normal-map-invert" type="checkbox"><span>Inverser creux / bosses</span></label>
             <label class="file">Importer une carte de normales<input id="normal-map-file" type="file" accept="image/png,image/jpeg,image/webp"></label>
             <label class="file">Générer depuis une image en niveaux de gris<input id="height-map-file" type="file" accept="image/png,image/jpeg,image/webp"></label>
             <label>Intensité du relief <input id="normal-map-strength" type="range" min="0" max="4" step=".05" value="1"></label>
@@ -1192,7 +1195,7 @@
     <button data-context-action="focus">Cadrer</button>
     <button data-context-action="delete">Supprimer</button>
   </div>
-  <script defer src="./gorilla-editor-r39.js?v=R121"></script>
+  <script defer src="./gorilla-editor-r39.js?v=R122"></script>
 </body>
 </html>
 
