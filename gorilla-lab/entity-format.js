@@ -32,6 +32,8 @@ export function normalizeEntities(input){
       ...(sculpt?{sculpt,...(typeof entry.sculptId==='string'?{sculptId:entry.sculptId.slice(0,64)}:{})}:{}),
       ...(entry.flying===true?{flying:true}:{}),
       ...(entry.entityCollision===true?{entityCollision:true}:{}),
+      ...(entry.freezeGaze===true?{freezeGaze:true}:{}),
+      ...(entry.hostKiller===true&&!entities.some(d=>d.hostKiller)?{hostKiller:true}:{}),
       ...(entry.fixed===true?{fixed:true}:{}),
       ...(entry.passive===true?{passive:true}:{}),
       ...(Number.isFinite(entry.leash)&&entry.leash>0?{leash:finite(entry.leash,1,100,14)}:{}),

@@ -570,7 +570,7 @@
   #world-dialog footer{margin-top:8px;color:#ffd2b8}
   @media(max-width:700px){#world-dialog .world-columns{grid-template-columns:1fr}}
 </style>
-</head>
+<style>#stage label{display:flex;justify-content:space-between;align-items:center;margin:.45rem 0;gap:.45rem}#stage input[type=number]{width:6rem}#stage input[type=text]{min-width:0;width:70%}#stage p{color:#a5c6cf;font-size:.86rem}</style></head>
 <body>
   <header class="header">
     <h1>Atelier des cartes <small style="font-size:11px;color:var(--muted)">Gorilla Lab {{LAB_RELEASE}}</small></h1>
@@ -583,7 +583,7 @@
       </select></label>
       <button id="sidebar-toggle" title="Masquer ou afficher le panneau de propriétés">Propriétés</button>
       <button id="workspace-fullscreen" aria-pressed="false" title="Éditeur plein écran">⛶ Plein écran</button>
-      <button id="new-example">Arène de départ</button>
+      <a href="./editor.html?exercise=signal">SIGNAL 03 · Atelier</a><button id="new-example">Arène de départ</button>
       <button id="blank-map">Nouvelle map</button>
       <label class="file">Importer JSON<input id="import-map" type="file" accept=".json,application/json"></label>
       <button id="export-map">Exporter JSON</button>

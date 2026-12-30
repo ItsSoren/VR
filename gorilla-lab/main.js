@@ -1,3 +1,4 @@
+import {signalCourse,carry,createCaption} from './stage.js';
 import {parseWorldProject,projectPlayKey,resolveWorldLink} from './world-project.js';
 import {oreDropAsset} from './mining.js';
 import {miningCourse} from './mining-course.js';
@@ -915,7 +916,7 @@ function spawnPlacedModels(){
 const entityVisuals=createEntityVisuals(scene);
 let activeEntityDefinitions,entityAuthority,pendingCreatureCapture=null,larryResetAt=0,creatureCameraEffect=null;
 const queuedEntityEffects=[],reactionPush=new T.Vector3(),reactionCamera=new T.Quaternion();
-const creatureSimulation=createEntitySimulation((player,entity)=>{if(player.id===0)pendingCreatureCapture={
+const creatureSimulation=createEntitySimulation((player,entity)=>{if(player.id!==0&&entity.definition.hostKiller)showGameHint('Joueur attrapé');if(player.id===0)pendingCreatureCapture={
   id:entity.id,x:entity.x,y:entity.y,z:entity.z,yaw:entity.yaw,reactionRule:entity.reactionRule,
 };});
 const localCreaturePlayer={id:0,x:0,y:0,z:0};
@@ -1559,8 +1560,10 @@ const blasterTrigger=bindBlasterTrigger(renderer.domElement,document.querySelect
 const settingsPanel=document.querySelector('#game-settings'),openSettings=document.querySelector('#open-settings');
 const hint=document.querySelector('#game-hint');
 let hintUntil=0;
-function showGameHint(message){
-  hint.textContent=message;hint.hidden=false;hintUntil=performance.now()+2400;
+const caption=createCaption(camera);
+function showGameHint(message,seconds=2.4){
+  caption.write(message);
+  hint.textContent=message;hint.hidden=false;hintUntil=performance.now()+seconds*1000;
   vrHint=message;hudDirty=true;
 }
 let vrHint='';
@@ -2451,6 +2454,7 @@ async function restoreStartingMap(){
     else if(mapQuery.get('exercise')==='mining')maps.load(miningCourse());
   else if(mapQuery.get('exercise')==='validation')maps.load(createValidationCourse());
   else if(mapQuery.get('exercise')==='lunar')maps.load(createLunarCourse());
+    else if(mapQuery.get('exercise')==='signal')maps.load(signalCourse());
     else if(mapQuery.get('exercise')==='entites')maps.load(entityExercise());
     else if(mapQuery.get('exercise')==='appuis')maps.load(thinSurfaceCourse());
     else if(mapQuery.get('exercise')==='boules')maps.load(sphereTestCourse());
@@ -2768,7 +2772,9 @@ function runGameFrame(time,frame){
     pendingCreatureCapture=null;
     const definition=activeEntityDefinitions?.find(d=>d.id===hit.id),scare=definition?.sculpt?.screamer;
     const rule=definition?.sculpt?.reactions?.[hit.reactionRule-1];
-    if(rule){
+    if(definition?.hostKiller&&spectator.role){
+      larryResetAt=time;
+    }else if(rule){
       for(const action of rule.actions)if(action.type!=='animation')queuedEntityEffects.push({action,hit,at:time+action.at*1000});
     }else if(scare||definition?.look==='larry'){
       larryAudio.scream({x:hit.x,y:hit.y+.85,z:hit.z},scare?.volume);
@@ -2802,7 +2808,10 @@ function runGameFrame(time,frame){
   wasGuestActive=guestActive;
   animateProps(time*.001);
   setModelEffectTime(time*.001);
-  maps.updateFlights(time*.001);
+  maps.updateFlights(time*.001,simDt,Boolean(spectator.role));
+  const support=walkingSupport.surface;
+  if(grounded&&support?.travel&&walkingSupport.normal.y>.62&&settings.collisions&&!riddenVehicle&&
+    spectator.role!=='pc'&&arena.boxes.includes(support))carry(support,rig,previousHead,locomotion.hands);
   maps.updateHinges(dt,!spectator.role||spectator.role==='vr',spectator.role==='player'||spectator.role==='pc');
   if(hintUntil&&time>hintUntil){hint.hidden=true;hintUntil=0;vrHint='';}
   cursor.visible=false;cursor.scale.setScalar(.009);cursor.material.depthTest=true;cursor.renderOrder=0;panelHover.visible=false;panelRayMesh.visible=false;toolVisual.hide();toolState.mode=0;
@@ -2824,7 +2833,7 @@ function runGameFrame(time,frame){
   const ownsReactionDoors=!spectator.role||spectator.role==='vr';
   if(!spectating)for(const event of maps.checkTriggers(worldHead,ownsReactionDoors)){
     notifyMapTrigger(event);
-    if(!event.worldLink&&(event.message||event.phase==='enter'))showGameHint(event.message??'Déclencheur · '+event.part);
+    if(!event.worldLink&&(event.message||event.phase==='enter'))showGameHint(event.message??'Déclencheur · '+event.part,event.duration);
   }
   // En spectateur ou joueur invité, les objets reçus sont dessinés comme répliques du monde VR.
   const remoteWorld=spectating||spectator.guestActive;
@@ -2953,7 +2962,7 @@ function runGameFrame(time,frame){
   if(authority&&activeEntityDefinitions?.length){
     localCreaturePlayer.yaw=bodyYaw;localCreaturePlayer.x=worldHead.x;localCreaturePlayer.y=worldHead.y;localCreaturePlayer.z=worldHead.z;
     const players=spectator.role==='vr'?[localCreaturePlayer,...spectator.entityPlayers()]:[localCreaturePlayer];
-    if(spectator.role||!menu)creatureSimulation.update(simDt,players,arena.boxes);
+    if(spectator.role||!menu)creatureSimulation.update(simDt,players,arena.boxes,spectator.role==='vr');
   }
   spectator.update({inVR,time,dt:simDt,position:worldHead,yaw:spectating?yaw:bodyYaw,pitch,camera,rig,keys,actions,flat,avatar:captureNetworkAvatar,
     bodies:settings.objects?objects:noBodies,entities:authority&&activeEntityDefinitions?.length?creatureSimulation.poses:null});
@@ -3008,7 +3017,8 @@ function runGameFrame(time,frame){
   heldItems.update(simDt,arena.boxes,beamObjectBoxes);
   if(activeEntityDefinitions?.length){
     const poses=authority?creatureSimulation.poses:spectator.entityPoses();
-    entityVisuals.draw(poses,simDt,arena.boxes,beamObjectBoxes);
+    const killer=spectator.role&&activeEntityDefinitions.find(d=>d.hostKiller);
+    entityVisuals.draw(killer?poses.filter(p=>p.id!==killer.id):poses,simDt,arena.boxes,beamObjectBoxes);
     larryAudio.update(poses,activeEntityDefinitions,time);
   }
   actions.clear();
@@ -3084,6 +3094,7 @@ function runGameFrame(time,frame){
       if(pcAvatar)pcAvatar.bones.head.visible=false;
     }
     try{
+      caption.panel.visible=inVR&&hintUntil>time;
       updateWorldFade(inVR);
       const useScreenBloom=!inVR&&!worldFade.visible&&settings.bloom&&(!mobileScreen||!settings.auto||liveLevel>=4);
       if(!useScreenBloom||!screenBloom.render(scene,camera,arena.bloomProfile))renderer.render(scene,camera);

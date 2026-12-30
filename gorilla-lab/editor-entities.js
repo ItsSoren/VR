@@ -153,6 +153,15 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
     if(settings)commit(()=>Object.assign(current(),settings));
     behavior.value='';
   };
+  const toggles={};
+  for(const [key,title] of [['freezeGaze','Immobile sous le regard (IA)'],['hostKiller','En salon, l’hôte devient le tueur (contact à 85 cm)']]){
+    const label=make('label',title),control=make('input');control.type='checkbox';toggles[key]=control;
+    control.onchange=()=>commit(()=>{
+      if(key==='hostKiller')for(const entity of definitions())delete entity.hostKiller;
+      current()[key]=control.checked;
+    });
+    label.prepend(control);form.append(label);
+  }
   input('chaseSpeed','Multiplicateur de poursuite','number',.5,3,.05);
   input('leash','Rayon de détection depuis le départ · 0 = libre','number',0,100,1);
   input('hearing','Ouïe (m)','number',0,20,.5);
@@ -236,6 +245,7 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
       fly.checked=Boolean(d.flying);
       passive.checked=Boolean(d.passive);
       entityCollision.checked=Boolean(d.entityCollision);
+      for(const [key,c] of Object.entries(toggles))c.checked=Boolean(d[key]);
       fixed.checked=Boolean(d.fixed);
       blockedPolicy.value=d.blockedPolicy??'retry';
       wander.checked=Boolean(d.wanderRadius);

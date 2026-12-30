@@ -1,3 +1,4 @@
+import {advancePlatform} from './stage.js';
 import {createArrivalGate,projectId} from './world-project.js';
 import {applySurfaceMaterial} from './surface-materials.js';
 import {createControlLabels,createTerminalScreen,terminalInput,toggleTerminalPower} from './terminal-runtime.js';
@@ -594,8 +595,11 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
       }
     }
   }
-  const flights=[];
-  function updateFlights(time){
+  const flights=[],platforms=[];let elapsed=0;
+  function updateFlights(time,dt,online){
+    elapsed+=dt;
+    const clock=online?Date.now()/1000:elapsed;
+    for(const row of platforms)advancePlatform(row,clock);
     traffic.update(time);
     for(const {mesh,piece:{x,y,z,yaw,flight}} of flights){
       const angle=time/flight.seconds*Math.PI*2+T.MathUtils.degToRad(flight.phase);
@@ -612,7 +616,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     syncWaterCausticsState(causticsState,waters);
     for(const row of meshRows)removeRow(row);
     meshRows.length=hingeRows.length=touchRows.length=pickTargets.length=0;hingeById.clear();
-    flights.length=0;mirrorRows.length=0;triggerRows.length=0;insideTriggers.clear();hasUseReaction=hasWorldInteraction=false;
+    platforms.length=0;elapsed=0;flights.length=0;mirrorRows.length=0;triggerRows.length=0;insideTriggers.clear();hasUseReaction=hasWorldInteraction=false;
     const nodes=map?.pieces??[];
     traffic.set(map?.traffic);mapLights.set(nodes);
     signature=preparedSignature??(map?'custom-'+mapCode(serialized):'');
@@ -627,6 +631,16 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     for(const [index,piece] of nodes.entries()){
       const row=makeRow(piece,index);
       meshRows.push(row);
+      if(piece.shuttle&&row.collider){
+        row.collider.travel=new T.Vector3();
+        platforms.push({piece,collider:row.collider});
+      }
+      if(piece.caption){
+        const half=new T.Vector3(piece.w/2,piece.h/2,piece.d/2);
+        row.mesh.visible=false;
+        triggerRows.push({name:piece.name,model:piece.name,position:row.mesh.position,
+          inverse:row.mesh.quaternion.clone().invert(),bounds:new T.Box3(half.clone().negate(),half),caption:piece.caption});
+      }
       if(piece.worldLink?.mode==='use')hasWorldInteraction=true;
       else if(piece.worldLink){
         const half=new T.Vector3(piece.w/2,piece.h/2,piece.d/2);
@@ -673,6 +687,10 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
         worldBox.union(pieceBox.copy(mesh.geometry.boundingBox).applyMatrix4(mesh.matrixWorld));
       }
       const reach=Math.max(155,map.worldSize/2);
+      for(const {piece,collider} of platforms){
+        const end=collider.position.clone().add(piece.shuttle);
+        worldBox.expandByPoint(end.clone().add(collider.half));worldBox.expandByPoint(end.sub(collider.half));
+      }
       worldLimits={minX:Math.min(-reach,worldBox.min.x-16),maxX:Math.max(reach,worldBox.max.x+16),
         minZ:Math.min(-reach,worldBox.min.z-16),maxZ:Math.max(reach,worldBox.max.z+16),minY:Math.min(-24,worldBox.min.y-24)};
     }
@@ -965,6 +983,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     const events=[],inside=new Set();
     let linksInside=0;
     for(const row of triggerRows){
+      if(row.used)continue;
       triggerRay.origin.copy(head).sub(row.position).applyQuaternion(row.inverse);
       triggerRay.direction.set(0,-1,0).applyQuaternion(row.inverse);
       triggerEnd.copy(triggerRay.origin).addScaledVector(triggerRay.direction,1.45);
@@ -977,7 +996,17 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
           const door=row.sourceRow?.targets.get(row.reaction.door)?.hinge;
           if(door){door.target=1;door.holdUntil=performance.now()+row.reaction.doorDelay*1000;}
         }
-        if(!insideTriggers.has(row))events.push({phase:'enter',part:row.name,model:row.model,...(row.notice?.phase==='enter'?{message:row.notice.text}:{}),...(row.portal?{portal:row.portal}:{}),...(row.worldLink?{worldLink:row.worldLink}:{}),...zoneReaction(row,'enter',ownsDoors)});
+        if(row.caption){
+          if(!insideTriggers.has(row)&&row.caption.phase==='enter'){
+            events.push({phase:'enter',part:row.name,message:row.caption.text,duration:row.caption.duration});
+            row.used=row.caption.once;
+          }
+        }else if(!insideTriggers.has(row))events.push({phase:'enter',part:row.name,model:row.model,...(row.notice?.phase==='enter'?{message:row.notice.text}:{}),...(row.portal?{portal:row.portal}:{}),...(row.worldLink?{worldLink:row.worldLink}:{}),...zoneReaction(row,'enter',ownsDoors)});
+      }else if(row.caption){
+        if(insideTriggers.has(row)&&row.caption.phase==='exit'){
+          events.push({phase:'exit',part:row.name,message:row.caption.text,duration:row.caption.duration});
+          row.used=row.caption.once;
+        }
       }else if(insideTriggers.has(row))events.push({phase:'exit',part:row.name,model:row.model,...(row.notice?.phase==='exit'?{message:row.notice.text}:{}),...zoneReaction(row,'exit',ownsDoors)});
     }
     insideTriggers=inside;

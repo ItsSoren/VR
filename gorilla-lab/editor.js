@@ -1,3 +1,4 @@
+import {signalCourse,plainBlock,normalizeStage} from './stage.js';
 import {createWorldEditor} from './editor-world.js';
 import {createDecorGeneratorEditor} from './editor-generators.js';
 import {createGhostPreview,toggleGhostTargets} from './ghost-preview.js';
@@ -54,7 +55,7 @@ const uvFields=['uvScale','uvRotation','uvOffsetX','uvOffsetY'];
 const toolButtons = [...document.querySelectorAll('.tool')];
 const exercise=new URLSearchParams(location.search).get('exercise');
 const entityDemo=exercise==='entites';
-let draftKey=exercise==='lunar'?'gorilla-lab-lunar-draft':exercise==='validation'?'gorilla-lab-validation-r93-draft':exercise==='mining'?'gorilla-lab-mining-draft':exercise==='poolroom'?'gorilla-lab-poolroom-draft':exercise==='blackwater'?'gorilla-lab-blackwater-draft':entityDemo?'gorilla-lab-entity-exercise-draft':'gorilla-lab-editor-draft';
+let draftKey=exercise==='signal'?'gorilla-lab-signal-draft':exercise==='lunar'?'gorilla-lab-lunar-draft':exercise==='validation'?'gorilla-lab-validation-r93-draft':exercise==='mining'?'gorilla-lab-mining-draft':exercise==='poolroom'?'gorilla-lab-poolroom-draft':exercise==='blackwater'?'gorilla-lab-blackwater-draft':entityDemo?'gorilla-lab-entity-exercise-draft':'gorilla-lab-editor-draft';
 const modelPack = readModelPack(localStorage);
 const builtinModelLibrary=createBuiltinModelTemplates();
 const modelLibrary=[...new Map([...builtinModelLibrary,...modelPack.models.filter(model=>model.kind!=='avatar')].map(model=>[model.id,model])).values()].filter(model=>model.parts.length);
@@ -420,6 +421,7 @@ function buildWorkspaceShell(){
     fieldset.append(surfaceControls.querySelector('#'+id).closest('label'));
   }
   behavior.append(make('h3','','Propriétés physiques'));
+  const stage=make('section');stage.id='stage';behavior.append(stage);
   behavior.append(fieldset,objectSection.querySelector('#model-object-controls'));
   const publish=make('section');publish.id='publish-options';
   for(const [id,label,title] of [
@@ -619,8 +621,8 @@ editableArenaBoxes.forEach(box=>box.mesh.removeFromParent());
 const arenaBackdrop=new T.Group();
 arenaBackdrop.add(...[...referenceScene.children]);
 scene.add(arenaBackdrop,...previewArena.lighting);
-const previewHill=previewArena.boxes.find(box=>box.heightfield).mesh;
-previewHill.userData.editorAssetId='lab-hill';
+const previewHill=previewArena.boxes.find(box=>box.heightfield)?.mesh;
+if(previewHill)previewHill.userData.editorAssetId='lab-hill';
 previewArena.visual(7,0,7,true,true,512,false);
 const environmentFields=[...document.querySelectorAll("[data-env]")];
 const environmentStatus=$('environment-status');
@@ -882,6 +884,7 @@ function setPieceVisibility(index,visible){
   else pieceVisibilityOverrides.delete(pieceViewIds[index]);
 }
 
+function selectedPieces(){return selectedPieceIndices().map(i=>map.pieces[i]).filter(Boolean);}
 function selectedPieceIndices(){
   return multiSelection.size?[...multiSelection]:current()?[selected]:[];
 }
@@ -1547,7 +1550,45 @@ function updatePieceList() {
 }
 
 // Rafraîchit les champs compatibles avec la pièce sélectionnée.
+function stageInspector(p){
+  const panel=$('stage');panel.replaceChildren();
+  if(!plainBlock(p)){panel.textContent='Choisis un bloc simple pour créer une navette ou une zone de message.';return;}
+  const solid=p.solid!==false,key=solid?'shuttle':'caption';
+  if(solid&&(p.pitch||p.roll)){panel.textContent='Remets le tangage et le roulis à zéro pour créer une navette.';return;}
+  const defaults=solid?{x:0,y:2,z:0,seconds:5,pause:1}:{text:'Ne te retourne pas.',duration:4,phase:'enter',once:false};
+  const data=p[key]??defaults;
+  function change(next){
+    remember();delete p.shuttle;delete p.caption;
+    if(next)Object.assign(p,normalizeStage({...p,[key]:next}));
+    sync();
+  }
+  function field(title,k,type,min,max){
+    const label=document.createElement('label'),el=document.createElement('input');
+    label.textContent=title;el.type=type;el.id='stage-'+k;
+    if(type==='checkbox')el.checked=k==='active'?Boolean(p[key]):k==='phase'?data.phase==='exit':data[k];
+    else {el.value=data[k];if(type==='number')Object.assign(el,{min,max,step:'any'});else el.maxLength=120;}
+    el.onchange=()=>{
+      if(k==='active')return change(el.checked?defaults:null);
+      if(!el.checkValidity()){el.reportValidity();return;}
+      const value=type==='number'?el.valueAsNumber:type==='checkbox'?(k==='phase'?(el.checked?'exit':'enter'):el.checked):el.value;
+      change({...data,[k]:value});
+    };
+    label.append(el);panel.append(label);
+  }
+  field(solid?'Plateforme mobile':'Zone invisible • message au joueur','active','checkbox');
+  const help=document.createElement('p');panel.append(help);
+  help.textContent=solid?'Trajet aller-retour en mètres. Vitesse limitée à 3 m/s. Désactive la collision pour créer une zone de message.':'Le volume disparaît en jeu. Le message suit le regard du joueur.';
+  if(!p[key])return;
+  if(solid){
+    for(const a of ['x','y','z'])field('Décalage '+a.toUpperCase(),a,'number',-100,100);
+    field('Aller (s)','seconds','number',1,180);field('Arrêt à chaque extrémité (s)','pause','number',0,60);
+  }else{
+    field('Message','text','text');field('Durée (s)','duration','number',1,30);
+    field('À la sortie au lieu de l’entrée','phase','checkbox');field('Une seule fois','once','checkbox');
+  }
+}
 function updateInspector() {
+  stageInspector(current());
   updatePieceList();
   const visibilitySelection=selectedPieceIndices();
   const showSelection=visibilitySelection.length>0&&visibilitySelection.every(index=>!isPieceVisible(index));
@@ -2120,7 +2161,7 @@ function pieceRoot(object){
 }
 function pointUnderPointer(canvas, event, floorOnly=false) {
   setEventRay(canvas, event);
-  const objects=previewHill.visible&&arenaBackdrop.visible?[...pickablePieces,previewHill]:pickablePieces;
+  const objects=previewHill?.visible&&arenaBackdrop.visible?[...pickablePieces,previewHill]:pickablePieces;
   const hits=raycaster.intersectObjects(objects,true);
   if(!floorOnly&&canvas===plan&&$('scene-sidebar').dataset.tab==='lights'){
     const fixture=hits.find(hit=>map.pieces[pieceRoot(hit.object)?.userData.mapIndex]?.lamp);
@@ -2150,7 +2191,7 @@ function spawnOnTop(x, z, yaw, selectedMesh = null) {
     const top=new T.Box3().copy(mesh.geometry.boundingBox).applyMatrix4(mesh.matrixWorld).max.y;
     highest=Math.max(highest,top);
   }
-  const hasHill=previewHill.visible&&arenaBackdrop.visible;
+  const hasHill=previewHill?.visible&&arenaBackdrop.visible;
   if(hasHill)highest=Math.max(highest,80);
   raycaster.set(new T.Vector3(x, highest+1, z), new T.Vector3(0, -1, 0));
   const ground = selectedMesh ? raycaster.intersectObject(selectedMesh, false)[0]
@@ -3326,6 +3367,7 @@ if(exercise==='poolroom')map=parseMap(poolRoom());
 if(exercise==='mining')map=parseMap(miningCourse());
 if(exercise==='validation')map=parseMap(createValidationCourse());
 if(exercise==='lunar')map=parseMap(createLunarCourse());
+if(exercise==='signal')map=parseMap(signalCourse());
 if(entityDemo)map=parseMap(entityExercise());
 try {
   let loadedFromGame=false;

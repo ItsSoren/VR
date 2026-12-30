@@ -353,7 +353,22 @@ export function createEntitySimulation(onCapture=()=>{}){
     }
     return false;
   }
-  function step(e,players,boxes){
+  function step(e,players,boxes,online){
+    if(online&&e.definition.hostKiller){
+      const host=players.find(p=>p.id===0);
+      if(!host)return;
+      e.x=host.x;e.y=host.y-1.3;e.z=host.z;e.yaw=host.yaw;
+      if(time<e.holdUntil)return;
+      e.state=entityState.patrol;
+      for(const p of players){
+        if(p.id===0||protectedPlayers.has(p.id)||distance(host,p)>.85||Math.abs(host.y-p.y)>1.1)continue;
+        eyes.set(host.x,host.y,host.z);target.set(p.x,p.y,p.z);
+        if(query.blocked(eyes,target,boxes))continue;
+        e.caught=p.id;e.captureSeq=e.captureSeq%999+1;e.state=entityState.caught;
+        e.holdUntil=time+1.5;protectedPlayers.set(p.id,time+4);onCapture(p,e);break;
+      }
+      return;
+    }
     const {definition:d}=e;
     if(!d.flying&&!d.fixed){
       e.fallSpeed=Math.min(24,e.fallSpeed+9.81*tick);
@@ -375,6 +390,8 @@ export function createEntitySimulation(onCapture=()=>{}){
       }
     }
     if(updateReaction(e,players,boxes)||time<e.holdUntil||d.fixed)return;
+    if(d.freezeGaze&&players.some(p=>Number.isFinite(p.yaw)&&
+      Math.abs(turn(p.yaw,face(e.x-p.x,e.z-p.z)))<.72&&targetVisible(e,p,boxes,d.sight,false)))return;
     if((e.alertUntil??0)>time){
       e.yaw+=turn(e.yaw,face(e.memory.x-e.x,e.memory.z-e.z))*.48;
       return;
@@ -457,7 +474,7 @@ export function createEntitySimulation(onCapture=()=>{}){
   }
   return {set,poses:entities,interact,signal(channel,playerId){
     if(channel&&signals.size<32)signals.set(channel,playerId);
-  },update(dt,players,boxes){
+  },update(dt,players,boxes,online=false){
     accumulator=Math.min(accumulator+dt,tick*3);
     while(accumulator>=tick){
       accumulator-=tick;time+=tick;pathBudget=2;
@@ -466,7 +483,7 @@ export function createEntitySimulation(onCapture=()=>{}){
       for(const e of entities){
         if(time>=e.holdUntil+3){e.caught=0;e.reactionRule=0;}
         const {x,z}=e;
-        step(e,players,boxes);
+        step(e,players,boxes,online);
         animate(e,Math.hypot(e.x-x,e.z-z)>.002);
         if(e.contactRig||e.definition.sculpt?.reactions?.length)e.animationTime=time-(e.animationSince??0);
       }

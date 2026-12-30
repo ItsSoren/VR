@@ -1,3 +1,4 @@
+import {normalizeStage} from './stage.js';
 import {normalizeArrivals,normalizeRoomArrival,normalizeWorldLink} from './world-project.js';
 import {normalizeMapGenerators} from './decor-generator.js';
 import {normalizeSurfaceMaterial} from './surface-materials.js';
@@ -83,7 +84,7 @@ export function parseMap(input){
         ?normalizeExcavation(p.excavation):null;
       if(model && !model.parts.length)throw Error('Le modèle doit contenir au moins une forme.');
       return {
-        name:text(p.name,36,'Pièce '+(i+1)),
+        ...normalizeStage(p),name:text(p.name,36,'Pièce '+(i+1)),
         ...(generatorIds.has(p.generatorId)?{generatorId:p.generatorId}:{}),
         ...(worldLink?{worldLink}:{}),
         ...(typeof p.sceneryId==='string'&&/^[a-z0-9-]{1,48}$/i.test(p.sceneryId)?{sceneryId:p.sceneryId}:{}),
