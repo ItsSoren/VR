@@ -151,6 +151,7 @@ const STYLES=`
  padding:10px;background:#151f28;border:1px solid #35434f;border-radius:5px;overflow:hidden}
 .texture-canvas{display:block;width:min(100%,100%,calc(96dvh - 190px));height:auto;max-height:100%;
  object-fit:contain;aspect-ratio:1;image-rendering:auto;touch-action:none;cursor:crosshair;
+ background:conic-gradient(#26333d 25%,#1a242c 0 50%,#26333d 0 75%,#1a242c 0) 0 0/20px 20px;
  border:1px solid #667482;box-shadow:0 0 0 1px #121b24}
 .texture-settings{display:flex;flex-direction:column;gap:11px;overflow-y:auto;padding-right:2px;scrollbar-width:thin}
 .texture-setting-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
@@ -160,7 +161,7 @@ const STYLES=`
 .texture-section{border-bottom:1px solid #3a4b58;padding-bottom:10px;display:flex;flex-direction:column;gap:7px}
 .texture-section strong{font-size:11px;letter-spacing:.07em;color:#f3ca93}
 .texture-tile{width:100%;height:auto;aspect-ratio:2 / 1;object-fit:contain;image-rendering:auto;
- border:1px solid #4e6270;border-radius:4px;background:#142028}
+ border:1px solid #4e6270;border-radius:4px;background:conic-gradient(#26333d 25%,#1a242c 0 50%,#26333d 0 75%,#1a242c 0) 0 0/16px 16px}
 .texture-foot{border-top:1px solid #40515c;border-bottom:0}
 .texture-foot span{color:#aabac4;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .texture-window .apply{background:#b98048;border-color:#d8aa75;color:#fff9ee;font-weight:700}
@@ -224,6 +225,7 @@ export function openTextureStudio({initial=null,tint='#687a86',name='Texture',pa
           <output data-shape-count>0 forme</output>
           <div data-shape-list></div>
           <button data-cmd="generate">Générer le motif</button>
+          <button data-cmd="clear-alpha" title="Effacer le fond pour créer une texture transparente (PNG/WebP)">Fond transparent</button>
         </div>
         <div class="texture-section">
           <strong>PEINDRE LE MOTIF</strong>
@@ -461,6 +463,7 @@ export function openTextureStudio({initial=null,tint='#687a86',name='Texture',pa
     };
   }
   find('[data-cmd=generate]').onclick=generate;
+  find('[data-cmd=clear-alpha]').onclick=()=>{remember();background.clearRect(0,0,SIZE,SIZE);top.clearRect(0,0,SIZE,SIZE);composite();setStatus('Fond transparent prêt : peins, gomme ou importe un PNG/WebP avec transparence.');};
   find('[data-cmd=undo]').onclick=()=>history(undo,redo);
   find('[data-cmd=redo]').onclick=()=>history(redo,undo);
   find('[data-cmd=export]').onclick=()=>downloadCanvas(display,'gorilla-texture');

@@ -1,0 +1,56 @@
+// Shared alpha detection & material configuration for transparent PNG/WebP textures.
+
+export function classifyAlphaPixels(pixels) {
+  let transparent = 0;
+  let partial = 0;
+  for (let i = 3; i < pixels.length; i += 4) {
+    const a = pixels[i];
+    if (a < 250) {
+      transparent++;
+      if (a > 12) partial++;
+    }
+  }
+  if (transparent === 0) return 'opaque';
+  // If most transparent pixels are soft/semi-transparent, use blended transparency;
+  // otherwise use cutout alphaTest (sharp sorting, real shadows, zero VR overdraw).
+  return partial > transparent * 0.25 ? 'translucent' : 'cutout';
+}
+
+export function detectImageAlpha(image) {
+  if (!image || typeof document === 'undefined') return 'opaque';
+  const srcW = image.width || image.naturalWidth || 0;
+  const srcH = image.height || image.naturalHeight || 0;
+  if (srcW <= 0 || srcH <= 0) return 'opaque';
+  const w = Math.min(64, srcW);
+  const h = Math.min(64, srcH);
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d', {willReadFrequently: true});
+    if (!ctx) return 'opaque';
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(image, 0, 0, w, h);
+    return classifyAlphaPixels(ctx.getImageData(0, 0, w, h).data);
+  } catch {
+    return 'opaque';
+  }
+}
+
+export function applyTextureAlpha(material, mode, doubleSide = 2) {
+  if (!material || mode === 'opaque') return false;
+  let changed = false;
+  const explicitOpacity = typeof material.opacity === 'number' && material.opacity < 1;
+  if (mode === 'cutout' && !explicitOpacity) {
+    if (material.alphaTest !== 0.5) { material.alphaTest = 0.5; changed = true; }
+    if (material.transparent !== false) { material.transparent = false; changed = true; }
+    if (material.depthWrite !== true) { material.depthWrite = true; changed = true; }
+  } else {
+    if (!material.transparent) { material.transparent = true; changed = true; }
+    if (material.depthWrite !== false) { material.depthWrite = false; changed = true; }
+    if (material.alphaTest !== 0.01) { material.alphaTest = 0.01; changed = true; }
+  }
+  if (material.side !== doubleSide) { material.side = doubleSide; changed = true; }
+  if (changed) material.needsUpdate = true;
+  return changed;
+}

@@ -1,0 +1,59 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as T from 'three';
+import {classifyAlphaPixels, applyTextureAlpha} from '../gorilla-lab/texture-alpha.js';
+
+test('classifyAlphaPixels distinguishes opaque, cutout (fences/grates/decals), and soft translucent textures', () => {
+  const opaque = new Uint8ClampedArray([
+    255, 255, 255, 255,
+    120, 80, 40, 255,
+    0, 0, 0, 252,
+    20, 30, 40, 255,
+  ]);
+  assert.equal(classifyAlphaPixels(opaque), 'opaque');
+
+  const cutout = new Uint8ClampedArray([
+    255, 255, 255, 255,
+    255, 255, 255, 0,
+    255, 255, 255, 0,
+    255, 255, 255, 255,
+  ]);
+  assert.equal(classifyAlphaPixels(cutout), 'cutout');
+
+  const translucent = new Uint8ClampedArray([
+    255, 255, 255, 255,
+    100, 180, 255, 110,
+    100, 180, 255, 140,
+    100, 180, 255, 0,
+  ]);
+  assert.equal(classifyAlphaPixels(translucent), 'translucent');
+});
+
+test('applyTextureAlpha configures crisp cutout alphaTest, soft blending, and preserves explicit opacity', () => {
+  const grateMat = new T.MeshStandardMaterial();
+  assert.equal(applyTextureAlpha(grateMat, 'opaque', T.DoubleSide), false);
+  assert.equal(grateMat.alphaTest, 0);
+
+  assert.equal(applyTextureAlpha(grateMat, 'cutout', T.DoubleSide), true);
+  assert.equal(grateMat.alphaTest, 0.5);
+  assert.equal(grateMat.transparent, false);
+  assert.equal(grateMat.depthWrite, true);
+  assert.equal(grateMat.side, T.DoubleSide);
+
+  const glassMat = new T.MeshStandardMaterial();
+  assert.equal(applyTextureAlpha(glassMat, 'translucent', T.DoubleSide), true);
+  assert.equal(glassMat.transparent, true);
+  assert.equal(glassMat.depthWrite, false);
+  assert.equal(glassMat.alphaTest, 0.01);
+  assert.equal(glassMat.side, T.DoubleSide);
+
+  const tintedMat = new T.MeshPhysicalMaterial({opacity: 0.4, transparent: true});
+  applyTextureAlpha(tintedMat, 'cutout', T.DoubleSide);
+  assert.equal(tintedMat.transparent, true);
+  assert.equal(tintedMat.depthWrite, false);
+  assert.equal(tintedMat.side, T.DoubleSide);
+
+  grateMat.dispose();
+  glassMat.dispose();
+  tintedMat.dispose();
+});

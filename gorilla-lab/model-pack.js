@@ -5,6 +5,7 @@ import {normalizeDeposit} from './mining.js';
 import {normalizeHinge} from './model-hinge.js';
 import {avatarJoints,avatarReady,normalizeAvatarRig} from './avatar-rig.js';
 import * as T from 'three';
+import {detectImageAlpha,applyTextureAlpha} from './texture-alpha.js';
 import {applyModelEffect,normalizeModelEffect} from './model-effect.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
@@ -461,7 +462,10 @@ function createBasePartMaterial(part){
     if(material.map){material.map=material.map.clone();material.map.needsUpdate=true;}
     if(part.texture){
       material.map?.dispose();
-      const texture=new T.TextureLoader().load(part.texture);
+      const texture=new T.TextureLoader().load(part.texture,loaded=>{
+        const mode=detectImageAlpha(loaded.image);
+        if(mode!=='opaque')applyTextureAlpha(material,mode,T.DoubleSide);
+      });
       texture.colorSpace=T.SRGBColorSpace;texture.wrapS=texture.wrapT=T.RepeatWrapping;
       material.map=texture;
     }
@@ -478,10 +482,15 @@ function createBasePartMaterial(part){
     const map=part?.surfaceMaterial&&part.surface==='plain'?null:part?.uv?repeatedSurface(part.surface):surfaceAtlas();
     return new Material({vertexColors:true,map,roughness,metalness});
   }
-  const texture=new T.TextureLoader().load(part.texture);
+  const material=new Material({vertexColors:true,map:null,roughness,metalness});
+  const texture=new T.TextureLoader().load(part.texture,loaded=>{
+    const mode=detectImageAlpha(loaded.image);
+    if(mode!=='opaque')applyTextureAlpha(material,mode,T.DoubleSide);
+  });
   texture.colorSpace=T.SRGBColorSpace;
   texture.wrapS=texture.wrapT=T.RepeatWrapping;
-  return new Material({vertexColors:true,map:texture,roughness,metalness});
+  material.map=texture;
+  return material;
 }
 export function modelPartForTextureScale(part,mode){
   return mode==='metric'&&part.uv?.projection!=='metric'

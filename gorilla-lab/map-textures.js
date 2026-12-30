@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {detectImageAlpha,applyTextureAlpha} from './texture-alpha.js';
 
 // Keep one texture per source and spread the first GPU uploads across frames.
 export function createMapTextureCache({onReady,maxSize=Infinity,onOversize,eager=false,parallel=()=>8,anisotropy=()=>1}={}){
@@ -14,6 +15,10 @@ export function createMapTextureCache({onReady,maxSize=Infinity,onOversize,eager
       const [entry,image]=decoded.shift();
       if(entries.get(entry.key)!==entry)continue;
       entry.texture.image=image;entry.texture.needsUpdate=true;entry.ready=true;
+      if(entry.channel==='map'){
+        entry.alphaMode=detectImageAlpha(image);
+        if(entry.alphaMode!=='opaque')for(const material of entry.materials)applyTextureAlpha(material,entry.alphaMode,T.DoubleSide);
+      }
       pixels+=image.width*image.height;ready=true;
     }
     if(ready)onReady?.();
@@ -31,6 +36,10 @@ export function createMapTextureCache({onReady,maxSize=Infinity,onOversize,eager
           if(image&&image.width<=maxSize&&image.height<=maxSize){
             if(eager){
               entry.texture.image=image;entry.texture.needsUpdate=true;entry.ready=true;
+              if(entry.channel==='map'){
+                entry.alphaMode=detectImageAlpha(image);
+                if(entry.alphaMode!=='opaque')for(const material of entry.materials)applyTextureAlpha(material,entry.alphaMode,T.DoubleSide);
+              }
               onReady?.();
             }else decoded.push([entry,image]);
           }
@@ -63,6 +72,7 @@ export function createMapTextureCache({onReady,maxSize=Infinity,onOversize,eager
       }
       entry.materials.add(material);
       material[channel]=entry.failed?null:entry.texture;
+      if(channel==='map'&&entry.alphaMode&&entry.alphaMode!=='opaque')applyTextureAlpha(material,entry.alphaMode,T.DoubleSide);
       return entry;
     },
     status(){

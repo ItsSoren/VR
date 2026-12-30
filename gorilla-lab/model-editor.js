@@ -2185,6 +2185,7 @@ $('part-texture-file').onchange=async event=>{
     if(JSON.stringify(pack).length+texture.length-(part.texture?.length??0)>modelLimits.fileBytes)
       throw Error('La limite de taille du projet est atteinte.');
     remember();
+    if(!part.texture)part.color='#ffffff';
     part.texture=texture;
     markDirty();updateInspector();updatePreview();
   }catch(error){status(error.message||'Cette texture ne peut pas être ouverte.',true);}
