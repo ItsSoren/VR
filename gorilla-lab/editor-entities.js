@@ -155,12 +155,13 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
   };
   const toggles={};
   for(const [key,title] of [['freezeGaze','Immobile sous le regard (IA)'],['hostKiller','En salon, l’hôte devient le tueur (contact à 85 cm)']]){
-    const label=make('label',title),control=make('input');control.type='checkbox';toggles[key]=control;
+    const control=make('input');control.type='checkbox';toggles[key]=control;
+    const label=make('label',title);label.className='check';label.append(control);
     control.onchange=()=>commit(()=>{
       if(key==='hostKiller')for(const entity of definitions())delete entity.hostKiller;
       current()[key]=control.checked;
     });
-    label.prepend(control);form.append(label);
+    form.append(label);
   }
   input('chaseSpeed','Multiplicateur de poursuite','number',.5,3,.05);
   input('leash','Rayon de détection depuis le départ · 0 = libre','number',0,100,1);
