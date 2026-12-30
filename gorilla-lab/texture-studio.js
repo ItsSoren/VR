@@ -1,6 +1,7 @@
 // Shared 2D texture workshop for map surfaces and Gorilla model parts.
 // Entirely client-side, seamless brush strokes, no extra dependencies.
 import {normalCanvasFromCanvas,normalMapFromCanvas} from './surface-normal-map.js';
+import {findAlphaBounds} from './texture-alpha.js';
 const SIZE=512;
 const patterns=[
   ['solid','Uni'],['grain','Grain fin'],['rock','Pierre'],['soil','Terre'],
@@ -226,6 +227,7 @@ export function openTextureStudio({initial=null,tint='#687a86',name='Texture',pa
           <div data-shape-list></div>
           <button data-cmd="generate">Générer le motif</button>
           <button data-cmd="clear-alpha" title="Effacer le fond pour créer une texture transparente (PNG/WebP)">Fond transparent</button>
+          <button data-cmd="trim-alpha" title="Rogner les marges transparentes pour coller les racines / bords au bas du cadre">Rogner les marges</button>
         </div>
         <div class="texture-section">
           <strong>PEINDRE LE MOTIF</strong>
@@ -464,6 +466,21 @@ export function openTextureStudio({initial=null,tint='#687a86',name='Texture',pa
   }
   find('[data-cmd=generate]').onclick=generate;
   find('[data-cmd=clear-alpha]').onclick=()=>{remember();background.clearRect(0,0,SIZE,SIZE);top.clearRect(0,0,SIZE,SIZE);composite();setStatus('Fond transparent prêt : peins, gomme ou importe un PNG/WebP avec transparence.');};
+  find('[data-cmd=trim-alpha]').onclick=()=>{
+    composite();
+    const img=ctx.getImageData(0,0,SIZE,SIZE);
+    const bounds=findAlphaBounds(img.data,SIZE,SIZE,10);
+    if(!bounds)return setStatus('Aucun pixel visible à rogner.');
+    if(bounds.x===0&&bounds.y===0&&bounds.w===SIZE&&bounds.h===SIZE)return setStatus('Aucune marge transparente à retirer.');
+    remember();
+    const temp=makeCanvas();
+    const tctx=temp.getContext('2d');
+    tctx.drawImage(display,bounds.x,bounds.y,bounds.w,bounds.h,0,0,SIZE,SIZE);
+    background.clearRect(0,0,SIZE,SIZE);top.clearRect(0,0,SIZE,SIZE);
+    background.drawImage(temp,0,0);
+    composite();
+    setStatus(`Marges rognées (${bounds.w}×${bounds.h} → ${SIZE}×${SIZE}).`);
+  };
   find('[data-cmd=undo]').onclick=()=>history(undo,redo);
   find('[data-cmd=redo]').onclick=()=>history(redo,undo);
   find('[data-cmd=export]').onclick=()=>downloadCanvas(display,'gorilla-texture');

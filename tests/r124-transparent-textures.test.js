@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
-import {classifyAlphaPixels, applyTextureAlpha} from '../gorilla-lab/texture-alpha.js';
+import {classifyAlphaPixels, applyTextureAlpha, findAlphaBounds} from '../gorilla-lab/texture-alpha.js';
+import {normalizeTerrainRule} from '../gorilla-lab/terrain-edit.js';
 
 test('classifyAlphaPixels distinguishes opaque, cutout (fences/grates/decals), and soft translucent textures', () => {
   const opaque = new Uint8ClampedArray([
@@ -73,4 +74,21 @@ test('applyTextureAlpha configures crisp cutout alphaTest, soft blending, and pr
   grateMat.dispose();
   glassMat.dispose();
   tintedMat.dispose();
+});
+
+test('findAlphaBounds crops empty transparent margins and terrain rule preserves groundOffset', () => {
+  const w = 4, h = 4;
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  // Only pixels (1,1) and (2,2) are opaque
+  rgba[(1 * w + 1) * 4 + 3] = 255;
+  rgba[(2 * w + 2) * 4 + 3] = 255;
+  assert.deepEqual(findAlphaBounds(rgba, w, h, 8), {x: 1, y: 1, w: 2, h: 2});
+  assert.equal(findAlphaBounds(new Uint8ClampedArray(w * h * 4), w, h, 8), null);
+
+  const sunk = normalizeTerrainRule({kind: 'shrub', groundOffset: -0.45});
+  assert.equal(sunk.groundOffset, -0.45);
+  const clamped = normalizeTerrainRule({kind: 'shrub', groundOffset: -99});
+  assert.equal(clamped.groundOffset, -10);
+  const neutral = normalizeTerrainRule({kind: 'shrub', groundOffset: 0});
+  assert.equal(neutral.groundOffset, undefined);
 });

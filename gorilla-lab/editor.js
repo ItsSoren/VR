@@ -3016,9 +3016,9 @@ function renderTerrainRules(piece){
       return input;
     };
     const numeric=(key,min,max,step)=>{
-      const input=document.createElement('input');input.type='number';input.value=rule[key];
+      const input=document.createElement('input');input.type='number';input.value=rule[key]??0;
       input.min=min;input.max=max;input.step=step;
-      input.onchange=()=>{if(Number.isFinite(input.valueAsNumber))update({[key]:input.valueAsNumber});else input.value=rule[key];};
+      input.onchange=()=>{if(Number.isFinite(input.valueAsNumber))update({[key]:input.valueAsNumber});else input.value=rule[key]??0;};
       return input;
     };
     const models=modelLibrary.some(model=>model.id===rule.model?.id)||!rule.model?modelLibrary:[...modelLibrary,rule.model];
@@ -3050,6 +3050,7 @@ function renderTerrainRules(piece){
     if(rule.model)add('Mode de taille',select([['Conserver les proportions','keep'],['Réduire pour tenir dans un cube','fit'],['Déformer en cube','stretch']],rule.fit,fit=>update({fit})),true);
     add(rule.fit==='keep'?'Taille · facteur ×':'Taille · cube (m)',numeric('size',.05,maxTerrainPropSize,.05));
     add('Variation de taille',numeric('variation',0,maxTerrainSizeVariation,.05));
+    add('Décalage vertical (m)',numeric('groundOffset',-10,10,.05));
     const collision=document.createElement('input');collision.type='checkbox';collision.checked=rule.collidable;
     collision.onchange=()=>update({collidable:collision.checked});add('Collision · boîte',collision);
     const filters=document.createElement('details');

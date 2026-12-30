@@ -73,6 +73,7 @@ export function normalizeTerrainRule(rule={}){
     fit:fitModes.includes(rule.fit)?rule.fit:'keep',
     collidable:rule.collidable===true,
     variation:bounded(rule.variation,0,maxTerrainSizeVariation,0),
+    ...(Number.isFinite(rule.groundOffset)&&Math.abs(rule.groundOffset)>1e-6?{groundOffset:bounded(rule.groundOffset,-10,10,0)}:{}),
     ...(rule.scatter?{scatter:normalizeTerrainScatter(rule.scatter)}:{}),
   };
 }
@@ -756,7 +757,7 @@ export function terrainVegetation(piece) {
     if(dimensions)geometry.scale(...dimensions);
     else geometry.scale(rule.size,rule.size,rule.size);
     geometry.computeBoundingBox();
-    geometry.translate(0,-geometry.boundingBox.min.y,0);
+    geometry.translate(0,-geometry.boundingBox.min.y+(rule.groundOffset??0),0);
     geometry.computeBoundingBox();
     const material=rule.model?createModelMaterial(rule.model):
       new T.MeshLambertMaterial({color:'#ffffff',side:grass?T.DoubleSide:T.FrontSide,flatShading:true});

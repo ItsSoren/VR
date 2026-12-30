@@ -40,6 +40,22 @@ export function detectImageAlpha(image) {
   }
 }
 
+export function findAlphaBounds(pixels, width, height, threshold = 8) {
+  let minX = width, minY = height, maxX = -1, maxY = -1;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (pixels[(y * width + x) * 4 + 3] > threshold) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < minX || maxY < minY) return null;
+  return {x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1};
+}
+
 export function applyTextureAlpha(material, mode, doubleSide = 2) {
   if (!material || mode === 'opaque') return false;
   let changed = false;
