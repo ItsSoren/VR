@@ -64,6 +64,9 @@ export function applyTextureAlpha(material, mode, doubleSide = 2) {
     if (material.alphaTest !== 0.45) { material.alphaTest = 0.45; changed = true; }
     if (material.transparent !== false) { material.transparent = false; changed = true; }
     if (material.depthWrite !== true) { material.depthWrite = true; changed = true; }
+    if ('envMapIntensity' in material && (material.roughness ?? 0.7) >= 0.6 && (material.metalness ?? 0) < 0.1 && (material.clearcoat ?? 0) < 0.1) {
+      if (material.envMapIntensity !== 0.12) { material.envMapIntensity = 0.12; changed = true; }
+    }
   } else {
     if (!material.transparent) { material.transparent = true; changed = true; }
     if (material.depthWrite !== false) { material.depthWrite = false; changed = true; }

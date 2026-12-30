@@ -38,6 +38,10 @@ export function applySurfaceMaterial(material,config){
     material.iridescenceIOR=surface.iridescenceIOR??1.35;
     material.iridescenceThicknessRange=[120,420];
   }
+  if('envMapIntensity' in material){
+    const glossy=Math.max(surface.metalness,surface.clearcoat,surface.iridescence??0,Math.max(0,1-surface.roughness));
+    material.envMapIntensity=glossy<=.18?.05:Math.min(1,glossy);
+  }
   material.opacity=surface.opacity;
   material.transparent=surface.opacity<1;
   material.depthWrite=!material.transparent;
