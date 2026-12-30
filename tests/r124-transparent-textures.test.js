@@ -20,6 +20,23 @@ test('classifyAlphaPixels distinguishes opaque, cutout (fences/grates/decals), a
   ]);
   assert.equal(classifyAlphaPixels(cutout), 'cutout');
 
+  // Anti-aliased tree/foliage PNG: lots of transparent background, solid leaves, and soft edges.
+  // Must stay 'cutout' so crossed billboard planes intersect cleanly with depthWrite=true.
+  const foliage = new Uint8ClampedArray([
+    255, 255, 255, 0,
+    255, 255, 255, 0,
+    255, 255, 255, 0,
+    255, 255, 255, 0,
+    30, 80, 20, 255,
+    30, 80, 20, 255,
+    30, 80, 20, 255,
+    30, 80, 20, 255,
+    30, 80, 20, 255,
+    30, 80, 20, 120,
+    30, 80, 20, 90,
+  ]);
+  assert.equal(classifyAlphaPixels(foliage), 'cutout');
+
   const translucent = new Uint8ClampedArray([
     255, 255, 255, 255,
     100, 180, 255, 110,
@@ -35,7 +52,7 @@ test('applyTextureAlpha configures crisp cutout alphaTest, soft blending, and pr
   assert.equal(grateMat.alphaTest, 0);
 
   assert.equal(applyTextureAlpha(grateMat, 'cutout', T.DoubleSide), true);
-  assert.equal(grateMat.alphaTest, 0.5);
+  assert.equal(grateMat.alphaTest, 0.45);
   assert.equal(grateMat.transparent, false);
   assert.equal(grateMat.depthWrite, true);
   assert.equal(grateMat.side, T.DoubleSide);

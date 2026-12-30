@@ -2,18 +2,21 @@
 
 export function classifyAlphaPixels(pixels) {
   let transparent = 0;
-  let partial = 0;
+  let visible = 0;
+  let midTranslucent = 0;
   for (let i = 3; i < pixels.length; i += 4) {
     const a = pixels[i];
-    if (a < 250) {
-      transparent++;
-      if (a > 12) partial++;
+    if (a < 250) transparent++;
+    if (a > 12) {
+      visible++;
+      if (a > 24 && a < 215) midTranslucent++;
     }
   }
   if (transparent === 0) return 'opaque';
-  // If most transparent pixels are soft/semi-transparent, use blended transparency;
-  // otherwise use cutout alphaTest (sharp sorting, real shadows, zero VR overdraw).
-  return partial > transparent * 0.25 ? 'translucent' : 'cutout';
+  // Only use blended transparency (depthWrite:false) when a large share of *visible* pixels
+  // are genuinely semi-transparent (stained glass, smoke, fog). Anti-aliased foliage, trees,
+  // fences, grates, and decals MUST use cutout alphaTest so crossed planes sort cleanly in 3D.
+  return visible > 0 && midTranslucent > visible * 0.35 ? 'translucent' : 'cutout';
 }
 
 export function detectImageAlpha(image) {
@@ -42,7 +45,7 @@ export function applyTextureAlpha(material, mode, doubleSide = 2) {
   let changed = false;
   const explicitOpacity = typeof material.opacity === 'number' && material.opacity < 1;
   if (mode === 'cutout' && !explicitOpacity) {
-    if (material.alphaTest !== 0.5) { material.alphaTest = 0.5; changed = true; }
+    if (material.alphaTest !== 0.45) { material.alphaTest = 0.45; changed = true; }
     if (material.transparent !== false) { material.transparent = false; changed = true; }
     if (material.depthWrite !== true) { material.depthWrite = true; changed = true; }
   } else {
