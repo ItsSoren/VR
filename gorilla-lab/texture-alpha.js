@@ -54,6 +54,7 @@ export function applyTextureAlpha(material, mode, doubleSide = 2) {
     if (material.alphaTest !== 0.01) { material.alphaTest = 0.01; changed = true; }
   }
   if (material.side !== doubleSide) { material.side = doubleSide; changed = true; }
+  if (material.shadowSide !== doubleSide) { material.shadowSide = doubleSide; changed = true; }
   if (changed) material.needsUpdate = true;
   return changed;
 }
