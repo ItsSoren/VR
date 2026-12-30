@@ -1362,6 +1362,7 @@ function rebuildScene() {
         createModelMaterial(piece.model,piece.modelTextureScale));
       for(const material of Array.isArray(mesh.material)?mesh.material:[mesh.material]){
         material.userData.stickersReady?.then(queueRender);
+        material.userData.textureReady?.then(queueRender);
         if(piece.normalMap){
           const normalEntry=mapTextures.acquire(piece.normalMap,material,'normalMap');
           if(normalEntry&&material.normalScale)material.normalScale.setScalar(piece.normalStrength??1);

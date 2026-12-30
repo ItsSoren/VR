@@ -1181,18 +1181,27 @@ function partMesh(part){
   const ownMaterial=modelPartOwnMaterial(source);
   const partMaterial=ownMaterial?createModelPartMaterial(source,live):material;
   if(part.surfaceMaterial){
-    if(!materialPreviewEnvironment){
-      const room=new RoomEnvironment();
-      const pmrem=new T.PMREMGenerator(renderer);
-      materialPreviewEnvironment=pmrem.fromScene(room,.04);
-      room.dispose();
-      pmrem.dispose();
+    const sm=part.surfaceMaterial;
+    const glossy=Math.max(sm.metalness??0,sm.clearcoat??0,sm.iridescence??0,Math.max(0,1-(sm.roughness??.7)));
+    if(glossy>.18){
+      if(!materialPreviewEnvironment){
+        const room=new RoomEnvironment();
+        const pmrem=new T.PMREMGenerator(renderer);
+        materialPreviewEnvironment=pmrem.fromScene(room,.04);
+        room.dispose();
+        pmrem.dispose();
+      }
+      partMaterial.envMap=materialPreviewEnvironment.texture;
+      partMaterial.envMapIntensity=Math.min(1,glossy);
+    }else{
+      partMaterial.envMap=null;
+      partMaterial.envMapIntensity=0;
     }
-    partMaterial.envMap=materialPreviewEnvironment.texture;
   }
   const mesh=new T.Mesh(createModelPartGeometry(source,new T.Vector3(...part.scale)),partMaterial);
   mesh.userData.ownMaterial=ownMaterial;
   partMaterial.userData.stickersReady?.then(render);
+  partMaterial.userData.textureReady?.then(render);
   const image=partMaterial?.map?.image;
   if(image?.addEventListener&&!image.complete)image.addEventListener('load',render,{once:true});
   mesh.position.fromArray(part.position);

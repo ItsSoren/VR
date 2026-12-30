@@ -449,6 +449,39 @@ export function createModelPartMaterial(part,live){
   applyModelEffect(material,part?.effect);
   return applyModelStickers(material,part?.stickers,part?.paint,live);
 }
+const partTextureCache=new Map();
+function acquirePartTexture(source,material){
+  let entry=partTextureCache.get(source);
+  if(!entry){
+    const texture=new T.Texture();
+    texture.colorSpace=T.SRGBColorSpace;
+    texture.wrapS=texture.wrapT=T.RepeatWrapping;
+    texture.userData.sharedModelSurface=true;
+    entry={texture,alphaMode:null,ready:null};
+    entry.ready=new Promise(resolve=>{
+      new T.ImageLoader().load(source,image=>{
+        texture.image=image;
+        texture.needsUpdate=true;
+        entry.alphaMode=detectImageAlpha(image);
+        resolve(entry);
+      },undefined,()=>resolve(entry));
+    });
+    if(partTextureCache.size>=64){
+      const oldest=partTextureCache.keys().next().value;
+      partTextureCache.delete(oldest);
+    }
+    partTextureCache.set(source,entry);
+  }
+  material.map=entry.texture;
+  if(entry.alphaMode){
+    if(entry.alphaMode!=='opaque')applyTextureAlpha(material,entry.alphaMode,T.DoubleSide);
+  }else{
+    material.userData.textureReady=entry.ready.then(loaded=>{
+      if(loaded.alphaMode&&loaded.alphaMode!=='opaque')applyTextureAlpha(material,loaded.alphaMode,T.DoubleSide);
+    });
+  }
+  return entry.texture;
+}
 function createBasePartMaterial(part){
   const asset=part?.shape==='asset'?getBuiltinAsset(part.assetId):null;
   const finish=modelFinishes[part?.finish];
@@ -462,12 +495,7 @@ function createBasePartMaterial(part){
     if(material.map){material.map=material.map.clone();material.map.needsUpdate=true;}
     if(part.texture){
       material.map?.dispose();
-      const texture=new T.TextureLoader().load(part.texture,loaded=>{
-        const mode=detectImageAlpha(loaded.image);
-        if(mode!=='opaque')applyTextureAlpha(material,mode,T.DoubleSide);
-      });
-      texture.colorSpace=T.SRGBColorSpace;texture.wrapS=texture.wrapT=T.RepeatWrapping;
-      material.map=texture;
+      acquirePartTexture(part.texture,material);
     }
     if(part.uv&&material.map){material.map.wrapS=material.map.wrapT=T.RepeatWrapping;}
     if(part.color&&part.color!=='#ffffff')material.color?.multiply(new T.Color(part.color));
@@ -483,13 +511,7 @@ function createBasePartMaterial(part){
     return new Material({vertexColors:true,map,roughness,metalness});
   }
   const material=new Material({vertexColors:true,map:null,roughness,metalness});
-  const texture=new T.TextureLoader().load(part.texture,loaded=>{
-    const mode=detectImageAlpha(loaded.image);
-    if(mode!=='opaque')applyTextureAlpha(material,mode,T.DoubleSide);
-  });
-  texture.colorSpace=T.SRGBColorSpace;
-  texture.wrapS=texture.wrapT=T.RepeatWrapping;
-  material.map=texture;
+  acquirePartTexture(part.texture,material);
   return material;
 }
 export function modelPartForTextureScale(part,mode){
