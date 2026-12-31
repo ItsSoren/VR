@@ -70,6 +70,8 @@ test('R143 multi-track soundTracks persist and trigger multiple sounds on the sa
   const played = [];
   const engine = createLarryAudio({ playSurface: profile => played.push(profile.clip) });
   engine.update([{ id: 2, x: 0, z: 0, state: 1 }], [{ id: 2, look: 'sentinelle', sculpt }], 0);
+  assert.deepEqual(played, ['audio-breath-1']);
+  engine.update([{ id: 2, x: 0, z: 0, state: 1 }], [{ id: 2, look: 'sentinelle', sculpt }], 300);
   assert.deepEqual(played, ['audio-breath-1', 'audio-step-1']);
 });
 
@@ -102,8 +104,27 @@ test('R144 per-track pitch, rate, and random variation fields persist and clamp 
   const captured = [];
   const engine = createLarryAudio({ playSurface: profile => captured.push(profile) });
   engine.update([{ id: 3, x: 0, z: 0, state: 0 }], [{ id: 3, look: 'sentinelle', sculpt }], 0);
-  assert.equal(captured[0].pitch, -200);
-  assert.equal(captured[0].pitchVariation, 180);
-  assert.equal(captured[0].rate, 0.9);
-  assert.equal(captured[0].volumeVariation, 0.2);
+  engine.update([{ id: 3, x: 0, z: 0, state: 0 }], [{ id: 3, look: 'sentinelle', sculpt }], 150);
+  const stepTrack = captured.find(c => c.clip === 'audio-step-1');
+  assert.equal(stepTrack.pitch, -200);
+  assert.equal(stepTrack.pitchVariation, 180);
+  assert.equal(stepTrack.rate, 0.9);
+  assert.equal(stepTrack.volumeVariation, 0.2);
+
+  // Verify 'animation' retriggers on subsequent cycles while 'once' fires only once.
+  const timed = [];
+  const engine2 = createLarryAudio({ playSurface: profile => timed.push(profile.clip) });
+  engine2.update([{ id: 4, x: 0, z: 0, state: 0 }], [{ id: 4, look: 'sentinelle', sculpt: {
+    clipOptions: { 0: { duration: 0.5, soundTracks: [
+      { clip: 'audio-step-1', volume: 0.8, mode: 'animation', delay: 0 },
+      { clip: 'audio-roar-1', volume: 1, mode: 'once', delay: 0 },
+    ] } },
+  } }], 0);
+  engine2.update([{ id: 4, x: 0, z: 0, state: 0 }], [{ id: 4, look: 'sentinelle', sculpt: {
+    clipOptions: { 0: { duration: 0.5, soundTracks: [
+      { clip: 'audio-step-1', volume: 0.8, mode: 'animation', delay: 0 },
+      { clip: 'audio-roar-1', volume: 1, mode: 'once', delay: 0 },
+    ] } },
+  } }], 600);
+  assert.deepEqual(timed, ['audio-step-1', 'audio-roar-1', 'audio-step-1']);
 });

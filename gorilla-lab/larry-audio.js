@@ -59,32 +59,63 @@ export function createLarryAudio(audio){
           :(clipOpt?.sound?[{clip:clipOpt.sound,volume:clipOpt.soundVolume??.85,mode:'animation',delay:0}]:[]);
         if(!isLarry&&!slots.idle&&!slots.alert&&!slots.step&&!tracks.length)continue;
         let state=voices.get(pose.id);
-        if(!state){state={x:pose.x,z:pose.z,travel:0,nextBreath:time+900,state:-1,nextLoop:0};voices.set(pose.id,state);}
+        if(!state){
+          state={x:pose.x,z:pose.z,travel:0,nextBreath:time+900,state:-1,nextLoop:0,nextAnim:0,animDuration:1200,firedOnce:false,pending:[]};
+          voices.set(pose.id,state);
+        }
         const moved=Math.hypot(pose.x-state.x,pose.z-state.z);
         state.x=pose.x;state.z=pose.z;
         if(moved<1)state.travel+=moved;
         const trackProfile=t=>({
-          ...profile(t.clip,t.volume??.85,24),
+          ...profile(t.clip,t.volume??.85,28),
           rate:t.rate??1,
           rateVariation:t.rateVariation??.04,
           pitch:t.pitch??0,
           pitchVariation:t.pitchVariation??55,
           volumeVariation:t.volumeVariation??.07,
         });
-        if(pose.state!==state.state&&tracks.length){
-          for(const t of tracks){
-            audio.playSurface(trackProfile(t),pose);
+        // Flush any delayed track cues whose time has arrived.
+        if(state.pending.length){
+          const remaining=[];
+          for(const cue of state.pending){
+            if(time>=cue.at)audio.playSurface(trackProfile(cue.track),pose);
+            else remaining.push(cue);
           }
-          state.nextLoop=time+2200;
-        }else if(tracks.length&&time>=state.nextLoop){
-          const loopTracks=tracks.filter(t=>t.mode==='loop');
-          if(loopTracks.length){
-            for(const t of loopTracks)audio.playSurface(trackProfile(t),pose);
-            state.nextLoop=time+2200;
+          state.pending=remaining;
+        }
+        const schedule=(track,baseTime)=>{
+          const delayMs=Math.max(0,(track.delay??0)*1000);
+          if(delayMs<10)audio.playSurface(trackProfile(track),pose);
+          else state.pending.push({at:baseTime+delayMs,track});
+        };
+        const animDurationMs=Math.max(250,((clipOpt?.duration??0)>0?clipOpt.duration:1.2)*1000);
+        if(pose.state!==state.state){
+          state.pending=[];
+          state.firedOnce=false;
+          state.animDuration=animDurationMs;
+          state.nextAnim=time+animDurationMs;
+          state.nextLoop=time+Math.max(1200,animDurationMs);
+          if(tracks.length){
+            for(const t of tracks){
+              if(t.mode==='once'){schedule(t,time);state.firedOnce=true;}
+              else if(t.mode==='animation')schedule(t,time);
+              else if(t.mode==='loop')audio.playSurface(trackProfile(t),pose);
+            }
+          }else if(pose.state===1){
+            if(slots.alert)audio.playSurface(profile(slots.alert,.78,24),pose);
+            else if(isLarry)audio.playSurface(hunt,pose);
           }
-        }else if(pose.state===1&&state.state!==1){
-          if(slots.alert)audio.playSurface(profile(slots.alert,.78,24),pose);
-          else if(isLarry)audio.playSurface(hunt,pose);
+        }else if(tracks.length){
+          // Retrigger 'animation' tracks every animation cycle!
+          if(time>=state.nextAnim){
+            state.nextAnim=time+animDurationMs;
+            for(const t of tracks)if(t.mode==='animation')schedule(t,time);
+          }
+          // Retrigger 'loop' tracks continuously without waiting for a state change!
+          if(time>=state.nextLoop){
+            state.nextLoop=time+Math.max(1200,animDurationMs);
+            for(const t of tracks)if(t.mode==='loop')audio.playSurface(trackProfile(t),pose);
+          }
         }
         state.state=pose.state;
         if(pose.state===3)continue;
