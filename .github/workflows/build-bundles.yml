@@ -5,6 +5,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: build-gorilla-lab-bundles
+  cancel-in-progress: false
+
 permissions:
   contents: write
 
@@ -38,4 +42,5 @@ jobs:
             exit 0
           fi
           git commit -m "chore(build): generate Gorilla Lab bundles"
+          git pull --rebase origin main
           git push origin HEAD:main

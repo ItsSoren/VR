@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Atelier Gorilla Lab R146</title>
+<title>Atelier Gorilla Lab R154</title>
 <style>
   :root{color-scheme:dark;--page:#101b22;--panel:#192932;--border:#334b58;--text:#f5efdf;--muted:#b4cbd1;--accent:#ffda90;--field:#12232c}
   *{box-sizing:border-box}
@@ -589,10 +589,719 @@
   #world-dialog footer{margin-top:8px;color:#ffd2b8}
   @media(max-width:700px){#world-dialog .world-columns{grid-template-columns:1fr}}
 </style>
-<style>#stage label{display:flex;justify-content:space-between;align-items:center;margin:.45rem 0;gap:.45rem}#stage input[type=number]{width:6rem}#stage input[type=text]{min-width:0;width:70%}#stage p{color:#a5c6cf;font-size:.86rem}</style></head>
-<body>
-  <header class="header">
-    <h1>Atelier des cartes <small style="font-size:11px;color:var(--muted)">Gorilla Lab R146</small></h1>
+<style>#stage label{display:flex;justify-content:space-between;align-items:center;margin:.45rem 0;gap:.45rem}#stage input[type=number]{width:6rem}#stage input[type=text]{min-width:0;width:70%}#stage p{color:#a5c6cf;font-size:.86rem}</style>
+<style data-editor-shell>
+/* Gorilla Lab · Shared Editor Design System (R149 / R150)
+ * Common visual tokens, topbar, left tool rail, transform group, viewport header,
+ * and right outliner/inspector split shared by Map Editor, Foundry, and (R151) Entity Sculptor.
+ */
+
+:root {
+  color-scheme: dark;
+  --es-bg: #151b20;
+  --es-panel: #22252b;
+  --es-panel-alt: #1d252c;
+  --es-head: #263038;
+  --es-border: #39424a;
+  --es-border-strong: #526474;
+  --es-text: #e6eaee;
+  --es-soft: #b2bcc4;
+  --es-muted: #8a97a2;
+  --es-field: #171f26;
+  --es-accent: #edac67;
+  --es-accent-soft: #57442d;
+  --es-blue: #77c7cc;
+  --es-active-bg: #3c5163;
+  --es-active-border: #6a91aa;
+  --es-topbar-h: 52px;
+  --es-rail-w: 108px;
+  --es-side-w: 320px;
+  --es-radius: 5px;
+  --es-radius-sm: 4px;
+  --es-btn-h: 28px;
+  --es-vp-btn-h: 26px;
+}
+
+/* Shared Topbar */
+.es-topbar {
+  min-height: var(--es-topbar-h);
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 6px 12px;
+  background: #20272d;
+  border-bottom: 1px solid var(--es-border);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.es-topbar-title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.es-topbar .brand {
+  min-width: 0;
+  flex: 0 0 auto;
+}
+
+/* Fix Foundry #models dropdown truncation ("[Avatar] Mon goril") at 1920px & standard desktop */
+header.topbar.es-topbar {
+  height: auto;
+  min-height: var(--es-topbar-h);
+  flex-wrap: nowrap;
+  gap: 10px;
+  padding: 6px 12px;
+}
+
+header.topbar.es-topbar .top-select {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: none;
+}
+
+header.topbar.es-topbar .top-select select#models {
+  width: auto;
+  min-width: 190px;
+  max-width: 280px;
+  flex: 0 1 auto;
+  height: 32px;
+  text-overflow: ellipsis;
+}
+
+header.topbar.es-topbar #model-title {
+  width: clamp(130px, 12vw, 240px);
+  min-width: 105px;
+  flex: 1 1 150px;
+  max-width: 260px;
+  height: 32px;
+}
+
+header.topbar.es-topbar .top-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+.es-history-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.es-history-pair button {
+  min-height: var(--es-vp-btn-h);
+  padding: 3px 7px;
+  font-size: 11px;
+}
+
+/* Shared Left Tool Rail (108px across Map Editor, Foundry, and Entity Sculptor R151 hook) */
+.es-rail {
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: #202830;
+  border: 1px solid var(--es-border);
+  border-radius: var(--es-radius);
+  padding: 5px 4px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+}
+
+/* Shared Transform Group: V Sélect. / G Déplacer / R Tourner / S Échelle */
+.es-transform-group {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  width: 100%;
+  padding: 2px 0 4px;
+  margin: 0;
+  flex-shrink: 0;
+  grid-column: 1 / -1;
+}
+
+.es-transform-group .es-transform-btn,
+.es-transform-btn {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 2px !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  min-height: 46px !important;
+  height: 46px;
+  padding: 4px 2px !important;
+  border-radius: var(--es-radius-sm) !important;
+  border: 1px solid transparent !important;
+  background: transparent !important;
+  color: #c6d0d7 !important;
+  text-align: center;
+  line-height: 1.05;
+  cursor: pointer;
+  white-space: nowrap;
+  position: relative;
+}
+
+.es-transform-btn:hover {
+  background: #2e3944 !important;
+  border-color: #4d5d6b !important;
+  color: #f3f7fa !important;
+}
+
+.es-transform-btn[aria-pressed="true"] {
+  background: var(--es-active-bg) !important;
+  border-color: var(--es-active-border) !important;
+  color: #ffffff !important;
+  box-shadow: inset 0 -2px 0 var(--es-accent);
+}
+
+.es-transform-btn .es-tool-svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+  display: block;
+}
+
+.es-transform-btn[aria-pressed="true"] .es-tool-svg {
+  stroke: #f6cfa0;
+}
+
+.es-transform-btn .es-tool-label {
+  font-size: 9px;
+  font-weight: 600;
+  color: inherit;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.1;
+}
+
+.es-transform-btn .es-tool-key {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  font: 700 8px/1 system-ui, sans-serif;
+  padding: 1px 2px;
+  border: 0;
+  opacity: 0.62;
+  pointer-events: none;
+}
+
+.es-transform-btn[aria-pressed="true"] .es-tool-key {
+  opacity: 0.9;
+  color: #f7d6a8;
+}
+
+.es-rail-divider {
+  grid-column: 1 / -1;
+  width: 82%;
+  height: 1px;
+  flex: 0 0 1px;
+  margin: 4px auto;
+  background: #44535b;
+  opacity: 0.85;
+}
+
+/* Map Editor unified 108px rail matching Foundry */
+body.es-map-editor main {
+  grid-template-columns: var(--es-rail-w) minmax(0, 1fr) var(--side-width, var(--es-side-w));
+}
+
+body.es-map-editor.inspector-hidden main {
+  grid-template-columns: var(--es-rail-w) minmax(0, 1fr);
+}
+
+body.es-map-editor #tool-rail {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  align-items: start;
+  gap: 3px;
+  padding: 5px 4px;
+}
+
+body.es-map-editor #tool-rail .rail-tool:not(.es-transform-btn) {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  height: 44px;
+  flex: none;
+  padding: 3px 1px;
+}
+
+body.es-map-editor #tool-rail .rail-tool .rail-glyph {
+  font-size: 18px;
+  line-height: 1.08;
+}
+
+body.es-map-editor #tool-rail .rail-tool .rail-caption {
+  font-size: 8.5px;
+  max-width: 100%;
+  white-space: nowrap;
+}
+
+body.es-map-editor #tool-rail .rail-divider {
+  grid-column: 1 / -1;
+  width: 82%;
+  margin: 4px auto;
+}
+
+body.es-map-editor .insert-palette {
+  left: calc(var(--es-rail-w) + 10px);
+}
+
+/* Foundry unified rail matching Map Editor */
+body.es-model-editor .layout {
+  height: calc(100dvh - var(--es-topbar-h));
+  grid-template-columns: var(--es-rail-w) minmax(0, 1fr) var(--es-side-w);
+}
+
+body.es-model-editor.preview-fullscreen .layout {
+  grid-template-columns: var(--es-rail-w) minmax(0, 1fr);
+}
+
+/* R151 hook: keep Entity Sculptor rail & grid visually aligned with Foundry & Map Editor */
+body.es-model-editor[data-workspace="sculpt"]:not([data-sculpt-panel]),
+body.es-model-editor[data-workspace="sculpt"][data-sculpt-panel="sculpt"] {
+  --es-sculpt-active: 1;
+}
+
+body.es-model-editor[data-workspace="sculpt"]:not([data-sculpt-panel]) .layout,
+body.es-model-editor[data-workspace="sculpt"][data-sculpt-panel="sculpt"] .layout {
+  grid-template-columns: var(--es-rail-w) minmax(0, 1fr) var(--es-side-w);
+}
+
+body.es-model-editor .tool-rail.sculpt-rail {
+  width: 100%;
+  padding: 5px 4px;
+}
+
+/* Shared Viewport Header Strip */
+.es-viewport-head {
+  min-height: 38px;
+  height: auto;
+  flex: 0 0 auto;
+  background: var(--es-head);
+  border-bottom: 1px solid #3d4852;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+  padding: 4px 9px;
+  flex-wrap: wrap;
+  overflow: visible;
+  position: relative;
+  z-index: 20;
+}
+
+.es-viewport-head h2,
+.es-viewport-head strong {
+  font-size: 11px;
+  font-weight: 650;
+  color: #dce7ec;
+  letter-spacing: 0.03em;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.es-viewport-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.es-viewport-controls button,
+.es-viewport-controls summary {
+  min-height: var(--es-vp-btn-h);
+  font-size: 11px;
+  padding: 3px 7px;
+  border-radius: var(--es-radius-sm);
+  background: #2b343c;
+  border: 1px solid #44505c;
+  color: #dce6ec;
+  line-height: 1.2;
+}
+
+.es-viewport-controls button:hover,
+.es-viewport-controls summary:hover {
+  background: #384550;
+  border-color: #6b7d8d;
+}
+
+.es-viewport-controls button[aria-pressed="true"] {
+  background: var(--es-active-bg);
+  border-color: var(--es-active-border);
+  color: #fff;
+}
+
+.es-viewport-head details.section-view {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  flex-shrink: 0;
+}
+
+.es-viewport-head details.section-view > summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--es-vp-btn-h);
+  white-space: nowrap;
+}
+
+.es-camera-presets {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: 4px;
+  margin-left: 2px;
+  border-left: 1px solid #3f4b56;
+}
+
+/* Shared Right Sidebar Split */
+.es-sidebar {
+  min-width: 0;
+  min-height: 0;
+  gap: 5px;
+}
+
+.es-outliner,
+.es-inspector {
+  background: var(--es-panel);
+  border: 1px solid var(--es-border);
+  border-radius: var(--es-radius);
+}
+
+/* Responsive topbar rules */
+@media (min-width: 761px) and (max-width: 1850px) {
+  header.topbar.es-topbar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    gap: 5px 10px;
+  }
+  header.topbar.es-topbar .top-select {
+    max-width: none;
+    justify-self: stretch;
+  }
+  header.topbar.es-topbar .top-select select#models {
+    min-width: 165px;
+    max-width: 260px;
+  }
+  header.topbar.es-topbar .top-actions {
+    grid-column: 1 / -1;
+    margin-left: 0;
+    flex-wrap: wrap;
+  }
+  body.es-model-editor .layout {
+    height: calc(100dvh - 88px);
+  }
+}
+
+@media (max-width: 1150px) {
+  :root {
+    --es-rail-w: 100px;
+    --es-side-w: 275px;
+  }
+}
+
+@media (max-width: 760px) {
+  :root {
+    --es-rail-w: 104px;
+  }
+  .es-transform-btn {
+    padding: 4px 1px !important;
+  }
+  .es-transform-btn .es-tool-label {
+    font-size: 8.5px;
+  }
+  header.topbar.es-topbar {
+    display: flex;
+    flex-wrap: wrap;
+    height: auto;
+  }
+  header.topbar.es-topbar .top-select {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+  }
+  header.topbar.es-topbar .top-select select#models {
+    min-width: 140px;
+    max-width: none;
+    flex: 1 1 140px;
+  }
+  header.topbar.es-topbar .top-actions {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    margin-left: 0;
+  }
+  body.es-map-editor main {
+    grid-template-columns: var(--es-rail-w) minmax(0, 1fr);
+  }
+  body.es-model-editor .layout {
+    height: auto;
+    grid-template-columns: var(--es-rail-w) minmax(0, 1fr);
+  }
+}
+
+/* --- R150: Shared View Settings Popover (⚙ Paramètres) --- */
+.es-view-settings {
+  position: relative;
+  flex-shrink: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.es-view-settings > summary.es-view-settings-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  list-style: none;
+  cursor: pointer;
+  min-height: var(--es-vp-btn-h);
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: var(--es-radius-sm);
+  background: #2c3742;
+  border: 1px solid #4c5d6d;
+  color: #e4edf3;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.es-view-settings > summary.es-view-settings-btn::-webkit-details-marker {
+  display: none;
+}
+
+.es-view-settings > summary.es-view-settings-btn:hover {
+  background: #384856;
+  border-color: #6f879c;
+}
+
+.es-view-settings[open] > summary.es-view-settings-btn {
+  background: var(--es-active-bg);
+  border-color: var(--es-accent);
+  color: #fff3df;
+}
+
+.es-view-settings-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  width: 268px;
+  max-width: min(268px, 90vw);
+  max-height: min(360px, calc(100dvh - 170px));
+  overflow-y: auto;
+  z-index: 95;
+  padding: 10px 11px;
+  background: #212932;
+  border: 1px solid var(--es-border-strong);
+  border-radius: 6px;
+  box-shadow: 0 12px 32px rgba(5, 9, 14, 0.72);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--es-text);
+  font-size: 11.5px;
+}
+
+.es-vs-heading {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--es-accent);
+  padding-bottom: 5px;
+  border-bottom: 1px solid #35414c;
+}
+
+.es-vs-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: #d6e0e7;
+  margin: 0 !important;
+  cursor: pointer;
+}
+
+.es-vs-row.es-vs-check input[type="checkbox"] {
+  width: auto !important;
+  min-height: 0 !important;
+  margin: 0;
+  flex-shrink: 0;
+  align-self: center;
+  accent-color: var(--es-accent);
+  cursor: pointer;
+}
+
+/* R151: Entity Sculptor focused sub-tabs & view settings slot */
+.es-sculpt-subtabs {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 3px;
+  margin: 6px 0 8px;
+}
+
+.es-sculpt-subtabs > button {
+  padding: 5px 3px;
+  font-size: 10px;
+  font-weight: 700;
+  border-radius: 4px;
+  border: 1px solid #35414c;
+  background: #1b222a;
+  color: #b7c6d3;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.es-sculpt-subtabs > button:hover {
+  background: #252f3a;
+  color: #e6eef5;
+}
+
+.es-sculpt-subtabs > button[aria-pressed="true"] {
+  background: #2c4352;
+  border-color: var(--es-accent, #74dadb);
+  color: #ffffff;
+}
+
+.es-sculpt-view-settings-slot {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+}
+
+.es-scale-row {
+  display: grid;
+  grid-template-columns: auto auto 1fr auto;
+  gap: 4px;
+  align-items: center;
+}
+
+.es-scale-dims {
+  font-size: 11px;
+  color: #a9c0d1;
+  font-variant-numeric: tabular-nums;
+}
+
+.es-sculpt-rail-compact {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 3px;
+}
+
+.es-vs-row.es-vs-range {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.es-vs-range-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.es-vs-value {
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #f3c892;
+  background: #161d24;
+  border: 1px solid #3c4a57;
+  border-radius: 4px;
+  padding: 1px 6px;
+  min-width: 40px;
+  text-align: center;
+}
+
+.es-vs-row.es-vs-range input[type="range"] {
+  width: 100%;
+  max-width: none;
+  height: 18px;
+  min-height: 18px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--es-accent);
+  cursor: pointer;
+}
+
+.es-vs-row.es-vs-select select {
+  width: 128px;
+  max-width: 132px;
+  min-height: 26px;
+  height: 26px;
+  padding: 2px 6px;
+  font-size: 11px;
+  background: var(--es-field);
+  border: 1px solid #495a69;
+  border-radius: 4px;
+  color: var(--es-text);
+}
+
+.es-vs-divider {
+  height: 1px;
+  background: #33404b;
+  margin: 1px 0;
+}
+
+.es-vs-reset {
+  width: 100%;
+  min-height: 26px;
+  font-size: 11px;
+  margin-top: 2px;
+  background: #2b3540;
+  border: 1px solid #4a5a68;
+  color: #cbd8e2;
+  border-radius: var(--es-radius-sm);
+}
+
+.es-vs-reset:hover {
+  background: #384654;
+  border-color: #6b8194;
+}
+
+.es-vs-synced-inline {
+  display: none !important;
+}
+
+/* R151 hook: mount slot inside viewport headers for Entity Sculptor */
+.es-sculpt-view-settings-slot {
+  display: inline-flex;
+  align-items: center;
+}
+
+
+</style>
+</head>
+<body class="es-map-editor">
+  <header class="header es-topbar">
+    <h1>Atelier des cartes <small style="font-size:11px;color:var(--muted)">Gorilla Lab R154</small></h1>
     <a href="./">Retour au jeu</a>
     <a href="./model-editor.html" id="open-model-editor" title="Ouvrir GORILLA / FOUNDRY pour créer et modifier les modèles">✎ Atelier modèles</a>
     <div class="header-actions">
@@ -647,7 +1356,10 @@
             <label class="compact">Portée<select id="magnet-distance"><option value=".04">Faible · 4 cm</option><option value=".10" selected>Moyenne · 10 cm</option><option value=".25">Forte · 25 cm</option></select></label>
             <button id="zoom-fit">Cadrer <kbd>F</kbd></button>
             <button id="view-wire" aria-pressed="false" title="Afficher ou masquer les triangles (M)">Maillage</button>
-            <button id="undo">Annuler <kbd>Ctrl Z</kbd></button>
+            <span class="es-history-pair" role="group" aria-label="Historique">
+              <button id="undo" title="Annuler · Ctrl Z">↶ Annuler <kbd>Ctrl Z</kbd></button>
+              <button id="redo" disabled title="Rétablir · Ctrl Y / Ctrl Maj Z">↷ Rétablir <kbd>Ctrl Y</kbd></button>
+            </span>
             <label class="compact">Largeur 3D<input id="view-split" type="range" min="25" max="80" value="62" style="width:88px" title="Répartir les vues"></label>
           </div>
         </div>
@@ -664,13 +1376,13 @@
       </div>
       <div class="views" id="editor-views" data-layout="split">
         <section class="panel view view-3d" aria-labelledby="preview-title">
-          <div class="view-header"><h2 id="preview-title">Vue 3D</h2><div class="actions"><details class="section-view"><summary>Coupe 3D</summary>
+          <div class="view-header es-viewport-head"><h2 id="preview-title">Vue 3D</h2><div class="actions es-viewport-controls"><details class="section-view"><summary>Coupe 3D</summary>
   <div class="section-view-fields">
     <label>Axe <select id="map-section-axis"><option value="">Aucune</option><option value="x">X · gauche / droite</option><option value="y">Y · bas / haut</option><option value="z">Z · avant / arrière</option></select></label>
     <label>Position <input type="number" step=".1" value="0" id="map-section-level" disabled></label>
     <label><input type="checkbox" id="map-section-reverse" disabled> Inverser le côté</label>
   </div>
-</details><button id="view-top">Dessus</button><button id="view-perspective">Perspective</button><button id="view-spawn">Au départ</button><button id="focus-3d" title="Afficher seulement la 3D">Agrandir</button></div></div>
+</details><span class="es-camera-presets" role="group" aria-label="Préréglages caméra"><button id="view-front" title="Vue avant">Avant</button><button id="view-side" title="Vue latérale">Côté</button><button id="view-top" title="Vue supérieure">Dessus</button><button id="view-perspective" title="Vue perspective">Perspective</button><button id="view-spawn" title="Caméra au point de départ">Au départ</button></span><button id="focus-3d" title="Afficher seulement la 3D">Agrandir</button></div></div>
           <canvas id="preview" aria-label="Vue 3D interactive" tabindex="0"></canvas>
           <div class="view-footer"><span>Clic droit + glisser · tourner<br>Molette · zoomer  ·  Clic molette + glisser · décaler</span></div>
         </section>
@@ -1225,7 +1937,7 @@
     <button data-context-action="focus">Cadrer</button>
     <button data-context-action="delete">Supprimer</button>
   </div>
-  <script defer src="./gorilla-editor-r39.js?v=R146"></script>
+  <script defer src="./gorilla-editor-r39.js?v=R154"></script>
 </body>
 </html>
 
