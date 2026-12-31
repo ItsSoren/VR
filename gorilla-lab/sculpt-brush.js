@@ -1,5 +1,38 @@
 import * as T from 'three';
 import {maxSculptVertices} from './sculpt-format.js';
+import {
+  buildSculptAdjacency,
+  updateSculptAdjacency,
+  getCachedAdjacency,
+  invalidateAdjacencyCache,
+  createSculptScratch,
+  applySculptPositionsInPlace,
+  updateTopologyBuffers,
+  flipSculptEdges,
+  simplifySculptQEM,
+  createBrushRingPreview,
+  createBrushRingGeometry,
+  updateBrushRingGeometry,
+} from './sculpt-topology.js';
+
+export {
+  buildSculptAdjacency,
+  updateSculptAdjacency,
+  getCachedAdjacency,
+  invalidateAdjacencyCache,
+  createSculptScratch,
+  applySculptPositionsInPlace,
+  updateTopologyBuffers,
+  flipSculptEdges,
+  simplifySculptQEM,
+  createBrushRingPreview,
+  createBrushRingGeometry,
+  updateBrushRingGeometry,
+};
+
+function getRing(adjacency,id){
+  return adjacency?.getNeighbors?adjacency.getNeighbors(id):adjacency?.[id];
+}
 
 export const DEFAULT_SCULPT_MAX_EXTENT=8;
 export const sculptFalloffNames=['smooth','sharp','sphere','flat','tip','linear'];
@@ -45,34 +78,21 @@ export function evaluateFalloff(t,curve='smooth'){
 }
 
 export function sculptNeighbors(geometry){
-  const indices=geometry.index.array;
-  const links=Array.from({length:geometry.attributes.position.count},()=>new Set());
-  for(let i=0;i<indices.length;i+=3){
-    for(let j=0;j<3;j++){
-      const a=indices[i+j],b=indices[i+(j+1)%3];
-      links[a].add(b);links[b].add(a);
-    }
-  }
-  return links.map(link=>Array.from(link));
+  const adj=getCachedAdjacency(geometry);
+  return adj?adj.toNeighborLists():[];
 }
 
-function replaceTopology(geometry,positions,indices){
-  // Release buffers for the old attributes before replacing the topology.
-  geometry.dispose();
-  geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));
-  geometry.deleteAttribute('normal');
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  geometry.boundingBox=null;geometry.computeBoundingSphere();
-}
-
-export function refineSculpt(geometry,centers,radius,spacing,directions){
+export function refineSculpt(geometry,centers,radius,spacing,directions,options={}){
   const pos=geometry.attributes.position,index=geometry.index.array;
-  const midpoint=new Map(),triangle=new T.Triangle(),nearest=new T.Vector3(),normal=new T.Vector3();
+  const scratch=options?.scratch??null;
+  const midpoint=scratch?scratch.midpointMap:new Map();
+  midpoint.clear();
+  const triangle=new T.Triangle(),nearest=new T.Vector3(),normal=new T.Vector3();
   const positions=Array.from(pos.array),indices=[];
-  const edgeKey=(a,b)=>Math.min(a,b)*maxSculptVertices+Math.max(a,b);
+  const radius2=radius*radius,spacing2=spacing*spacing;
+  const edgeKey=(a,b)=>a<b?a*maxSculptVertices+b:b*maxSculptVertices+a;
   function split(a,b,pa,pb){
-    if(pa.distanceToSquared(pb)<spacing*spacing||positions.length>=maxSculptVertices*3)return;
+    if(pa.distanceToSquared(pb)<spacing2||positions.length>=maxSculptVertices*3)return;
     const key=edgeKey(a,b);
     if(midpoint.has(key))return;
     midpoint.set(key,positions.length/3);
@@ -83,7 +103,7 @@ export function refineSculpt(geometry,centers,radius,spacing,directions){
     triangle.a.fromBufferAttribute(pos,a);triangle.b.fromBufferAttribute(pos,b);triangle.c.fromBufferAttribute(pos,c);
     if(directions)triangle.getNormal(normal);
     if(!centers.some((center,k)=>(!directions||normal.dot(directions[k])>.24)&&
-      triangle.closestPointToPoint(center,nearest).distanceToSquared(center)<radius*radius))continue;
+      triangle.closestPointToPoint(center,nearest).distanceToSquared(center)<radius2))continue;
     split(a,b,triangle.a,triangle.b);split(b,c,triangle.b,triangle.c);split(c,a,triangle.c,triangle.a);
   }
   if(!midpoint.size)return false;
@@ -100,7 +120,20 @@ export function refineSculpt(geometry,centers,radius,spacing,directions){
     if(count===1)indices.push(a,ab,c,ab,b,c);
     else indices.push(ab,b,bc,a,ab,c,ab,bc,c);
   }
-  replaceTopology(geometry,positions,indices);
+  const doFlip=options?.flipEdges!==false;
+  updateTopologyBuffers(geometry,positions,indices,{recomputeNormals:!doFlip,recomputeBounds:true});
+  if(doFlip){
+    flipSculptEdges(geometry,{
+      centers,
+      radius,
+      directions,
+      seamEpsilon:options?.seamEpsilon??0,
+      maxFlips:options?.maxFlips??128,
+      passes:1,
+      recomputeNormals:false,
+    });
+    geometry.computeVertexNormals();
+  }
   return true;
 }
 
@@ -129,7 +162,7 @@ export function sculptInfluence(pos,adjacency,center,radius,seeds,options={}){
     const maskFactor=mask?1-clamp01(mask[id]??0):1;
     const weight=baseWeight*maskFactor;
     if(weight>0)weights.push([id,weight]);
-    const ring=adjacency[id];
+    const ring=getRing(adjacency,id);
     if(ring)for(let j=0;j<ring.length;j++){
       const next=ring[j];
       if(!seen[next])queue.push(next);
@@ -236,7 +269,7 @@ export function taubinSmooth(pos,adjacency,weights,options={}){
 
   const runPass=(src,dst,factor)=>{
     for(let i=0;i<count;i++){
-      const [id]=weights[i],ring=adjacency[id],li=i*3;
+      const [id]=weights[i],ring=getRing(adjacency,id),li=i*3;
       const sx=src[li],sy=src[li+1],sz=src[li+2];
       const w=effW[i];
       if(!ring?.length||w===0){
@@ -307,7 +340,7 @@ export function shapeSculpt(pos,original,normals,adjacency,weights,center,tool,t
       return;
     }
     for(let i=0;i<weights.length;i++){
-      const [id,rawW]=weights[i],ring=adjacency[id],at=id*3;
+      const [id,rawW]=weights[i],ring=getRing(adjacency,id),at=id*3;
       const weight=mask?rawW*(1-clamp01(mask[id]??0)):rawW;
       point.fromArray(original,at);
       if(ring?.length&&weight>0){
@@ -536,7 +569,7 @@ export function createSculptDeltaHistory({maxSteps=40}={}){
       if(!isGeometry)throw new Error('Topology undo/redo requires a BufferGeometry target');
       const nextPos=direction==='undo'?entry.beforePositions:entry.afterPositions;
       const nextIdx=direction==='undo'?entry.beforeIndices:entry.afterIndices;
-      replaceTopology(target,new Float32Array(nextPos),new nextIdx.constructor(nextIdx));
+      updateTopologyBuffers(target,new Float32Array(nextPos),new nextIdx.constructor(nextIdx));
       return {kind:'topology',count:nextPos.length/3,label:entry.label};
     }
     const values=direction==='undo'?entry.before:entry.after;
@@ -642,70 +675,6 @@ export function createSculptDeltaHistory({maxSteps=40}={}){
   };
 }
 
-export function simplifySculpt(geometry,centers,radius,spacing,{directions,aggression=0}={}){
-  const position=geometry.attributes.position,index=geometry.index.array,count=position.count;
-  const neighbors=sculptNeighbors(geometry);
-  const points=Array.from({length:count},(_,i)=>new T.Vector3().fromBufferAttribute(position,i));
-  const radius2=radius*radius;
-  const normals=geometry.attributes.normal,normalAt=new T.Vector3();
-  const inside=(id,k)=>centers[k].distanceToSquared(points[id])<radius2&&
-    (!directions||normalAt.fromBufferAttribute(normals,id).dot(directions[k])>.24);
-  const region=points.map((_,id)=>centers.some((_,k)=>inside(id,k)));
-  if(!region.some(Boolean))return false;
-  const incident=Array.from({length:count},()=>[]);
-  const faces=[];
-  for(let i=0;i<index.length;i+=3){
-    const ids=[index[i],index[i+1],index[i+2]];
-    const normal=ids.some(id=>region[id])?T.Triangle.getNormal(...ids.map(id=>points[id]),new T.Vector3()):null;
-    const face={ids,normal};
-    for(const id of ids)incident[id].push(face);
-    faces.push(face);
-  }
-  const sharp=incident.map((ring,id)=>region[id]&&ring.some((face,i)=>
-    ring.slice(i+1).some(other=>face.normal.dot(other.normal)<(.82-aggression*.16))));
-  const maxLength2=spacing*spacing,candidates=[];
-  for(let a=0;a<count;a++){
-    if(!region[a]||sharp[a])continue;
-    for(const b of neighbors[a]){
-      if(b<=a||!region[b]||sharp[b]||!centers.some((_,k)=>inside(a,k)&&inside(b,k)))continue;
-      const length2=points[a].distanceToSquared(points[b]);
-      if(length2<maxLength2)candidates.push({a,b,length2});
-    }
-  }
-  candidates.sort((a,b)=>a.length2-b.length2);
-  const locked=new Set(),removed=new Map();
-  const midpoint=new T.Vector3(),normal=new T.Vector3();
-  for(const {a,b} of candidates){
-    if(locked.has(a)||locked.has(b))continue;
-    const common=neighbors[a].filter(id=>neighbors[b].includes(id));
-    if(common.length!==2)continue;
-    const disappearing=incident[a].filter(face=>face.ids.includes(b));
-    if(disappearing.length!==2)continue;
-    const facesA=incident[a].filter(face=>!face.ids.includes(b));
-    const facesB=incident[b].filter(face=>!face.ids.includes(a));
-    if(facesA.some(face=>common.every(id=>face.ids.includes(id)))&&facesB.some(face=>common.every(id=>face.ids.includes(id))))continue;
-    midpoint.copy(points[a]).lerp(points[b],.5);
-    if([...facesA,...facesB].some(face=>{
-      const vertices=face.ids.map(id=>id===a||id===b?midpoint:points[id]);
-      return T.Triangle.getNormal(...vertices,normal).dot(face.normal)<(.85-aggression*.12);
-    }))continue;
-    points[a].copy(midpoint);
-    removed.set(b,a);
-    locked.add(a);locked.add(b);
-    for(const id of [...neighbors[a],...neighbors[b]])locked.add(id);
-    if(removed.size>=64)break;
-  }
-  if(!removed.size)return false;
-  const positions=[],indices=[],renumber=new Int32Array(count);
-  for(let id=0;id<count;id++){
-    if(removed.has(id))continue;
-    renumber[id]=positions.length/3;
-    positions.push(...points[id]);
-  }
-  for(const {ids} of faces){
-    const [a,b,c]=ids.map(id=>renumber[removed.get(id)??id]);
-    if(a!==b&&b!==c&&c!==a)indices.push(a,b,c);
-  }
-  replaceTopology(geometry,positions,indices);
-  return true;
+export function simplifySculpt(geometry,centers,radius,spacing,options={}){
+  return simplifySculptQEM(geometry,centers,radius,spacing,options);
 }
