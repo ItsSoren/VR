@@ -15,7 +15,7 @@ import {readSculpts,normalizeSculpt,sculptStorage,sculptJoints,sculptStates,scul
 import {sculptNeighbors,refineSculpt,simplifySculpt,sculptInfluence,shapeSculpt} from './sculpt-brush.js';
 import {sculptGeometry,sculptVertices,sculptRig,materializeSculpt,applySculptPose} from './sculpt-rig.js';
 
-export function openEntitySculptor({canvas,renderer,onClose}){
+export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   const models=readSculpts(localStorage);
   const params=new URLSearchParams(location.search);
   const requested=params.get('entity');
@@ -42,12 +42,15 @@ export function openEntitySculptor({canvas,renderer,onClose}){
     `<button class="rail-btn" data-brush="${key}" title="${title} (${letter})"><span>${letter}</span><span>${label}</span></button>`).join(''));
   rail.setAttribute('aria-label','Brosses de sculpture');
   const inspector=make('aside','side sculpt-inspector',`
-        <h2>Entité</h2>
+        <h2>Entit&eacute;s &amp; Avatars</h2>
         <div class="sculpt-tabs" aria-label="Mode de travail">
           <button data-ui="sculpt-tab">Sculpture</button>
           <button data-ui="motion-tab">Squelette</button>
           <button data-ui="animation-tab">Animations</button>
           <button data-ui="textures-tab">Textures</button>
+        </div>
+        <div class="entity-actions">
+          <button data-ui="open-avatar" type="button" title="Basculer vers l’éditeur d’avatar joueur et de son rig articulé">Avatar joueur / Rig</button>
         </div>
         <details><summary>Importer ou exporter une entité</summary>
           <label>Ouvrir un fichier .gorilla-entity.json <input data-ui="entity-import" type="file" accept=".json,application/json"></label>
@@ -737,6 +740,8 @@ export function openEntitySculptor({canvas,renderer,onClose}){
   const showMode=mode=>{$('mode').value=mode;updateMode();};
   $('sculpt-tab').onclick=()=>showMode('sculpt');
   $('motion-tab').onclick=()=>showMode('motion');
+  const avatarBtn=$('open-avatar');
+  if(avatarBtn)avatarBtn.onclick=()=>{if(onOpenAvatar)onOpenAvatar();};
   $('animation-tab').onclick=()=>showMode('animation');
   $('textures-tab').onclick=()=>showMode('textures');
   for(const key of ['paint-hardness','paint-opacity'])$(key).oninput=()=>{

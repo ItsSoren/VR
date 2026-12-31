@@ -1823,8 +1823,14 @@ $('entity-sculptor').onclick=()=>{
   try{
     sculptWorkspace=openEntitySculptor({canvas,renderer,onClose(){
       sculptWorkspace=null;orbit.enabled=true;gizmo.enabled=true;
-      $('entity-sculptor').textContent='Atelier des entités';
+      $('entity-sculptor').textContent='Entités & Avatars';
       refreshModel();
+    },onOpenAvatar(){
+      if(sculptWorkspace)sculptWorkspace.close();
+      const avatar=pack.models.find(model=>model.kind==='avatar');
+      if(avatar){modelId=avatar.id;partIndex=0;multi.clear();refreshModel();}
+      setPanel('avatar');
+      status('Avatar joueur / Rig prêt — clique sur « Entités & Avatars » pour revenir sculpter.');
     }});
     $('entity-sculptor').textContent='Retour aux modèles';
   }catch(error){orbit.enabled=true;gizmo.enabled=true;status(error.message,true);}
@@ -2065,6 +2071,8 @@ function assignAvatarSelection(key){
   markDirty();updateModelLists();updateAvatarInspector();updateAvatarPreview();
 }
 $('avatar-new').onclick=()=>createAvatar();
+const avatarOpenSculpt=$('avatar-open-sculpt');
+if(avatarOpenSculpt)avatarOpenSculpt.onclick=()=>$('entity-sculptor').click();
 $('avatar-copy').onclick=()=>{const model=currentModel();if(model?.parts.length&&model.kind!=='avatar')createAvatar(model);};
 $('avatar-assignment').onchange=event=>assignAvatarSelection(event.target.value);
 $('avatar-joint').onchange=event=>selectAvatarJoint(event.target.value);
@@ -2385,7 +2393,11 @@ if(fromCards&&editorParams.get('instance')==='1'){
   }catch(error){status(error.message,true);}
 }else if(requestedAsset)contextModel=importBuiltinAsset(requestedAsset,true)?.id;
 refreshModel();
-if(editorParams.get('tab')==='avatar')setPanel('avatar');
+if(editorParams.get('tab')==='avatar'||editorParams.get('avatar')==='1'){
+  const avatar=pack.models.find(model=>model.kind==='avatar');
+  if(avatar){modelId=avatar.id;partIndex=0;multi.clear();refreshModel();}
+  setPanel('avatar');
+}
 if(dirty)status('Brouillon récupéré automatiquement');
 
 if(editorParams.get('sculpt')==='1')$('entity-sculptor').click();

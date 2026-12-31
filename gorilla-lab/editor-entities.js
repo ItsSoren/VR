@@ -60,10 +60,12 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
     const saving=save();refresh();render();return saving;
   }
   const source=make('select'),sourceLabel=make('label','Corps sculpté ');
-  const sculptLink=make('a','Ouvrir l’atelier des entités');
+  const sculptLink=make('a','Atelier Entités & Avatars');
   const sculptParams=new URLSearchParams({sculpt:'1'});
   if(new URLSearchParams(location.search).get('exercise')==='entites')sculptParams.set('exercise','entites');
   sculptLink.href='./model-editor.html?'+sculptParams;sculptLink.target='_blank';sculptLink.rel='noopener';
+  const avatarLink=make('a','Avatar joueur / Rig');
+  avatarLink.href='./model-editor.html?avatar=1';avatarLink.target='_blank';avatarLink.rel='noopener';
     const editSculpt=button('Modifier le corps et le squelette',async()=>{
     const d=current();
     if(!d)return;
@@ -93,7 +95,7 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
     const model=readSculpts(localStorage).find(item=>item.id===current()?.sculptId);
     if(model)commit(()=>{current().sculpt=model.sculpt;});
   });
-  sourceLabel.append(source);form.append(sourceLabel,sculptLink,editSculpt,updateSculpt);
+  sourceLabel.append(source);form.append(sourceLabel,sculptLink,avatarLink,editSculpt,updateSculpt);
   source.onchange=()=>{
     const model=library.find(item=>item.id===source.value);
     commit(()=>{
