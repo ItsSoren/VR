@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#191d23">
-<title>GORILLA / FOUNDRY · Atelier de modèles R136.1</title>
+<title>GORILLA / FOUNDRY · Atelier de modèles R137</title>
 <style>
 :root{color-scheme:dark;--ink:#e4e8eb;--soft:#a4adb5;--muted:#798790;--line:#39424a;
 --panel:#232a30;--panel-2:#1d252c;--bg:#151b20;--accent:#edac67;--blue:#77c7cc;
@@ -286,9 +286,18 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
 .direct-tools button[aria-pressed=true] b{color:#f0bd82}
 .direct-primary{background:#9d703c;border-color:#e9b16d;color:#fff;font-weight:700}
 .direct-settings label{display:flex;align-items:center;gap:4px;font-size:10px}
+.direct-settings button{min-height:24px;padding:2px 6px;font-size:10.5px}
 .direct-settings input,.direct-settings select{width:auto;max-width:130px;min-height:25px;padding:3px 6px}
 .direct-settings output{margin-left:auto;color:#a4b7be;font-variant-numeric:tabular-nums}
 .direct-hint{font-size:11px;color:#c5dce0;min-height:16px}.direct-hint[data-error=true]{color:#ffb6a4}
+.direct-cursor-hud{position:fixed;z-index:95;pointer-events:none;padding:2px 6px;border-radius:4px;background:rgba(16,22,28,.92);border:1px solid #4d6370;color:#eef4f8;font:600 10.5px/1.3 system-ui,sans-serif;white-space:nowrap}
+.foundry-palette{position:fixed;inset:0;z-index:130;background:rgba(10,14,18,.58);display:flex;align-items:flex-start;justify-content:center;padding-top:12vh}
+.foundry-palette[hidden]{display:none}
+.foundry-palette-card{width:min(420px,92vw);background:#1f252d;border:1px solid #596876;border-radius:8px;box-shadow:0 20px 56px rgba(0,0,0,.6);overflow:hidden}
+.foundry-palette-card input{width:100%;box-sizing:border-box;border:0;border-bottom:1px solid #3c4854;background:#262e37;color:#f1f5f9;padding:10px 12px;font-size:13px;outline:none}
+.foundry-palette-list{max-height:260px;overflow-y:auto;display:grid}
+.foundry-palette-list button{text-align:left;border:0;border-bottom:1px solid #2b333d;border-radius:0;background:transparent;color:#d9e2ec;padding:8px 12px;font-size:12px;cursor:pointer;display:flex;justify-content:space-between}
+.foundry-palette-list button:hover,.foundry-palette-list button:focus{background:#344352;color:#ffd099}
 @media(max-width:750px){.direct-workspace{padding:6px;bottom:4px;left:4px;right:4px}.direct-tools button{min-height:30px;padding:2px 5px}.direct-tools kbd{display:none}.direct-head small{display:none}}
 </style>
 </head>
@@ -536,6 +545,10 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
                 <label>Projection<select id="part-projection">
                   <option value="native">UV de la forme</option><option value="metric">Par face, en mètres</option>
                 </select></label>
+                <div class="inline-actions" style="margin:4px 0">
+                  <button type="button" id="part-uv-metric" title="Projection métrique 1 motif = 1 mètre">UV 1 m</button>
+                  <button type="button" id="part-uv-fit" title="Réinitialiser et ajuster 1× à la pièce">Ajuster 1×</button>
+                </div>
                 <div class="axes">
                   <label>Répétition <input id="part-repeat" type="number" min=".01" max="100" step=".1" value="1"></label>
                   <label>Angle (°) <input id="part-angle" type="number" min="-360" max="360" step="5" value="0"></label>
@@ -769,6 +782,6 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
   <button data-action="mirror">⥊ Miroir X</button><button data-action="ground">⤓ Poser sur la grille</button>
   <button data-action="focus">⊡ Cadrer</button><button data-action="delete">✕ Supprimer</button>
 </div>
-<script defer src="./gorilla-model-editor-r39.js?v=R136.1"></script>
+<script defer src="./gorilla-model-editor-r39.js?v=R137"></script>
 </body>
 </html>
