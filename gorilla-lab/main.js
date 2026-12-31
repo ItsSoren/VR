@@ -2894,7 +2894,13 @@ function runGameFrame(time,frame){
     for(const h of hands)h.mesh.visible=false;
   }else character(frame,space,pose,dt,inputDt,strokeDt);
   const spectating=!inVR&&spectator.role==='pc';
-  mapAudio.setAssets(maps.soundAssets);
+  const mapAssets=maps.soundAssets??[];
+  const entSounds=activeEntityDefinitions?.flatMap(d=>d.sculpt?.embeddedSounds??[])??[];
+  if(!entSounds.length)mapAudio.setAssets(mapAssets);
+  else{
+    const mergedKey=mapAssets.length+':'+entSounds.map(s=>s.id).join(',');
+    if(mergedKey!==mapAudio._entKey){mapAudio._entKey=mergedKey;mapAudio.setAssets([...mapAssets,...entSounds]);}
+  }
   mapAudio.setZones(maps.soundZones);
   if(spectating)camera.getWorldPosition(lightView);
   camera.getWorldDirection(lightGaze);

@@ -1,6 +1,6 @@
 import {normalizeSculptReactions} from './sculpt-reactions.js';
 import {normalizeSculptContacts} from './sculpt-contacts.js';
-import {isSoundClip} from './map-audio-format.js';
+import {isSoundClip,normalizeSoundAssets} from './map-audio-format.js';
 import {minKeyGap,maxKeyGap} from './sculpt-timeline.js';
 
 import {sculptStates,sculptGroups,maxSculptVariants} from './sculpt-motion.js';
@@ -182,8 +182,13 @@ export function normalizeSculpt(raw){
     const value=raw.clipOptions?.[i],option={};
     if(typeof value?.loop==='boolean')option.loop=value.loop;
     if(Number.isFinite(value?.duration))option.duration=bounded(value.duration,minKeyGap,maxKeyGap);
+    if(typeof value?.sound==='string'&&isSoundClip(value.sound)){
+      option.sound=value.sound;
+      if(Number.isFinite(value.soundVolume))option.soundVolume=bounded(value.soundVolume,0,1,.85);
+    }
     if(Object.keys(option).length)clipOptions[i]=option;
   }
+  const embeddedSounds=normalizeSoundAssets(raw.embeddedSounds).slice(0,6);
   for(let i=0;i<sculptGroups.length;i++){
     const value=raw.motionGroups?.[i];
     if(value?.shuffle===true||Number.isFinite(value?.repeats))motionGroups[i]={
@@ -201,6 +206,7 @@ export function normalizeSculpt(raw){
     ...(usage!=='entity'?{usage}:{}),
     ...(avatarMeta?{avatarMeta}:{}),
     ...(Object.keys(audioSlots).length?{audioSlots}:{}),
+    ...(embeddedSounds.length?{embeddedSounds}:{}),
     ...(subparts.length?{subparts}:{}),
     ...(Object.keys(namedVariants).length?{namedVariants}:{}),
     ...(Object.keys(textures).length?{textures}:{}),

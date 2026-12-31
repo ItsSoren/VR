@@ -5,7 +5,10 @@ import {sculptThicknessGuard} from './sculpt-thickness.js';
 import {mergeGeometries,mergeVertices} from 'three/addons/utils/BufferGeometryUtils.js';
 import {sculptBrushAxes} from './sculpt-surface-paint.js';
 import {clipDuration,keyTimes,sampleSculptClip,moveSculptKey,insertSculptKey,resizeSculptClip,fitSculptPreset,removeSculptKey,minKeyGap,maxKeyGap} from './sculpt-timeline.js';
-import {larryBuffer} from './larry-audio.js';
+import {larryBuffer,larryClips} from './larry-audio.js';
+import {openAudioStudio} from './audio-studio.js';
+import {synthesizeMapSound} from './map-audio-clips.js';
+import {ambientSounds,normalizeSoundAssets,surfaceSounds} from './map-audio-format.js';
 import * as T from 'three';
 import {openTextureStudio} from './texture-studio.js';
 import {defaultSculptClips,sculptFrames,sculptGroup,sculptLoop,sculptGroups,sculptGroupSlots,sculptSlotName,maxSculptVariants} from './sculpt-motion.js';
@@ -256,6 +259,15 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
           </section><section data-ui="animation">
           <label>Animation <select data-ui="clip"></select></label>
           <button data-ui="default-motion">Charger le préréglage choisi</button>
+          <fieldset style="margin:6px 0;padding:7px;border:1px solid #486270;border-radius:5px;display:grid;gap:5px">
+            <legend>Son de cette animation</legend>
+            <label>Clip joué à « Lire » / en jeu <select data-ui="clip-sound"></select></label>
+            <label>Volume <input data-ui="clip-sound-volume" type="range" min="0" max="1" step=".05" value=".85"></label>
+            <div class="entity-actions">
+              <button type="button" data-ui="clip-sound-studio">🎙 Studio audio</button>
+              <button type="button" data-ui="clip-sound-test">▶ Tester le son</button>
+            </div>
+          </fieldset>
           <label>Nom de la variante <input data-ui="variant-name" maxlength="40"></label>
           <div class="entity-actions"><button data-ui="variant-add">Ajouter une variante</button>
           <button data-ui="variant-rename" hidden>Renommer</button><button data-ui="variant-remove" hidden>Retirer la variante</button></div>
@@ -777,7 +789,79 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
       ...models.filter(model=>model.id!==id).map(model=>option('model:'+model.id,model.name)));
     if(Array.from(part.options).some(option=>option.value===prior))part.value=prior;
   }
+  let clipAudioCtx=null,clipAudioSource=null,lastLoopCycle=-1;
+  function stopClipSound(){
+    if(clipAudioSource){try{clipAudioSource.stop();}catch{}clipAudioSource=null;}
+  }
+  async function playClipSound(slot=clipIndex()){
+    const opts=data?.clipOptions?.[slot];
+    const clipId=opts?.sound;
+    if(!clipId)return;
+    stopClipSound();
+    try{
+      const Ctx=globalThis.AudioContext??globalThis.webkitAudioContext;
+      clipAudioCtx??=new Ctx();
+      await clipAudioCtx.resume();
+      const embedded=(data?.embeddedSounds??[]).find(a=>a.id===clipId);
+      let buf=null;
+      if(embedded){
+        const b64=embedded.data.slice(embedded.data.indexOf(',')+1);
+        const bytes=Uint8Array.from(atob(b64),c=>c.charCodeAt(0));
+        buf=await clipAudioCtx.decodeAudioData(bytes.buffer);
+      }else{
+        const list=synthesizeMapSound(clipAudioCtx,clipId);
+        buf=list?.[0]??null;
+      }
+      if(!buf)return;
+      const src=clipAudioCtx.createBufferSource(),gain=clipAudioCtx.createGain();
+      src.buffer=buf;
+      gain.gain.value=opts?.soundVolume??.85;
+      src.connect(gain).connect(clipAudioCtx.destination);
+      src.onended=()=>{if(clipAudioSource===src)clipAudioSource=null;src.disconnect();gain.disconnect();};
+      src.start();clipAudioSource=src;
+    }catch{status('Impossible de lire ce son.');}
+  }
+  function syncClipSoundUI(){
+    const sel=$('clip-sound'),vol=$('clip-sound-volume');
+    if(!sel||!vol)return;
+    const opts=data?.clipOptions?.[clipIndex()]??{};
+    const embedded=data?.embeddedSounds??[];
+    const items=[
+      ['','(Aucun son)'],
+      ...embedded.map(a=>[a.id,'🎙 '+a.name]),
+      ...Object.keys(larryClips).map(id=>[id,'Entité · '+id.replace('larry-','')]),
+      ...Object.entries(surfaceSounds).map(([id,label])=>[id,label]),
+      ...Object.entries(ambientSounds).map(([id,label])=>[id,label]),
+    ];
+    sel.replaceChildren(...items.map(([id,label])=>option(id,label)));
+    sel.value=opts.sound??'';
+    vol.value=String(opts.soundVolume??.85);
+  }
+  if($('clip-sound'))$('clip-sound').onchange=()=>{
+    const slot=clipIndex(),val=$('clip-sound').value;
+    if(!val){if(data.clipOptions?.[slot]){delete data.clipOptions[slot].sound;delete data.clipOptions[slot].soundVolume;}}
+    else{const o=((data.clipOptions??={})[slot]??={});o.sound=val;o.soundVolume=Number($('clip-sound-volume').value);}
+    edit();
+  };
+  if($('clip-sound-volume'))$('clip-sound-volume').oninput=()=>{
+    const slot=clipIndex();
+    if(data.clipOptions?.[slot]?.sound){data.clipOptions[slot].soundVolume=Number($('clip-sound-volume').value);edit();}
+  };
+  if($('clip-sound-test'))$('clip-sound-test').onclick=()=>void playClipSound(clipIndex());
+  if($('clip-sound-studio'))$('clip-sound-studio').onclick=()=>{
+    openAudioStudio({onSave:({name,dataUrl})=>{
+      const asset={id:`audio-${crypto.randomUUID()}`,name,data:dataUrl};
+      const next=normalizeSoundAssets([...(data.embeddedSounds??[]),asset]).slice(0,6);
+      if(!next.some(a=>a.id===asset.id)){status('Limite atteinte (6 sons max par entité) ou taille > 450 ko.');return;}
+      data.embeddedSounds=next;
+      const o=((data.clipOptions??={})[clipIndex()]??={});
+      o.sound=asset.id;o.soundVolume=Number($('clip-sound-volume')?.value??.85);
+      syncClipSoundUI();edit();
+      status(`Son « ${name} » attaché à cette animation — clique sur « Lire » !`);
+    }});
+  };
   function stop(){
+    stopClipSound();lastLoopCycle=-1;
     started=null;$('play').textContent='Lire';
     if(rig)applySculptPose(rig,pose,$('mode').value==='animation'?offsets:undefined);
     requestRender();
@@ -791,6 +875,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   function syncClipChoices(slot){
     $('clip').replaceChildren(...selectableSlots().map(id=>option(id,sculptSlotName(data,id))));
     $('clip').value=String(slot);
+    syncClipSoundUI();
     if($('clip').value==='')$('clip').value='0';
     const variant=data.namedVariants?.[clipIndex()];
     $('variant-name').value=variant?.name??'';
@@ -1584,7 +1669,10 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     if(started!==null){seek(playTime);return;}
     if(!clip().length)status('Aperçu de l’animation de base.');
     if(playTime>=clipDuration(previewFrames()))playTime=0;
-    started=performance.now()-playTime*1000;$('play').textContent='Pause';requestRender();
+    lastLoopCycle=0;
+    started=performance.now()-playTime*1000;$('play').textContent='Pause';
+    void playClipSound(clipIndex());
+    requestRender();
   };
   const buffer=()=>mesh.geometry.attributes.position;
   const snapshot=()=>({base:data.base,vertices:sculptVertices(mesh.geometry),
@@ -2120,7 +2208,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   listen(canvas,'pointerleave',()=>{cancelEstimate(false);cursor(null);});
   function close(){
     if(!canLeave())return;
-    cancelEstimate(false);stopReactionPreview();void audition?.close();
+    cancelEstimate(false);stopReactionPreview();stopClipSound();if(clipAudioCtx?.close)void clipAudioCtx.close().catch(()=>{});void audition?.close();
     light.shadow.map?.dispose();renderer.shadowMap.enabled=previousShadows;
     events.abort();observer.disconnect();cancelAnimationFrame(raf);controls.dispose();subGizmo.detach();subGizmoHelper.removeFromParent();subGizmo.dispose();for(const t of subTexCache.values())t.dispose();subTexCache.clear();rig?.dispose();
     ghostRig?.dispose();ghostMaterial.dispose();clearSculptPreview();clearSubPreview();
@@ -2204,6 +2292,10 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
         const frames=previewFrames(),duration=clipDuration(frames),elapsed=(now-started)/1000;
         const loop=looping();
         playTime=loop?elapsed%duration:Math.min(elapsed,duration);
+        if(loop){
+          const cycle=Math.floor(elapsed/Math.max(.05,duration));
+          if(cycle!==lastLoopCycle){lastLoopCycle=cycle;void playClipSound(clipIndex());}
+        }
         const sampled=sampleSculptClip(frames,playTime,loop);
         if(sampled)applySculptPose(rig,sampled,sampleSculptClip(frames,playTime,loop,'offsets'));
         updatePlayhead();

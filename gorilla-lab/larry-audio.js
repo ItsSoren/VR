@@ -53,13 +53,17 @@ export function createLarryAudio(audio){
         if(!def)continue;
         const slots=slotsFor(def);
         const isLarry=def.look==='larry';
-        if(!isLarry&&!slots.idle&&!slots.alert&&!slots.step)continue;
+        const clipOpt=def.sculpt?.clipOptions?.[pose.state];
+        const stateSound=clipOpt?.sound;
+        if(!isLarry&&!slots.idle&&!slots.alert&&!slots.step&&!stateSound)continue;
         let state=voices.get(pose.id);
-        if(!state){state={x:pose.x,z:pose.z,travel:0,nextBreath:time+900,state:0};voices.set(pose.id,state);}
+        if(!state){state={x:pose.x,z:pose.z,travel:0,nextBreath:time+900,state:-1};voices.set(pose.id,state);}
         const moved=Math.hypot(pose.x-state.x,pose.z-state.z);
         state.x=pose.x;state.z=pose.z;
         if(moved<1)state.travel+=moved;
-        if(pose.state===1&&state.state!==1){
+        if(pose.state!==state.state&&stateSound){
+          audio.playSurface(profile(stateSound,clipOpt.soundVolume??.85,24),pose);
+        }else if(pose.state===1&&state.state!==1){
           if(slots.alert)audio.playSurface(profile(slots.alert,.78,24),pose);
           else if(isLarry)audio.playSurface(hunt,pose);
         }
