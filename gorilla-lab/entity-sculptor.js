@@ -88,6 +88,19 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
           <label data-ui="strength-label">Intensit&eacute; <input data-ui="strength" type="range" min=".15" max="1" step=".05" value=".65"></label>
           <label><input data-ui="mirror" type="checkbox" checked> Sym&eacute;trie gauche / droite</label>
           <label><input data-ui="adaptive" type="checkbox" checked> Ajouter des polygones sous la brosse</label>
+          <fieldset style="margin:6px 0;padding:7px;border:1px solid #486270;border-radius:5px">
+            <legend>Kit Monstre (1 clic)</legend>
+            <div class="entity-actions">
+              <button type="button" data-ui="kit-head">+ Tête</button>
+              <button type="button" data-ui="kit-arms">+ Bras ×2</button>
+              <button type="button" data-ui="kit-horns">+ Cornes ×2</button>
+              <button type="button" data-ui="kit-eyes">+ Yeux ×2</button>
+              <button type="button" data-ui="kit-jaw">+ Mâchoire</button>
+              <button type="button" data-ui="kit-spikes">+ Épines</button>
+              <button type="button" data-ui="kit-tail">+ Queue</button>
+            </div>
+            <p class="hint" style="margin:4px 0 0;font-size:10.5px;color:#9eb5c4">[ / ] rayon · Shift+clic lisser · 1/3/7 vues · F cadrer · Ctrl+Z/Y</p>
+          </fieldset>
           <details>
             <summary>Ajouter des membres ou assembler deux maillages</summary>
             <label>Pièce <select data-ui="mesh-part"></select></label>
@@ -1342,6 +1355,52 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     if(data.skinTexture==='larry')applyLarryTexture(mesh);
     changed();status('Pièce assemblée. Les sommets coïncidents ont été soudés.');
   };
+  function mergeKitSpecs(specs,label){
+    if(stroke||!mesh.visible)return;
+    const base=mesh.geometry.clone();
+    const cleanAttr=g=>{for(const a of Object.keys(g.attributes))if(a!=='position')g.deleteAttribute(a);return g;};
+    cleanAttr(base);
+    const pieces=[base];
+    const pushPart=(geo,pos=[0,0,0],rot=[0,0,0],mirror=false)=>{
+      let g=geo.index?geo:mergeVertices(geo,1e-5);
+      if(g!==geo)geo.dispose();
+      cleanAttr(g);
+      if(rot[0])g.rotateX(rot[0]);if(rot[1])g.rotateY(rot[1]);if(rot[2])g.rotateZ(rot[2]);
+      g.translate(pos[0],pos[1],pos[2]);
+      pieces.push(g);
+      if(mirror&&Math.abs(pos[0])>.001){
+        const m=g.clone().scale(-1,1,1);
+        const idx=m.index.array;
+        for(let i=0;i<idx.length;i+=3)[idx[i],idx[i+1]]=[idx[i+1],idx[i]];
+        pieces.push(m);
+      }
+    };
+    for(const spec of specs)pushPart(spec.geo(),spec.pos,spec.rot,spec.mirror);
+    const merged=mergeGeometries(pieces);
+    for(const g of pieces)g.dispose();
+    if(!merged)return;
+    const welded=mergeVertices(merged,.001);merged.dispose();
+    if(welded.attributes.position.count>maxSculptVertices||welded.index.count>maxSculptVertices*7){
+      welded.dispose();status('Maillage trop dense. Simplifie un peu avant d’ajouter cette pièce.');return;
+    }
+    undo.push(snapshot());if(undo.length>35)undo.shift();redo.length=0;
+    mesh.geometry.dispose();mesh.geometry=welded;
+    adaptiveMesh=true;adjacency=sculptNeighbors(welded);updateCount();
+    if(data.skinTexture==='larry')applyLarryTexture(mesh);
+    changed();status(label+' ajouté — sculpte ou lisse avec Shift.');
+  }
+  const bindKit=(key,fn)=>{const el=$(key);if(el)el.onclick=fn;};
+  bindKit('kit-head',()=>mergeKitSpecs([{geo:()=>new T.IcosahedronGeometry(.28,2),pos:[0,1.42,.02]}],'Tête'));
+  bindKit('kit-arms',()=>mergeKitSpecs([{geo:()=>new T.CapsuleGeometry(.11,.55,4,8),pos:[.52,.88,0],rot:[0,0,-.32],mirror:true}],'Paire de bras'));
+  bindKit('kit-horns',()=>mergeKitSpecs([{geo:()=>new T.ConeGeometry(.085,.34,8),pos:[.18,1.58,.03],rot:[.22,0,-.35],mirror:true}],'Paire de cornes'));
+  bindKit('kit-eyes',()=>mergeKitSpecs([{geo:()=>new T.IcosahedronGeometry(.065,1),pos:[.11,1.46,-.24],mirror:true}],'Paire d’yeux'));
+  bindKit('kit-jaw',()=>mergeKitSpecs([{geo:()=>new T.BoxGeometry(.32,.14,.28,2,1,2),pos:[0,1.22,-.18]}],'Mâchoire'));
+  bindKit('kit-spikes',()=>mergeKitSpecs([
+    {geo:()=>new T.ConeGeometry(.075,.28,6),pos:[0,1.18,.32],rot:[.68,0,0]},
+    {geo:()=>new T.ConeGeometry(.08,.32,6),pos:[0,.92,.36],rot:[.88,0,0]},
+    {geo:()=>new T.ConeGeometry(.065,.24,6),pos:[0,.66,.32],rot:[1.05,0,0]},
+  ],'Épines dorsales'));
+  bindKit('kit-tail',()=>mergeKitSpecs([{geo:()=>new T.ConeGeometry(.12,.85,8),pos:[0,.42,.52],rot:[1.25,0,0]}],'Queue'));
   const brushNormal=new T.Vector3(),ringNormal=new T.Vector3(0,0,1),cameraPoint=new T.Vector3();
   const brushU=new T.Vector3(),brushV=new T.Vector3(),brushFrame=new T.Matrix4();
   function radiusAt(point){
@@ -1796,6 +1855,27 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
       event.preventDefault();$(event.shiftKey||key==='y'?'redo':'undo').click();return;
     }
     if(modifier||!mesh.visible)return;
+    // Quick brush radius adjustment ([ / ] or - / =).
+    if(key==='['||key==='-'){
+      event.preventDefault();const r=$('radius');r.value=String(Math.max(8,Number(r.value)-8));
+      status('Rayon brosse : '+r.value+' px');return;
+    }
+    if(key===']'||key==='='){
+      event.preventDefault();const r=$('radius');r.value=String(Math.min(160,Number(r.value)+8));
+      status('Rayon brosse : '+r.value+' px');return;
+    }
+    // Quick camera views (Blender-style: 1=Front, 3=Side, 7=Top, F=Frame).
+    if(key==='1'||key==='3'||key==='7'||key==='f'){
+      event.preventDefault();
+      mesh.geometry.computeBoundingSphere();
+      const s=mesh.geometry.boundingSphere,d=Math.max(2.1,s.radius*3.4);
+      controls.target.copy(s.center);
+      if(key==='1')camera.position.set(s.center.x,s.center.y,s.center.z-d);
+      else if(key==='3')camera.position.set(s.center.x+d,s.center.y,s.center.z);
+      else if(key==='7')camera.position.set(s.center.x,s.center.y+d,s.center.z+.01);
+      else camera.position.set(s.center.x+d*.45,s.center.y+d*.3,s.center.z-d*.9);
+      controls.update();requestRender();return;
+    }
     const tool=brushes.find(([,shortcut])=>shortcut.toLowerCase()===key);
     if(tool){event.preventDefault();selectBrush(tool[0]);}
   });

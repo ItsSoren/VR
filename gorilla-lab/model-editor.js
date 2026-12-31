@@ -405,7 +405,7 @@ function setOptions(select,entries,value){
   select.value=value??'';
 }
 function updateModelLists(){
-  const list=pack.models.map(model=>[model.id,model.name||'Sans nom']);
+  const list=pack.models.map(model=>[model.id,(model.kind==='avatar'?'[Avatar] ':'')+(model.name||'Sans nom')]);
   setOptions($('models'),list.length?list:[['','Aucun modèle']],modelId);
   $('models').disabled=!list.length;
   const model=currentModel();
@@ -421,7 +421,7 @@ function updateModelLists(){
     const button=document.createElement('button');button.type='button';button.className='model-entry';
     button.setAttribute('aria-pressed',String(entry.id===modelId));
     button.title='Éditer '+entry.name;
-    button.textContent=entry.name||'Sans nom';
+    button.textContent=(entry.kind==='avatar'?'[Avatar] ':'')+(entry.name||'Sans nom');
     const count=document.createElement('small');count.textContent=' · '+entry.parts.length+' p.';
     button.append(count);
     button.onclick=()=>switchModel(entry.id);
