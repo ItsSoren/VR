@@ -256,5 +256,22 @@ export function createAudioEditor({container,scene,getMap,getPiece,getCenter,rem
     if(shown)refresh();
     else{stopPreview();drawZones();}
   }
-  return {refresh,setVisible};
+  function openStudio(){
+    const map=getMap();
+    if(!map)return;
+    const audioFiles=map.soundAssets??[];
+    if(audioFiles.length>=maxSoundAssets){setStatus(`Limite de ${maxSoundAssets} sons atteinte. Éditez ou supprimez un son existant.`);return;}
+    stopPreview();
+    openAudioStudio({onSave:result=>{
+      const current=map.soundAssets??[];
+      const asset={id:`audio-${crypto.randomUUID()}`,name:result.name,data:result.dataUrl};
+      const next=normalizeSoundAssets([...current,asset]);
+      if(!next.some(item=>item.id===asset.id)){
+        setStatus(`Enregistrement impossible. Vérifiez la taille ou la limite de ${maxSoundAssets} sons.`);return;
+      }
+      remember();map.soundAssets=next;activeAsset=asset.id;save();refresh();
+      setStatus(`Son « ${result.name} » ajouté aux menus de sélection.`);
+    }});
+  }
+  return {refresh,setVisible,openStudio};
 }

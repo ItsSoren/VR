@@ -386,11 +386,25 @@ function buildWorkspaceShell(){
   pieceSection.id='outline-content';
   outline.append(pieceSection);
   const detailsPane=make('section','property-pane');
+  const quickBar=make('div','quick-create-bar');
+  quickBar.setAttribute('aria-label','Création rapide');
+  for(const [label,title,onClick] of [
+    ['+ Modéliser','Ouvrir Atelier modèles (Foundry)',()=>document.querySelector('a[href*="model-editor"]')?.click()],
+    ['+ Texture','Ouvrir les textures / peindre une texture',()=>{if(map?.pieces?.[selected])window.setInspectorTab('textures');else setTool('box');}],
+    ['+ Son','Enregistrer, éditer et compresser un son',()=>{window.setInspectorTab('audio');audioEditor?.openStudio?.();}],
+    ['▶ Jouer','Tester la map en jeu',()=>$('test-map')?.click()],
+  ]){
+    const btn=make('button','quick-create-btn',label);
+    btn.type='button';btn.title=title;
+    btn.addEventListener('click',onClick);
+    quickBar.append(btn);
+  }
   const tabs=make('nav','inspector-tabs');
   tabs.setAttribute('aria-label','Propriétés');
   const categories=[
-    ['Construction',[['object','Géométrie'],['surface','Sol / Eau'],['material','Matériaux'],['props','Végétation']]],
-    ['Comportement',[['collision','Collisions'],['behavior','Physique']]],
+    ['Objet',[['object','Géométrie'],['surface','Sol / Eau'],['props','Végétation']]],
+    ['Aspect',[['material','Matériaux'],['textures','Textures'],['uv','UV / Relief']]],
+    ['Physique',[['collision','Collisions'],['behavior','Physique']]],
     ['Scène',[['scene','Carte'],['lights','Lumières'],['audio','Audio'],['entities','Entités'],['traffic','Circulation']]],
     ['Sortie',[['publish','Jouer / Exporter']]],
   ];
@@ -412,6 +426,33 @@ function buildWorkspaceShell(){
   objectSection.id='object-section';
   const surfaceControls=objectSection.querySelector('#surface').closest('details');
   surfaceControls.id='surface-controls';
+  const surfaceFields=surfaceControls.querySelector('.fields');
+  const textureOptions=make('section');textureOptions.id='texture-options';
+  const textureGrid=make('div','fields');
+  textureOptions.append(make('h3','','Textures et création'),textureGrid);
+  for(const node of [
+    $('texture-file').closest('label'),
+    $('texture-clear'),
+    $('texture-paint'),
+    $('normal-auto-generate').closest('label'),
+    $('surface-relief'),
+  ])textureGrid.append(node);
+  $('surface-relief').open=true;
+  const uvOptions=make('section');uvOptions.id='uv-options';
+  const uvGrid=make('div','fields');
+  uvOptions.append(make('h3','','Projection et répétition UV'),uvGrid);
+  for(const node of [
+    $('terrain-texture-density-fields'),
+    $('texture-scale-label'),
+    $('p-uvRotation').closest('label'),
+    $('p-uvOffsetX').closest('label'),
+    $('p-uvOffsetY').closest('label'),
+    $('p-worldUv').closest('label'),
+    $('uv-reset'),
+  ])uvGrid.append(node);
+  for(const heading of [...surfaceFields.querySelectorAll(':scope > h3')]){
+    if(/Textures et création|Projection et répétition/i.test(heading.textContent))heading.remove();
+  }
   const collision=make('section');collision.id='collision-options';
   collision.append(make('h3','','Collisions de la pièce'));
   collision.append(objectSection.querySelector('#p-solid').closest('label'),$('excavation-controls'),$('transit-effect-control'),$('debug-controls'));
@@ -461,7 +502,7 @@ function buildWorkspaceShell(){
       <label>Orientation (&deg;)<input type="number" min="-360" max="360" data-lamp-transform="yaw"></label>
       <label class="compact"><input type="checkbox" data-lamp="permanent"> Allum&eacute;e en permanence</label>
     </div>`;
-  content.append(objectSection,collision,behavior,audio,water,traffic,entities,lighting,publish);
+  content.append(objectSection,textureOptions,uvOptions,collision,behavior,audio,water,traffic,entities,lighting,publish);
   const sceneOptions=make('section','scene-options');
   sceneOptions.id='scene-options';
   sceneOptions.append(make('h2','','Paramètres de carte'));
@@ -481,13 +522,13 @@ function buildWorkspaceShell(){
   }
   content.prepend(surfaceCreation);
   content.append(sceneOptions);
-  detailsPane.append(tabs,content);
+  detailsPane.append(quickBar,tabs,content);
   aside.replaceChildren(outline,detailsPane);
   const setTab=(tab)=>{
     const piece=map?.pieces?.[selected];
     if(tab==='surface'||tab==='terrain'||tab==='water')tab=piece?.terrain?'terrain':'water';
     if(tab==='props'&&!piece?.terrain)tab='object';
-    if(['material','behavior'].includes(tab)&&!piece)tab='object';
+    if(['material','textures','uv','behavior'].includes(tab)&&!piece)tab='object';
     aside.dataset.tab=tab;
     for(const button of tabs.querySelectorAll('button')){
       const key=button.dataset.tab;
@@ -1730,9 +1771,12 @@ function updateInspector() {
   $('undo').disabled = undoStack.length === 0;
   $('active-selection').textContent=piece?piece.name:'Aucune sélection';
   const tab=document.querySelector('#scene-sidebar').dataset.tab;
-  if(tab==='props'&&!terrain||['behavior','material'].includes(tab)&&!piece)window.setInspectorTab('object');
+  if(tab==='props'&&!terrain||['behavior','material','textures','uv'].includes(tab)&&!piece)window.setInspectorTab('object');
   if(tab==='terrain'&&!terrain||tab==='water'&&terrain)window.setInspectorTab('surface');
-  document.querySelector('.inspector-tab[data-tab="behavior"]').disabled=!piece;
+  for(const key of ['behavior','material','textures','uv']){
+    const btn=document.querySelector(`.inspector-tab[data-tab="${key}"]`);
+    if(btn)btn.disabled=!piece;
+  }
   document.querySelector('.inspector-tab[data-tab="props"]').hidden=!terrain;
   waterEditor.refresh();
   surfaceMaterialEditor.refresh();
