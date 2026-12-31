@@ -50,12 +50,18 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     const element=document.createElement(tag);element.className=className;element.innerHTML=markup;return element;
   };
   const toolbar=make('div','sculpt-toolbar',`
-    <select data-ui="library" aria-label="Entit&eacute; enregistr&eacute;e"></select>
-    <input data-ui="name" aria-label="Nom" maxlength="36">
-    <button data-ui="sphere">Nouvelle sph&egrave;re</button><button data-ui="cube">Nouveau cube</button>
-    <button class="strong" data-ui="save">Enregistrer l&rsquo;entit&eacute;</button>
-    <button class="strong" type="button" data-ui="apply-map" hidden>Appliquer &agrave; la carte</button>
-    <button type="button" data-ui="place">Placer sur la carte</button>`);
+    <div class="es-ribbon-group">
+      <select data-ui="library" aria-label="Entit&eacute; enregistr&eacute;e"></select>
+      <input data-ui="name" aria-label="Nom" maxlength="36" hidden>
+      <button type="button" data-ui="sphere">Nouvelle sph&egrave;re</button>
+      <button type="button" data-ui="cube">Nouveau cube</button>
+    </div>
+    <span class="es-ribbon-sep" aria-hidden="true"></span>
+    <div class="es-ribbon-group">
+      <button class="strong" type="button" data-ui="save">Enregistrer l&rsquo;entit&eacute;</button>
+      <button class="strong" type="button" data-ui="apply-map" hidden>Appliquer &agrave; la carte</button>
+      <button type="button" data-ui="place">Placer sur la carte</button>
+    </div>`);
   const brushes=[
     ['snakeHook','K','Allonger','Tire une corne ou un membre effilé dans la direction du trait'],
     ['grab','G','Déplacer','Déplace le volume sous la brosse'],
@@ -394,7 +400,27 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   const title=head.querySelector('strong'),footer=layout.querySelector('.preview-footer');
   const previousTitle=title.textContent,previousFooter=footer.textContent;
   const $=key=>inspector.querySelector('[data-ui="'+key+'"]')??toolbar.querySelector('[data-ui="'+key+'"]')??timePanel.querySelector('[data-ui="'+key+'"]');
-  document.querySelector('.top-actions').append(toolbar);
+  const suiteRibbon=document.querySelector('.es-ribbon')??document.querySelector('.top-actions');
+  suiteRibbon?.append(toolbar);
+  const suiteNameInput=document.getElementById('model-title');
+  const prevSuitePlaceholder=suiteNameInput?.placeholder??'';
+  const prevSuiteLabel=suiteNameInput?.getAttribute('aria-label')??'';
+  if(suiteNameInput){
+    suiteNameInput.placeholder='Nom de l’entité';
+    suiteNameInput.setAttribute('aria-label','Renommer l’entité');
+  }
+  const syncSuiteName=()=>{
+    if(!suiteNameInput)return;
+    const val=$('name').value;
+    if(suiteNameInput.value!==val)suiteNameInput.value=val;
+  };
+  const onSuiteNameInput=()=>{
+    if(!suiteNameInput)return;
+    const input=$('name');
+    input.value=suiteNameInput.value.slice(0,36);
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+  };
+  if(suiteNameInput)suiteNameInput.addEventListener('input',onSuiteNameInput);
   layout.prepend(rail);layout.append(inspector);head.append(views);
   const wasFullscreen=document.body.classList.contains('preview-fullscreen');
   document.body.classList.remove('preview-fullscreen');
@@ -2698,6 +2724,11 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     for(const resource of resources)resource.dispose();
     delete document.body.dataset.workspace;delete document.body.dataset.sculptPanel;
     if(wasFullscreen)document.body.classList.add('preview-fullscreen');
+    if(suiteNameInput){
+      suiteNameInput.removeEventListener('input',onSuiteNameInput);
+      suiteNameInput.placeholder=prevSuitePlaceholder;
+      if(prevSuiteLabel)suiteNameInput.setAttribute('aria-label',prevSuiteLabel);
+    }
     title.textContent=previousTitle;footer.textContent=previousFooter;
     toolbar.remove();rail.remove();inspector.remove();views.remove();timePanel.remove();
     // OrbitControls disposal clears the shared canvas's touch-action style.
@@ -2845,6 +2876,75 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
       status('Stockage local indisponible : '+(error?.message||'erreur IndexedDB.'));
     });
   }
+  const syncNameObserver=new MutationObserver(syncSuiteName);
+  syncNameObserver.observe($('name'),{attributes:true,attributeFilter:['value']});
+  const origNameSetter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set;
+  const origNameInput=$('name');
+  let nameSyncRaf=0;
+  const pollNameSync=()=>{
+    syncSuiteName();
+    nameSyncRaf=0;
+  };
+  const scheduleNameSync=()=>{
+    if(!nameSyncRaf)nameSyncRaf=requestAnimationFrame(pollNameSync);
+  };
+  listen(origNameInput,'input',syncSuiteName);
+  listen(toolbar,'change',scheduleNameSync);
+  listen(toolbar,'click',scheduleNameSync);
+  listen(inspector,'click',scheduleNameSync);
+  syncSuiteName();
+  function getPropertiesInfo(){
+    const usageSelect=$('character-usage');
+    const usageLabel=usageSelect?.selectedOptions?.[0]?.textContent??'Entité / Créature';
+    const presetSelect=$('preset');
+    const presetLabel=presetSelect?.selectedOptions?.[0]?.textContent??'Aucun';
+    const verts=mesh?.geometry?.attributes?.position?.count??0;
+    const modeSelect=$('mode');
+    const modeLabel=modeSelect?.selectedOptions?.[0]?.textContent??'Sculpture';
+    return {
+      heading:'Propriétés de l’entité',
+      rows:[
+        ['Nom',$('name').value||'Sans nom'],
+        ['Base',data?.base==='cube'?'Cube':'Sphère'],
+        ['Rôle',usageLabel],
+        ['Mode',modeLabel],
+        ['Sommets',String(verts)],
+        ['Modèle de départ',presetSelect?.value?presetLabel:'—'],
+      ],
+    };
+  }
+  function triggerUndo(){
+    const mode=$('mode').value;
+    if(mode==='animation')$('animation-undo')?.click();
+    else if(mode==='textures')undoTexture(textureUndo,textureRedo);
+    else $('undo')?.click();
+  }
+  function triggerRedo(){
+    const mode=$('mode').value;
+    if(mode==='animation')$('animation-redo')?.click();
+    else if(mode==='textures')undoTexture(textureRedo,textureUndo);
+    else $('redo')?.click();
+  }
   requestRender();
-  return {requestRender,close};
+  return {
+    requestRender,
+    close(){
+      syncNameObserver.disconnect();
+      if(nameSyncRaf)cancelAnimationFrame(nameSyncRaf);
+      void origNameSetter;
+      close();
+    },
+    undo:triggerUndo,
+    redo:triggerRedo,
+    newSphere:()=>$('sphere')?.click(),
+    newCube:()=>$('cube')?.click(),
+    save:()=>$('save')?.click(),
+    exportEntity:()=>$('entity-export')?.click(),
+    importEntity:()=>$('entity-import')?.click(),
+    applyToMap:()=>$('apply-map')?.click(),
+    canApplyMap:()=>Boolean($('apply-map')&&!$('apply-map').hidden),
+    placeOnMap:()=>$('place')?.click(),
+    getPropertiesInfo,
+    syncSuiteName,
+  };
 }

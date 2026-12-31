@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Atelier Gorilla Lab R154</title>
+<title>Atelier Gorilla Lab R155</title>
 <style>
   :root{color-scheme:dark;--page:#101b22;--panel:#192932;--border:#334b58;--text:#f5efdf;--muted:#b4cbd1;--accent:#ffda90;--field:#12232c}
   *{box-sizing:border-box}
@@ -327,11 +327,6 @@
   .insert-palette #delete-library-model:hover:not(:disabled){background:#543330}
   .insert-palette #delete-library-model:disabled{opacity:.35}
   .insert-palette #delete-library-model[hidden]{display:none}
-  #open-model-editor{white-space:nowrap;font-weight:650;color:#c7e8dd;text-decoration:none;
-    border:1px solid #4c6c67;border-radius:4px;padding:6px 9px;background:#293a39}
-  #open-model-editor:hover{background:#364e49}
-  @media(max-width:1020px){#open-model-editor{padding:5px 6px;font-size:11px}}
-
   .model-count-hint{padding:8px 0 0;border-top:1px solid #47515b;color:#9eb6c1!important}
   .insert-palette[data-mode="model"] #model-library{width:100%;background:#18272f;
     border-color:#71898b;font-size:13px;min-height:34px}
@@ -589,7 +584,26 @@
   #world-dialog footer{margin-top:8px;color:#ffd2b8}
   @media(max-width:700px){#world-dialog .world-columns{grid-template-columns:1fr}}
 </style>
-<style>#stage label{display:flex;justify-content:space-between;align-items:center;margin:.45rem 0;gap:.45rem}#stage input[type=number]{width:6rem}#stage input[type=text]{min-width:0;width:70%}#stage p{color:#a5c6cf;font-size:.86rem}</style>
+<style>
+  #stage label{display:flex;justify-content:space-between;align-items:center;margin:.45rem 0;gap:.45rem}
+  #stage input[type=number]{width:6rem}#stage input[type=text]{min-width:0;width:70%}#stage p{color:#a5c6cf;font-size:.86rem}
+  /* R155 Suite Header integration */
+  body.es-map-editor.es-has-suite .command-bar{padding:3px 8px;min-height:0;margin:0 0 4px}
+  body.es-map-editor.es-has-suite .command-bar .tool-help{margin:0;min-height:14px;line-height:1.25}
+  body.es-map-editor.es-has-suite .es-ribbon .viewport-layout{margin:0;font-size:11px;color:#b8c7d4}
+  body.es-map-editor.es-has-suite .es-ribbon .viewport-layout select{height:26px;min-height:26px;max-width:150px}
+  body.es-map-editor.es-has-suite .es-ribbon .active-selection{max-width:240px;font-size:11px;color:#e1b279;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  body.es-map-editor.es-has-suite .es-ribbon .precision-menu>summary{display:inline-flex;align-items:center;height:26px;min-height:26px;padding:0 8px;font-size:11.5px;border-radius:4px;background:#2d3842;border:1px solid #455461;color:#dfe8ee}
+  body.es-map-editor.es-has-suite .es-ribbon .precision-menu>summary:hover{background:#3a4753;border-color:#697d8f;color:#fff}
+  body.es-map-editor.es-has-suite .es-ribbon .precision-options{position:fixed;z-index:130;right:auto;top:auto}
+  body.es-map-editor.es-has-suite .es-ribbon .precision-options label{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:8px;white-space:nowrap;width:100%}
+  body.es-map-editor.es-has-suite .es-ribbon .precision-options a,
+  body.es-map-editor.es-has-suite .es-ribbon .precision-options button{width:100%;justify-content:flex-start}
+  body.es-map-editor.es-has-suite #suite-file-anchor{display:inline-flex;align-items:center}
+  body.es-map-editor.es-has-suite #suite-ribbon-menus{display:inline-flex;align-items:center;gap:4px;flex-shrink:0}
+  body.es-map-editor.es-has-suite .es-ribbon .precision-menu{flex-shrink:0}
+  body.es-map-editor.es-has-suite #suite-file-stash{display:none!important}
+</style>
 <style data-editor-shell>
 /* Gorilla Lab · Shared Editor Design System (R149 / R150)
  * Common visual tokens, topbar, left tool rail, transform group, viewport header,
@@ -614,6 +628,9 @@
   --es-active-bg: #3c5163;
   --es-active-border: #6a91aa;
   --es-topbar-h: 52px;
+  --es-suite-row1-h: 44px;
+  --es-suite-row2-h: 40px;
+  --es-suite-total-h: 84px;
   --es-rail-w: 108px;
   --es-side-w: 320px;
   --es-radius: 5px;
@@ -1296,26 +1313,701 @@ body.es-model-editor .tool-rail.sculpt-rail {
   align-items: center;
 }
 
+/* ============================================================================
+ * R155: Shared 2-Row Office-Style Suite Chrome (Cartes / Modèles / Entités)
+ * Row 1 (.es-suite-bar): fixed 44px — identical slots & alignment across all 3
+ * Row 2 (.es-ribbon):    fixed 40px — slim single-line contextual strip
+ * ============================================================================ */
+
+.es-suite-header {
+  position: relative;
+  z-index: 60;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  background: #1c2329;
+  border-bottom: 1px solid var(--es-border);
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+/* Row 1: Global Suite Bar (44px, 3-column grid keeps center switcher locked at 50%) */
+.es-suite-bar {
+  height: var(--es-suite-row1-h);
+  min-height: var(--es-suite-row1-h);
+  max-height: var(--es-suite-row1-h);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  background: #1e262d;
+  border-bottom: 1px solid #303a43;
+  box-sizing: border-box;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.es-suite-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  justify-self: start;
+  flex-wrap: nowrap;
+}
+
+.es-suite-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  justify-self: center;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.es-suite-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  justify-self: end;
+  flex-wrap: nowrap;
+}
+
+/* Brand emblem + compact version badge */
+.es-suite-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 0 auto;
+  min-width: 0;
+  padding: 0 4px 0 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  color: var(--es-text);
+  text-decoration: none;
+  min-height: 0;
+  line-height: 1;
+}
+
+.es-suite-brand-glyph {
+  width: 24px;
+  height: 24px;
+  border: 1.5px solid var(--es-accent);
+  border-radius: 6px 6px 3px 6px;
+  display: grid;
+  place-items: center;
+  transform: skew(-6deg);
+  font-size: 14px;
+  color: var(--es-accent);
+  line-height: 1;
+  flex: 0 0 24px;
+  background: rgba(237, 172, 103, 0.08);
+}
+
+.es-suite-brand strong {
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: #f0f4f7;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.es-suite-version {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #f5cfa0;
+  background: #362e23;
+  border: 1px solid #6b5336;
+  flex: 0 0 auto;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* Fichier ▾ & Propriétés triggers */
+.es-suite-menu-btn,
+.es-suite-bar .es-suite-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: var(--es-radius-sm);
+  background: #28323b;
+  border: 1px solid #414f5b;
+  color: #e2e9ef;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: 0 0 auto;
+  text-decoration: none;
+}
+
+.es-suite-menu-btn:hover {
+  background: #34414d;
+  border-color: #627586;
+  color: #ffffff;
+}
+
+.es-suite-menu-btn.is-open,
+.es-suite-menu-btn[aria-expanded="true"],
+.es-suite-menu-btn[aria-pressed="true"] {
+  background: var(--es-active-bg);
+  border-color: var(--es-accent);
+  color: #fff3df;
+}
+
+/* 3-tab App Switcher: Cartes | Modèles | Entités */
+.es-suite-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 30px;
+  padding: 2px;
+  background: #141a1f;
+  border: 1px solid #35414c;
+  border-radius: 6px;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+}
+
+.es-suite-tab,
+.es-suite-switcher > a,
+.es-suite-switcher > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 14px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #a9b6c2;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.es-suite-tab:hover,
+.es-suite-switcher > a:hover,
+.es-suite-switcher > button:hover {
+  background: #232d36;
+  color: #eef3f7;
+}
+
+.es-suite-tab.is-active,
+.es-suite-tab[aria-current="page"],
+.es-suite-tab[aria-pressed="true"],
+.es-suite-switcher > a.is-active,
+.es-suite-switcher > a[aria-current="page"],
+.es-suite-switcher > button.is-active,
+.es-suite-switcher > button[aria-pressed="true"] {
+  background: var(--es-active-bg);
+  border-color: var(--es-active-border);
+  color: #ffffff;
+  box-shadow: inset 0 -2px 0 var(--es-accent);
+}
+
+/* Right cluster: Undo/Redo icon pair + compact doc name + primary orange ▶ Jouer */
+.es-suite-bar .es-history-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.es-suite-bar .es-history-pair button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  font-size: 14px;
+  line-height: 1;
+  border-radius: var(--es-radius-sm);
+  background: #28323b;
+  border: 1px solid #414f5b;
+  color: #e2e9ef;
+}
+
+.es-suite-bar .es-history-pair button:hover:not(:disabled) {
+  background: #34414d;
+  border-color: #627586;
+}
+
+.es-suite-doc-name,
+header.es-suite-header .es-suite-bar .es-suite-doc-name,
+header.es-suite-header .es-suite-bar #model-title,
+header.es-suite-header .es-suite-bar #map-title {
+  width: 176px;
+  min-width: 110px;
+  max-width: 18vw;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 8px;
+  flex: 0 1 176px;
+  border-radius: var(--es-radius-sm);
+  background: var(--es-field);
+  border: 1px solid #44525f;
+  color: #ffe3b8;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+}
+
+.es-suite-doc-name:focus,
+header.es-suite-header .es-suite-bar #model-title:focus,
+header.es-suite-header .es-suite-bar #map-title:focus {
+  border-color: var(--es-accent);
+  outline: none;
+}
+
+.es-suite-play-btn,
+.es-suite-bar .es-suite-play-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 12px;
+  border-radius: var(--es-radius-sm);
+  background: linear-gradient(135deg, #c97f36, #e8a254);
+  border: 1px solid #f4c686;
+  color: #1f170f;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: 0 0 auto;
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.35);
+}
+
+.es-suite-play-btn:hover,
+.es-suite-bar .es-suite-play-btn:hover {
+  background: linear-gradient(135deg, #d88d42, #f2b165);
+  border-color: #ffe0ad;
+  color: #18110a;
+}
+
+/* Row 2: Contextual Slim Ribbon (40px, single-line) */
+.es-ribbon {
+  height: var(--es-suite-row2-h);
+  min-height: var(--es-suite-row2-h);
+  max-height: var(--es-suite-row2-h);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  background: #232c34;
+  box-sizing: border-box;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  white-space: nowrap;
+}
+
+.es-ribbon-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.es-ribbon-sep {
+  width: 1px;
+  height: 20px;
+  flex: 0 0 1px;
+  background: #3d4b57;
+  margin: 0 2px;
+}
+
+.es-ribbon-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: var(--es-soft);
+  font-size: 11px;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.es-ribbon button,
+.es-ribbon a,
+.es-ribbon .file,
+.es-ribbon select {
+  height: 26px;
+  min-height: 26px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  line-height: 1;
+  border-radius: var(--es-radius-sm);
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.es-ribbon button,
+.es-ribbon a,
+.es-ribbon .file {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  background: #2d3842;
+  border: 1px solid #455461;
+  color: #dfe8ee;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.es-ribbon button:hover,
+.es-ribbon a:hover,
+.es-ribbon .file:hover {
+  background: #3a4753;
+  border-color: #697d8f;
+  color: #ffffff;
+}
+
+.es-ribbon button[aria-pressed="true"] {
+  background: var(--es-active-bg);
+  border-color: var(--es-active-border);
+  color: #ffffff;
+}
+
+.es-ribbon button.strong,
+.es-ribbon .es-ribbon-primary {
+  background: #a9733c;
+  border-color: #edb06c;
+  color: #fff6e8;
+  font-weight: 700;
+}
+
+.es-ribbon button.strong:hover,
+.es-ribbon .es-ribbon-primary:hover {
+  background: #c18547;
+}
+
+.es-ribbon select {
+  width: auto;
+  min-width: 110px;
+  max-width: 240px;
+  background: var(--es-field);
+  border: 1px solid #455461;
+  color: var(--es-text);
+  padding: 0 22px 0 7px;
+}
+
+.es-ribbon label {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--es-soft);
+  margin: 0;
+  white-space: nowrap;
+}
+
+/* File Menu Dropdown (.es-file-menu & .es-file-menu-panel) */
+.es-file-menu {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.es-file-menu-panel {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  min-width: 244px;
+  max-width: min(320px, 92vw);
+  max-height: min(72dvh, 540px);
+  overflow-y: auto;
+  z-index: 120;
+  padding: 6px;
+  background: #202830;
+  border: 1px solid var(--es-border-strong);
+  border-radius: 6px;
+  box-shadow: 0 14px 36px rgba(5, 9, 14, 0.78);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--es-text);
+}
+
+.es-file-menu-panel.is-right {
+  left: auto;
+  right: 0;
+}
+
+.es-file-menu-panel[hidden] {
+  display: none !important;
+}
+
+.es-file-menu-heading {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--es-accent);
+  padding: 5px 8px 3px;
+  user-select: none;
+}
+
+.es-file-menu-sep {
+  height: 1px;
+  background: #35414c;
+  margin: 4px 2px;
+  flex: 0 0 1px;
+}
+
+.es-file-menu-item,
+.es-file-menu-panel > button,
+.es-file-menu-panel > a,
+.es-file-menu-panel > .file {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 30px;
+  height: auto;
+  padding: 5px 9px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #e4ecf2;
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.25;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+
+.es-file-menu-item:hover:not(:disabled),
+.es-file-menu-panel > button:hover:not(:disabled),
+.es-file-menu-panel > a:hover,
+.es-file-menu-panel > .file:hover {
+  background: #2f3d49;
+  border-color: #4f6374;
+  color: #ffffff;
+}
+
+.es-file-menu-item:disabled,
+.es-file-menu-panel > button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.es-file-menu-item.is-danger {
+  color: #ffb8a3;
+}
+
+.es-file-menu-item.is-danger:hover:not(:disabled) {
+  background: #4d2a26;
+  border-color: #8f4b43;
+  color: #ffe0d7;
+}
+
+.es-file-menu-shortcut {
+  margin-left: auto;
+  font: 600 10px/1 system-ui, sans-serif;
+  color: #93a4b3;
+  border: 1px solid #41505d;
+  border-radius: 3px;
+  padding: 2px 4px;
+  background: #171e24;
+}
+
+.es-file-menu-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+}
+
+.es-file-menu-row-label {
+  font-size: 11px;
+  color: var(--es-soft);
+  white-space: nowrap;
+}
+
+.es-file-menu-row select {
+  height: 26px;
+  min-height: 26px;
+  padding: 0 6px;
+  font-size: 11px;
+  background: var(--es-field);
+  border: 1px solid #455461;
+  border-radius: 4px;
+  color: var(--es-text);
+  width: auto;
+  max-width: 140px;
+}
+
+/* Suite-aware layout height for Foundry / Entities & Map Editor */
+body.es-model-editor.es-has-suite .layout,
+body.es-model-editor:has(.es-suite-header) .layout {
+  height: calc(100dvh - var(--es-suite-total-h));
+}
+
+body.es-map-editor.es-has-suite aside.panel,
+body.es-map-editor:has(.es-suite-header) aside.panel {
+  max-height: calc(100dvh - var(--es-suite-total-h) - 18px);
+}
+
+/* Compact desktop tweaks (1080px–1280px) */
+@media (max-width: 1180px) {
+  .es-suite-tab,
+  .es-suite-switcher > a,
+  .es-suite-switcher > button {
+    padding: 0 10px;
+  }
+  .es-suite-doc-name,
+  header.es-suite-header .es-suite-bar .es-suite-doc-name,
+  header.es-suite-header .es-suite-bar #model-title,
+  header.es-suite-header .es-suite-bar #map-title {
+    width: 132px;
+    flex-basis: 132px;
+  }
+}
+
+/* Narrow / mobile (< 760px): graceful wrap on Row 1, horizontal scroll on Row 2 */
+@media (max-width: 760px) {
+  .es-suite-bar {
+    height: auto;
+    min-height: var(--es-suite-row1-h);
+    max-height: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    padding: 6px 8px;
+    gap: 6px;
+  }
+  .es-suite-left,
+  .es-suite-center,
+  .es-suite-right {
+    justify-self: auto;
+    flex-wrap: wrap;
+  }
+  .es-suite-center {
+    order: 3;
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .es-suite-right {
+    margin-left: auto;
+  }
+  .es-suite-doc-name,
+  header.es-suite-header .es-suite-bar .es-suite-doc-name,
+  header.es-suite-header .es-suite-bar #model-title,
+  header.es-suite-header .es-suite-bar #map-title {
+    width: 120px;
+    min-width: 90px;
+    flex: 1 1 110px;
+    max-width: 180px;
+  }
+  .es-ribbon {
+    height: auto;
+    min-height: var(--es-suite-row2-h);
+    max-height: none;
+    padding: 5px 8px;
+  }
+  body.es-model-editor.es-has-suite .layout,
+  body.es-model-editor:has(.es-suite-header) .layout {
+    height: auto;
+  }
+}
+
 
 </style>
 </head>
-<body class="es-map-editor">
-  <header class="header es-topbar">
-    <h1>Atelier des cartes <small style="font-size:11px;color:var(--muted)">Gorilla Lab R154</small></h1>
-    <a href="./">Retour au jeu</a>
-    <a href="./model-editor.html" id="open-model-editor" title="Ouvrir GORILLA / FOUNDRY pour créer et modifier les modèles">✎ Atelier modèles</a>
-    <div class="header-actions">
-      <label class="compact">Vues<select id="layout-mode" class="compact" aria-label="Disposition des fenêtres">
-        <option value="split">3D + plan</option><option value="only-3d" selected>3D uniquement</option>
-        <option value="only-plan">Plan uniquement</option><option value="stack">Vues empilées</option>
-      </select></label>
-      <button id="sidebar-toggle" title="Masquer ou afficher le panneau de propriétés">Propriétés</button>
-      <button id="workspace-fullscreen" aria-pressed="false" title="Éditeur plein écran">⛶ Plein écran</button>
-      <a href="./editor.html?exercise=signal">SIGNAL 03 · Atelier</a><button id="new-example">Arène de départ</button>
-      <button id="blank-map">Nouvelle map</button>
+<body class="es-map-editor es-has-suite">
+  <header class="es-suite-header" id="suite-header">
+    <div class="es-suite-bar">
+      <div class="es-suite-left">
+        <div class="es-suite-brand">
+          <span class="es-suite-brand-glyph" aria-hidden="true">G</span>
+          <strong>Gorilla Lab</strong>
+          <span class="es-suite-version">R155</span>
+        </div>
+        <span id="suite-file-anchor"></span>
+        <button type="button" class="es-suite-menu-btn" id="sidebar-toggle" title="Masquer ou afficher le panneau de propriétés">Propriétés</button>
+      </div>
+      <div class="es-suite-center">
+        <nav class="es-suite-switcher" aria-label="Atelier">
+          <a class="es-suite-tab is-active" data-suite-tab="cards" aria-current="page" href="./editor.html">Cartes</a>
+          <a class="es-suite-tab" data-suite-tab="models" id="open-model-editor" href="./model-editor.html" title="Ouvrir GORILLA / FOUNDRY pour créer et modifier les modèles">Modèles</a>
+          <a class="es-suite-tab" data-suite-tab="entities" href="./model-editor.html?sculpt=1" title="Ouvrir l’atelier Entités">Entités</a>
+        </nav>
+      </div>
+      <div class="es-suite-right">
+        <div class="es-history-pair" role="group" aria-label="Historique">
+          <button type="button" id="undo" title="Annuler · Ctrl Z" aria-label="Annuler">↶</button>
+          <button type="button" id="redo" disabled title="Rétablir · Ctrl Y / Ctrl Maj Z" aria-label="Rétablir">↷</button>
+        </div>
+        <input class="es-suite-doc-name" id="map-title" type="text" maxlength="56" aria-label="Nom de la map" placeholder="Nom de la map">
+        <button type="button" id="test-map" class="es-suite-play-btn" title="Jouer cette map">▶ Jouer</button>
+      </div>
+    </div>
+    <div class="es-ribbon" id="suite-ribbon" aria-label="Commandes de la carte">
+      <div class="es-ribbon-group" id="suite-ribbon-view">
+        <label class="compact viewport-layout">Vues<select id="layout-mode" class="compact" aria-label="Disposition des fenêtres">
+          <option value="split">3D + plan</option><option value="only-3d" selected>3D uniquement</option>
+          <option value="only-plan">Plan uniquement</option><option value="stack">Vues empilées</option>
+        </select></label>
+        <button type="button" id="zoom-fit">Cadrer <kbd>F</kbd></button>
+        <button type="button" id="view-wire" aria-pressed="false" title="Afficher ou masquer les triangles (M)">Maillage</button>
+      </div>
+      <span class="es-ribbon-sep" aria-hidden="true"></span>
+      <div class="es-ribbon-group" id="suite-ribbon-tools">
+        <span id="suite-ribbon-menus"></span>
+        <button type="button" id="workspace-fullscreen" aria-pressed="false" title="Éditeur plein écran">⛶ Plein écran</button>
+      </div>
+      <span class="es-ribbon-sep" aria-hidden="true"></span>
+      <div class="es-ribbon-meta" id="suite-ribbon-meta"></div>
+    </div>
+    <div id="suite-file-stash" hidden aria-hidden="true">
+      <button type="button" id="blank-map">Nouvelle map</button>
+      <button type="button" id="new-example">Arène de départ</button>
+      <a id="signal-template" href="./editor.html?exercise=signal">SIGNAL 03 · Atelier</a>
       <label class="file">Importer JSON<input id="import-map" type="file" accept=".json,application/json"></label>
-      <button id="export-map">Exporter JSON</button>
-      <button id="test-map" class="primary">Jouer cette map</button>
+      <button type="button" id="export-map">Exporter JSON</button>
+      <a id="back-to-game" href="./">Retour au jeu</a>
     </div>
   </header>
   <main>
@@ -1354,12 +2046,6 @@ body.es-model-editor .tool-rail.sculpt-rail {
             <label class="compact" title="Alt : désactiver temporairement l’aimant et la grille"><input id="magnet" type="checkbox" checked> Aimant entre pièces</label>
             <label class="compact">Accroche<select id="magnet-mode"><option value="face">Faces</option><option value="edge">Arêtes</option></select></label>
             <label class="compact">Portée<select id="magnet-distance"><option value=".04">Faible · 4 cm</option><option value=".10" selected>Moyenne · 10 cm</option><option value=".25">Forte · 25 cm</option></select></label>
-            <button id="zoom-fit">Cadrer <kbd>F</kbd></button>
-            <button id="view-wire" aria-pressed="false" title="Afficher ou masquer les triangles (M)">Maillage</button>
-            <span class="es-history-pair" role="group" aria-label="Historique">
-              <button id="undo" title="Annuler · Ctrl Z">↶ Annuler <kbd>Ctrl Z</kbd></button>
-              <button id="redo" disabled title="Rétablir · Ctrl Y / Ctrl Maj Z">↷ Rétablir <kbd>Ctrl Y</kbd></button>
-            </span>
             <label class="compact">Largeur 3D<input id="view-split" type="range" min="25" max="80" value="62" style="width:88px" title="Répartir les vues"></label>
           </div>
         </div>
@@ -1937,7 +2623,7 @@ body.es-model-editor .tool-rail.sculpt-rail {
     <button data-context-action="focus">Cadrer</button>
     <button data-context-action="delete">Supprimer</button>
   </div>
-  <script defer src="./gorilla-editor-r39.js?v=R154"></script>
+  <script defer src="./gorilla-editor-r39.js?v=R155"></script>
 </body>
 </html>
 

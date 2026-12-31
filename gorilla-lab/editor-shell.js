@@ -17,6 +17,25 @@ export const EDITOR_SHELL_CLASSES = Object.freeze({
   viewSettings: 'es-view-settings',
   viewSettingsBtn: 'es-view-settings-btn',
   viewSettingsPanel: 'es-view-settings-panel',
+  // R155 Suite Chrome
+  suiteHeader: 'es-suite-header',
+  suiteBar: 'es-suite-bar',
+  suiteLeft: 'es-suite-left',
+  suiteCenter: 'es-suite-center',
+  suiteRight: 'es-suite-right',
+  suiteBrand: 'es-suite-brand',
+  suiteVersion: 'es-suite-version',
+  suiteMenuBtn: 'es-suite-menu-btn',
+  suiteFileMenu: 'es-file-menu',
+  suiteFilePanel: 'es-file-menu-panel',
+  suiteSwitcher: 'es-suite-switcher',
+  suiteTab: 'es-suite-tab',
+  suiteDocName: 'es-suite-doc-name',
+  suitePlayBtn: 'es-suite-play-btn',
+  ribbon: 'es-ribbon',
+  ribbonGroup: 'es-ribbon-group',
+  ribbonSep: 'es-ribbon-sep',
+  ribbonMeta: 'es-ribbon-meta',
 });
 
 // Canonical order, labels, shortcuts and SVG paths for the transform tool group
@@ -640,6 +659,237 @@ export function createViewSettingsPopover({
     close() { root.open = false; },
     reset() { return setState(normalizeViewSettings(defaults, defaults)); },
     destroy() {
+      win?.removeEventListener?.('pointerdown', onOutsidePointer);
+      win?.removeEventListener?.('keydown', onKeyDown);
+      root.remove?.();
+    },
+  };
+}
+
+// --- R155: Shared Office-Style Suite Chrome (Cartes / Modèles / Entités) ---
+
+export const SUITE_APPS = Object.freeze([
+  Object.freeze({ id: 'cards', label: 'Cartes', file: 'editor.html' }),
+  Object.freeze({ id: 'models', label: 'Modèles', file: 'model-editor.html' }),
+  Object.freeze({ id: 'entities', label: 'Entités', file: 'model-editor.html', sculpt: '1' }),
+]);
+
+const SUITE_PRESERVED_PARAMS = Object.freeze(['project', 'card', 'exercise']);
+
+export function buildSuiteHref(target = 'cards', search) {
+  const key = String(target ?? 'cards').toLowerCase();
+  const app = SUITE_APPS.find(item => item.id === key) ?? SUITE_APPS[0];
+  const rawSearch = search === undefined
+    ? (globalThis.location?.search ?? '')
+    : search;
+  const source = rawSearch instanceof URLSearchParams
+    ? rawSearch
+    : new URLSearchParams(String(rawSearch ?? '').replace(/^\?/, ''));
+  const next = new URLSearchParams();
+  if (app.sculpt) next.set('sculpt', app.sculpt);
+  for (const param of SUITE_PRESERVED_PARAMS) {
+    const value = source.get(param);
+    if (value !== null && value !== '') next.set(param, value);
+  }
+  const qs = next.toString();
+  return qs ? app.file + '?' + qs : app.file;
+}
+
+export function syncSuiteSwitcher(root, activeTarget = 'cards', search) {
+  if (!root?.querySelectorAll) return;
+  const key = String(activeTarget ?? 'cards').toLowerCase();
+  const tabs = root.querySelectorAll('.' + EDITOR_SHELL_CLASSES.suiteTab + ', [data-suite-tab]');
+  for (const tab of tabs) {
+    const tabId = String(tab.dataset?.suiteTab ?? '').toLowerCase();
+    if (!tabId) continue;
+    const isActive = tabId === key;
+    tab.classList?.toggle?.('is-active', isActive);
+    if (isActive) tab.setAttribute('aria-current', 'page');
+    else tab.removeAttribute?.('aria-current');
+    if (tab.tagName === 'A' || typeof tab.setAttribute === 'function') {
+      tab.setAttribute('href', buildSuiteHref(tabId, search));
+    }
+  }
+}
+
+function buildFileMenuItem(item, { close, doc }) {
+  if (!item) return null;
+  if (item === '---' || item.type === 'separator') {
+    const sep = doc.createElement('div');
+    sep.className = 'es-file-menu-sep';
+    sep.setAttribute('role', 'separator');
+    return sep;
+  }
+  if (item.type === 'heading') {
+    const heading = doc.createElement('div');
+    heading.className = 'es-file-menu-heading';
+    heading.setAttribute('role', 'presentation');
+    heading.textContent = String(item.label ?? '');
+    return heading;
+  }
+  if (item.type === 'row') {
+    const row = doc.createElement('div');
+    row.className = 'es-file-menu-row';
+    if (item.label) {
+      const text = doc.createElement('span');
+      text.className = 'es-file-menu-row-label';
+      text.textContent = String(item.label);
+      row.append(text);
+    }
+    if (item.element) {
+      row.append(item.element);
+      if (item.closeOnClick) {
+        item.element.addEventListener?.('click', () => close(false));
+      }
+    }
+    return row;
+  }
+  if (item.element) {
+    const el = item.element;
+    if (item.className) el.classList?.add?.(item.className);
+    if (item.disabled !== undefined) el.disabled = Boolean(item.disabled);
+    if (item.closeOnClick !== false) {
+      const tag = String(el.tagName ?? '').toUpperCase();
+      if (tag === 'BUTTON' || tag === 'A') {
+        el.addEventListener?.('click', () => close(false));
+      } else if (tag === 'LABEL') {
+        el.addEventListener?.('change', () => close(false));
+      }
+    }
+    return el;
+  }
+  const btn = doc.createElement('button');
+  btn.type = 'button';
+  btn.className = 'es-file-menu-item' + (item.danger ? ' is-danger' : '');
+  btn.setAttribute('role', 'menuitem');
+  if (item.id) btn.id = item.id;
+  if (item.title) btn.title = item.title;
+  if (item.disabled) btn.disabled = true;
+
+  const labelSpan = doc.createElement('span');
+  labelSpan.className = 'es-file-menu-label';
+  labelSpan.textContent = String(item.label ?? '');
+  btn.append(labelSpan);
+
+  if (item.shortcut) {
+    const kbd = doc.createElement('kbd');
+    kbd.className = 'es-file-menu-shortcut';
+    kbd.setAttribute('aria-hidden', 'true');
+    kbd.textContent = String(item.shortcut);
+    btn.append(kbd);
+  }
+
+  btn.addEventListener('click', event => {
+    if (btn.disabled) return;
+    if (item.closeOnClick !== false) close(false);
+    if (typeof item.onClick === 'function') item.onClick(event);
+  });
+  return btn;
+}
+
+export function createFileMenu({
+  id = 'file-menu',
+  button = null,
+  label = 'Fichier ▾',
+  items = [],
+  align = 'left',
+  panelClassName = '',
+  onOpenChange = null,
+  doc = globalThis.document,
+  win = globalThis.window,
+} = {}) {
+  const root = doc.createElement('div');
+  root.className = EDITOR_SHELL_CLASSES.suiteFileMenu;
+  if (id) root.id = id;
+  if (!root.dataset) root.dataset = {};
+  root.dataset.open = 'false';
+
+  const trigger = button ?? doc.createElement('button');
+  if (!button) {
+    trigger.type = 'button';
+    trigger.textContent = label;
+  } else if (label && !trigger.textContent) {
+    trigger.textContent = label;
+  }
+  trigger.classList?.add?.(EDITOR_SHELL_CLASSES.suiteMenuBtn);
+  trigger.setAttribute('aria-haspopup', 'menu');
+  trigger.setAttribute('aria-expanded', 'false');
+
+  const panel = doc.createElement('div');
+  panel.className = [
+    EDITOR_SHELL_CLASSES.suiteFilePanel,
+    align === 'right' ? 'is-right' : '',
+    panelClassName,
+  ].filter(Boolean).join(' ');
+  panel.setAttribute('role', 'menu');
+  panel.hidden = true;
+
+  let isOpenState = false;
+  const setOpen = (next, { focusTrigger = false } = {}) => {
+    const open = Boolean(next);
+    if (open === isOpenState) return;
+    isOpenState = open;
+    panel.hidden = !open;
+    root.dataset.open = String(open);
+    root.classList?.toggle?.('is-open', open);
+    trigger.classList?.toggle?.('is-open', open);
+    trigger.setAttribute('aria-expanded', String(open));
+    if (!open && focusTrigger) trigger.focus?.({ preventScroll: true });
+    if (typeof onOpenChange === 'function') onOpenChange(open);
+  };
+
+  const close = (focusTrigger = false) => setOpen(false, { focusTrigger });
+  const open = () => setOpen(true);
+  const toggle = () => setOpen(!isOpenState);
+
+  const setItems = nextItems => {
+    const nodes = [];
+    for (const item of nextItems ?? []) {
+      const node = buildFileMenuItem(item, { close, doc });
+      if (node) nodes.push(node);
+    }
+    if (typeof panel.replaceChildren === 'function') {
+      panel.replaceChildren(...nodes);
+    } else {
+      panel.textContent = '';
+      for (const node of nodes) panel.append?.(node);
+    }
+  };
+
+  setItems(items);
+  root.append(trigger, panel);
+
+  const onTriggerClick = event => {
+    event?.stopPropagation?.();
+    toggle();
+  };
+  const onOutsidePointer = event => {
+    if (!isOpenState) return;
+    const target = event?.target;
+    if (typeof root.contains === 'function' && root.contains(target)) return;
+    if (target === trigger || (typeof panel.contains === 'function' && panel.contains(target))) return;
+    close(false);
+  };
+  const onKeyDown = event => {
+    if (!isOpenState || event?.key !== 'Escape') return;
+    close(true);
+  };
+
+  trigger.addEventListener?.('click', onTriggerClick);
+  win?.addEventListener?.('pointerdown', onOutsidePointer);
+  win?.addEventListener?.('keydown', onKeyDown);
+
+  return {
+    element: root,
+    trigger,
+    panel,
+    isOpen: () => isOpenState,
+    open,
+    close,
+    toggle,
+    setItems,
+    destroy() {
+      trigger.removeEventListener?.('click', onTriggerClick);
       win?.removeEventListener?.('pointerdown', onOutsidePointer);
       win?.removeEventListener?.('keydown', onKeyDown);
       root.remove?.();

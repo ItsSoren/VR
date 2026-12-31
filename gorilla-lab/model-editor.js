@@ -30,6 +30,8 @@ import {
   upgradeTransformButton,
   syncTransformToolButtons,
   createViewSettingsPopover,
+  createFileMenu,
+  syncSuiteSwitcher,
 } from './editor-shell.js';
 
 // GORILLA / FOUNDRY. Part transforms are authored in model coordinates.
@@ -377,6 +379,11 @@ function remember(){
   updateHistoryButtons();
 }
 function updateHistoryButtons(){
+  if(sculptWorkspace){
+    $('undo-action').disabled=false;
+    $('redo-action').disabled=false;
+    return;
+  }
   $('undo-action').disabled=!undoStack.length;
   $('redo-action').disabled=!redoStack.length;
 }
@@ -1861,18 +1868,146 @@ $('show-all-parts').onclick=()=>{
   status('Toutes les pièces sont visibles.');
 };
 $('save').onclick=$('publish-save').onclick=saveNow;
-$('undo-action').onclick=undo;
-$('redo-action').onclick=redo;
+$('undo-action').onclick=()=>{if(sculptWorkspace)sculptWorkspace.undo();else undo();};
+$('redo-action').onclick=()=>{if(sculptWorkspace)sculptWorkspace.redo();else redo();};
+const suiteExportFormatEl=$('export-format');
+const suiteExportBtnEl=$('export');
+const suiteImportBtnEl=$('import');
+const suiteFileMenu=createFileMenu({
+  id:'foundry-file-menu',
+  label:'Fichier ▾',
+  items:[],
+  onOpenChange(open){if(open)updateSuiteFileMenu();},
+});
+$('foundry-file-menu-slot')?.append(suiteFileMenu.element);
+function updateSuiteFileMenu(){
+  if(sculptWorkspace){
+    suiteFileMenu.setItems([
+      {type:'heading',label:'Entité'},
+      {label:'Nouvelle sphère',onClick:()=>sculptWorkspace?.newSphere()},
+      {label:'Nouveau cube',onClick:()=>sculptWorkspace?.newCube()},
+      '---',
+      {label:'Enregistrer l’entité',shortcut:'Ctrl S',onClick:()=>sculptWorkspace?.save()},
+      {label:'Importer JSON',onClick:()=>sculptWorkspace?.importEntity()},
+      {label:'Exporter l’entité',onClick:()=>sculptWorkspace?.exportEntity()},
+      '---',
+      ...(sculptWorkspace.canApplyMap?.()
+        ?[{label:'Appliquer à la carte',onClick:()=>sculptWorkspace?.applyToMap()}]:[]),
+      {label:'Placer sur la carte',onClick:()=>sculptWorkspace?.placeOnMap()},
+      '---',
+      {label:'Retour au jeu',onClick:()=>{location.assign('./index.html');}},
+    ]);
+    return;
+  }
+  const hasModel=Boolean(currentModel());
+  suiteFileMenu.setItems([
+    {type:'heading',label:'Modèle'},
+    {label:'Nouveau modèle',onClick:()=>$('new-model')?.click()},
+    {label:'Dupliquer',disabled:!hasModel,onClick:()=>$('duplicate-model')?.click()},
+    {label:'Exemples',onClick:()=>$('example')?.click()},
+    '---',
+    {label:'Enregistrer',shortcut:'Ctrl S',onClick:()=>$('save')?.click()},
+    {type:'row',label:'Format',element:suiteExportFormatEl,closeOnClick:false},
+    {element:suiteExportBtnEl,label:'Exporter',closeOnClick:true},
+    {element:suiteImportBtnEl,label:'Importer JSON',closeOnClick:true},
+    '---',
+    {label:'Supprimer le modèle',danger:true,disabled:!hasModel,onClick:()=>$('delete-model')?.click()},
+    '---',
+    {label:'Retour au jeu',onClick:()=>{if(!dirty||saveNow())location.assign('./index.html');}},
+  ]);
+}
+function syncSuiteUrlAndTabs(active){
+  const url=new URL(location.href);
+  if(active==='entities')url.searchParams.set('sculpt','1');
+  else url.searchParams.delete('sculpt');
+  try{history.replaceState(null,'',url.pathname+url.search+url.hash);}catch{}
+  syncSuiteSwitcher(document,active,url.search);
+}
+function renderFoundryProps(){
+  const heading=$('foundry-props-heading');
+  const body=$('foundry-props-body');
+  if(!heading||!body)return;
+  const info=sculptWorkspace?.getPropertiesInfo?.()??(()=>{
+    const model=currentModel();
+    const parts=model?.parts?.length??0;
+    return {
+      heading:'Propriétés du modèle',
+      rows:[
+        ['Nom',model?.name||'Aucun modèle'],
+        ['Format',model?.kind==='avatar'?'Avatar joueur':'Modèle 3D'],
+        ['Pièces',`${parts} / ${modelLimits.parts}`],
+        ['Rôle',model?.behavior||'Décor'],
+        ['Collision',model?.hitbox?.mode==='box'||model?.hitbox?.mode==='custom'?'Manuelle':'Auto'],
+      ],
+    };
+  })();
+  heading.textContent=info.heading;
+  body.replaceChildren(...info.rows.map(([label,val])=>{
+    const row=document.createElement('div');
+    row.className='es-props-row';
+    const k=document.createElement('span');k.textContent=label;
+    const v=document.createElement('strong');v.textContent=val;
+    row.append(k,v);
+    return row;
+  }));
+}
+const propsBtn=$('properties');
+const propsPanel=$('foundry-props-panel');
+const propsWrap=$('foundry-props-wrap');
+function closePropsPopover(){
+  if(!propsPanel||!propsBtn)return;
+  propsPanel.hidden=true;
+  propsBtn.setAttribute('aria-expanded','false');
+  propsBtn.classList.remove('is-open');
+}
+if(propsBtn&&propsPanel){
+  propsBtn.onclick=event=>{
+    event.stopPropagation();
+    if(propsPanel.hidden){
+      suiteFileMenu.close();
+      renderFoundryProps();
+      propsPanel.hidden=false;
+      propsBtn.setAttribute('aria-expanded','true');
+      propsBtn.classList.add('is-open');
+    }else closePropsPopover();
+  };
+  document.addEventListener('pointerdown',event=>{
+    if(!propsPanel.hidden&&propsWrap&&!propsWrap.contains(event.target))closePropsPopover();
+  });
+  window.addEventListener('keydown',event=>{
+    if(event.key==='Escape'&&!propsPanel.hidden){closePropsPopover();propsBtn.focus();}
+  });
+}
+for(const tab of document.querySelectorAll('.es-suite-tab[data-suite-tab]')){
+  const target=tab.dataset.suiteTab;
+  if(target==='models')tab.addEventListener('click',event=>{
+    if(!sculptWorkspace)return;
+    event.preventDefault();
+    sculptWorkspace.close();
+  });
+  if(target==='entities')tab.addEventListener('click',event=>{
+    event.preventDefault();
+    if(!sculptWorkspace)$('entity-sculptor').click();
+  });
+}
+$('play')?.addEventListener('click',event=>{
+  if(!sculptWorkspace&&dirty&&!saveNow())event.preventDefault();
+});
+syncSuiteSwitcher(document,'models',location.search);
+updateSuiteFileMenu();
 $('entity-sculptor').onclick=()=>{
   if(sculptWorkspace){sculptWorkspace.close();return;}
   if(!renderer){status('WebGL indisponible pour la sculpture.',true);return;}
   if(gizmo?.dragging)return;
-  closeMenu();pickStart=rightStart=null;
+  closeMenu();closePropsPopover();suiteFileMenu.close();pickStart=rightStart=null;
   orbit.enabled=false;gizmo.enabled=false;
   try{
     sculptWorkspace=openEntitySculptor({canvas,renderer,onClose(){
       sculptWorkspace=null;orbit.enabled=true;gizmo.enabled=true;
       $('entity-sculptor').textContent='Entités & Avatars';
+      syncSuiteUrlAndTabs('models');
+      updateSuiteFileMenu();
+      updateHistoryButtons();
       refreshModel();
     },onOpenAvatar(){
       if(sculptWorkspace)sculptWorkspace.close();
@@ -1882,6 +2017,9 @@ $('entity-sculptor').onclick=()=>{
       status('Avatar joueur / Rig prêt — clique sur « Entités & Avatars » pour revenir sculpter.');
     }});
     $('entity-sculptor').textContent='Retour aux modèles';
+    syncSuiteUrlAndTabs('entities');
+    updateSuiteFileMenu();
+    updateHistoryButtons();
   }catch(error){orbit.enabled=true;gizmo.enabled=true;status(error.message,true);}
 };
 $('export').onclick=doExport;

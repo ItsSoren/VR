@@ -327,11 +327,6 @@
   .insert-palette #delete-library-model:hover:not(:disabled){background:#543330}
   .insert-palette #delete-library-model:disabled{opacity:.35}
   .insert-palette #delete-library-model[hidden]{display:none}
-  #open-model-editor{white-space:nowrap;font-weight:650;color:#c7e8dd;text-decoration:none;
-    border:1px solid #4c6c67;border-radius:4px;padding:6px 9px;background:#293a39}
-  #open-model-editor:hover{background:#364e49}
-  @media(max-width:1020px){#open-model-editor{padding:5px 6px;font-size:11px}}
-
   .model-count-hint{padding:8px 0 0;border-top:1px solid #47515b;color:#9eb6c1!important}
   .insert-palette[data-mode="model"] #model-library{width:100%;background:#18272f;
     border-color:#71898b;font-size:13px;min-height:34px}
@@ -589,26 +584,80 @@
   #world-dialog footer{margin-top:8px;color:#ffd2b8}
   @media(max-width:700px){#world-dialog .world-columns{grid-template-columns:1fr}}
 </style>
-<style>#stage label{display:flex;justify-content:space-between;align-items:center;margin:.45rem 0;gap:.45rem}#stage input[type=number]{width:6rem}#stage input[type=text]{min-width:0;width:70%}#stage p{color:#a5c6cf;font-size:.86rem}</style>
+<style>
+  #stage label{display:flex;justify-content:space-between;align-items:center;margin:.45rem 0;gap:.45rem}
+  #stage input[type=number]{width:6rem}#stage input[type=text]{min-width:0;width:70%}#stage p{color:#a5c6cf;font-size:.86rem}
+  /* R155 Suite Header integration */
+  body.es-map-editor.es-has-suite .command-bar{padding:3px 8px;min-height:0;margin:0 0 4px}
+  body.es-map-editor.es-has-suite .command-bar .tool-help{margin:0;min-height:14px;line-height:1.25}
+  body.es-map-editor.es-has-suite .es-ribbon .viewport-layout{margin:0;font-size:11px;color:#b8c7d4}
+  body.es-map-editor.es-has-suite .es-ribbon .viewport-layout select{height:26px;min-height:26px;max-width:150px}
+  body.es-map-editor.es-has-suite .es-ribbon .active-selection{max-width:240px;font-size:11px;color:#e1b279;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  body.es-map-editor.es-has-suite .es-ribbon .precision-menu>summary{display:inline-flex;align-items:center;height:26px;min-height:26px;padding:0 8px;font-size:11.5px;border-radius:4px;background:#2d3842;border:1px solid #455461;color:#dfe8ee}
+  body.es-map-editor.es-has-suite .es-ribbon .precision-menu>summary:hover{background:#3a4753;border-color:#697d8f;color:#fff}
+  body.es-map-editor.es-has-suite .es-ribbon .precision-options{position:fixed;z-index:130;right:auto;top:auto}
+  body.es-map-editor.es-has-suite .es-ribbon .precision-options label{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:8px;white-space:nowrap;width:100%}
+  body.es-map-editor.es-has-suite .es-ribbon .precision-options a,
+  body.es-map-editor.es-has-suite .es-ribbon .precision-options button{width:100%;justify-content:flex-start}
+  body.es-map-editor.es-has-suite #suite-file-anchor{display:inline-flex;align-items:center}
+  body.es-map-editor.es-has-suite #suite-ribbon-menus{display:inline-flex;align-items:center;gap:4px;flex-shrink:0}
+  body.es-map-editor.es-has-suite .es-ribbon .precision-menu{flex-shrink:0}
+  body.es-map-editor.es-has-suite #suite-file-stash{display:none!important}
+</style>
 <link rel="stylesheet" href="./editor-shell.css">
 </head>
-<body class="es-map-editor">
-  <header class="header es-topbar">
-    <h1>Atelier des cartes <small style="font-size:11px;color:var(--muted)">Gorilla Lab {{LAB_RELEASE}}</small></h1>
-    <a href="./">Retour au jeu</a>
-    <a href="./model-editor.html" id="open-model-editor" title="Ouvrir GORILLA / FOUNDRY pour créer et modifier les modèles">✎ Atelier modèles</a>
-    <div class="header-actions">
-      <label class="compact">Vues<select id="layout-mode" class="compact" aria-label="Disposition des fenêtres">
-        <option value="split">3D + plan</option><option value="only-3d" selected>3D uniquement</option>
-        <option value="only-plan">Plan uniquement</option><option value="stack">Vues empilées</option>
-      </select></label>
-      <button id="sidebar-toggle" title="Masquer ou afficher le panneau de propriétés">Propriétés</button>
-      <button id="workspace-fullscreen" aria-pressed="false" title="Éditeur plein écran">⛶ Plein écran</button>
-      <a href="./editor.html?exercise=signal">SIGNAL 03 · Atelier</a><button id="new-example">Arène de départ</button>
-      <button id="blank-map">Nouvelle map</button>
+<body class="es-map-editor es-has-suite">
+  <header class="es-suite-header" id="suite-header">
+    <div class="es-suite-bar">
+      <div class="es-suite-left">
+        <div class="es-suite-brand">
+          <span class="es-suite-brand-glyph" aria-hidden="true">G</span>
+          <strong>Gorilla Lab</strong>
+          <span class="es-suite-version">{{LAB_RELEASE}}</span>
+        </div>
+        <span id="suite-file-anchor"></span>
+        <button type="button" class="es-suite-menu-btn" id="sidebar-toggle" title="Masquer ou afficher le panneau de propriétés">Propriétés</button>
+      </div>
+      <div class="es-suite-center">
+        <nav class="es-suite-switcher" aria-label="Atelier">
+          <a class="es-suite-tab is-active" data-suite-tab="cards" aria-current="page" href="./editor.html">Cartes</a>
+          <a class="es-suite-tab" data-suite-tab="models" id="open-model-editor" href="./model-editor.html" title="Ouvrir GORILLA / FOUNDRY pour créer et modifier les modèles">Modèles</a>
+          <a class="es-suite-tab" data-suite-tab="entities" href="./model-editor.html?sculpt=1" title="Ouvrir l’atelier Entités">Entités</a>
+        </nav>
+      </div>
+      <div class="es-suite-right">
+        <div class="es-history-pair" role="group" aria-label="Historique">
+          <button type="button" id="undo" title="Annuler · Ctrl Z" aria-label="Annuler">↶</button>
+          <button type="button" id="redo" disabled title="Rétablir · Ctrl Y / Ctrl Maj Z" aria-label="Rétablir">↷</button>
+        </div>
+        <input class="es-suite-doc-name" id="map-title" type="text" maxlength="56" aria-label="Nom de la map" placeholder="Nom de la map">
+        <button type="button" id="test-map" class="es-suite-play-btn" title="Jouer cette map">▶ Jouer</button>
+      </div>
+    </div>
+    <div class="es-ribbon" id="suite-ribbon" aria-label="Commandes de la carte">
+      <div class="es-ribbon-group" id="suite-ribbon-view">
+        <label class="compact viewport-layout">Vues<select id="layout-mode" class="compact" aria-label="Disposition des fenêtres">
+          <option value="split">3D + plan</option><option value="only-3d" selected>3D uniquement</option>
+          <option value="only-plan">Plan uniquement</option><option value="stack">Vues empilées</option>
+        </select></label>
+        <button type="button" id="zoom-fit">Cadrer <kbd>F</kbd></button>
+        <button type="button" id="view-wire" aria-pressed="false" title="Afficher ou masquer les triangles (M)">Maillage</button>
+      </div>
+      <span class="es-ribbon-sep" aria-hidden="true"></span>
+      <div class="es-ribbon-group" id="suite-ribbon-tools">
+        <span id="suite-ribbon-menus"></span>
+        <button type="button" id="workspace-fullscreen" aria-pressed="false" title="Éditeur plein écran">⛶ Plein écran</button>
+      </div>
+      <span class="es-ribbon-sep" aria-hidden="true"></span>
+      <div class="es-ribbon-meta" id="suite-ribbon-meta"></div>
+    </div>
+    <div id="suite-file-stash" hidden aria-hidden="true">
+      <button type="button" id="blank-map">Nouvelle map</button>
+      <button type="button" id="new-example">Arène de départ</button>
+      <a id="signal-template" href="./editor.html?exercise=signal">SIGNAL 03 · Atelier</a>
       <label class="file">Importer JSON<input id="import-map" type="file" accept=".json,application/json"></label>
-      <button id="export-map">Exporter JSON</button>
-      <button id="test-map" class="primary">Jouer cette map</button>
+      <button type="button" id="export-map">Exporter JSON</button>
+      <a id="back-to-game" href="./">Retour au jeu</a>
     </div>
   </header>
   <main>
@@ -647,12 +696,6 @@
             <label class="compact" title="Alt : désactiver temporairement l’aimant et la grille"><input id="magnet" type="checkbox" checked> Aimant entre pièces</label>
             <label class="compact">Accroche<select id="magnet-mode"><option value="face">Faces</option><option value="edge">Arêtes</option></select></label>
             <label class="compact">Portée<select id="magnet-distance"><option value=".04">Faible · 4 cm</option><option value=".10" selected>Moyenne · 10 cm</option><option value=".25">Forte · 25 cm</option></select></label>
-            <button id="zoom-fit">Cadrer <kbd>F</kbd></button>
-            <button id="view-wire" aria-pressed="false" title="Afficher ou masquer les triangles (M)">Maillage</button>
-            <span class="es-history-pair" role="group" aria-label="Historique">
-              <button id="undo" title="Annuler · Ctrl Z">↶ Annuler <kbd>Ctrl Z</kbd></button>
-              <button id="redo" disabled title="Rétablir · Ctrl Y / Ctrl Maj Z">↷ Rétablir <kbd>Ctrl Y</kbd></button>
-            </span>
             <label class="compact">Largeur 3D<input id="view-split" type="range" min="25" max="80" value="62" style="width:88px" title="Répartir les vues"></label>
           </div>
         </div>

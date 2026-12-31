@@ -46,6 +46,8 @@ import {
   mountTransformRailGroup,
   syncTransformToolButtons,
   createViewSettingsPopover,
+  createFileMenu,
+  syncSuiteSwitcher,
 } from './editor-shell.js';
 import {
   parseMap, arenaMap, exampleMap, makePiece, mapMaterials, materialColors, surfacePresets,
@@ -167,10 +169,36 @@ function applyLayout(){
   requestAnimationFrame(()=>{resizeRenderer();resizePlan();});
 }
 for(const id of ['layout-mode','view-split','sidebar-width'])$(id).addEventListener('input',applyLayout);
-$('open-model-editor').addEventListener('click',event=>{
-  const activeExercise=new URLSearchParams(location.search).get('exercise');
-  if(activeExercise)event.currentTarget.href='./model-editor.html?exercise='+encodeURIComponent(activeExercise);
-  else event.currentTarget.href='./model-editor.html';
+const suiteHeader=$('suite-header');
+if(suiteHeader){
+  syncSuiteSwitcher(suiteHeader,'cards',location.search);
+  const fileAnchor=$('suite-file-anchor');
+  const importLabel=$('import-map')?.closest('label');
+  if(fileAnchor){
+    const fileMenu=createFileMenu({
+      id:'map-file-menu',
+      label:'Fichier ▾',
+      items:[
+        {type:'heading',label:'Carte'},
+        {element:$('blank-map')},
+        {type:'separator'},
+        {type:'heading',label:'Exemples'},
+        {element:$('new-example')},
+        {element:$('signal-template')},
+        {type:'separator'},
+        {type:'heading',label:'Échange'},
+        {element:importLabel,closeOnClick:false},
+        {element:$('export-map')},
+        {type:'separator'},
+        {element:$('back-to-game')},
+      ],
+    });
+    fileAnchor.append(fileMenu.element);
+    $('import-map')?.addEventListener('change',()=>fileMenu.close());
+  }
+}
+$('open-model-editor')?.addEventListener('click',event=>{
+  if(suiteHeader)syncSuiteSwitcher(suiteHeader,'cards',location.search);
 });
 $('sidebar-toggle').onclick=()=>{document.body.classList.toggle('inspector-hidden');applyLayout();};
 const divider=$('view-divider');
@@ -275,14 +303,14 @@ function buildWorkspaceShell(){
   main.append(insert);
   const toolRow=document.querySelector('.command-bar .command-row');
   oldTools.remove();
-  const actions=toolRow.querySelector('.actions');
-  actions.classList.add('viewport-actions');
+  const ribbonMenus=$('suite-ribbon-menus');
+  const ribbonMeta=$('suite-ribbon-meta');
   const layout=$('layout-mode').closest('label');
   layout.classList.add('viewport-layout');
-  toolRow.prepend(layout);
   const status=make('span','active-selection','Aucune sélection');
   status.id='active-selection';
-  layout.after(status);
+  if(ribbonMeta)ribbonMeta.append(status);
+  else layout.after(status);
   const settings=make('details','precision-menu');
   settings.id='precision-menu';
   settings.append(make('summary','','Accrochage ▾'));
@@ -290,7 +318,19 @@ function buildWorkspaceShell(){
   const precisionIds=['snap','magnet','magnet-mode','magnet-distance','view-split'];
   for(const id of precisionIds){const input=$(id);if(input)inner.append(input.closest('label'));}
   settings.append(inner);
-  toolRow.append(settings);
+  if(ribbonMenus)ribbonMenus.append(settings);
+  else toolRow.append(settings);
+  if(ribbonMenus)toolRow.hidden=true;
+  const placeRibbonPopover=details=>{
+    if(!details.open)return;
+    const panel=details.querySelector('.precision-options');
+    const summary=details.querySelector('summary');
+    if(!panel||!summary||!summary.getBoundingClientRect)return;
+    const rect=summary.getBoundingClientRect();
+    panel.style.top=Math.round(rect.bottom+5)+'px';
+    panel.style.left=Math.round(Math.max(8,Math.min(rect.left,window.innerWidth-260)))+'px';
+    panel.style.right='auto';
+  };
   const showInsert=(mode)=>{
     if(mode==='close'){insert.hidden=true;return;}
     const showingModels=mode==='model';
@@ -352,6 +392,26 @@ function buildWorkspaceShell(){
   createOptions.append(generatorButton,projectButton,sketchLink);
   createMenu.append(createOptions);
   settings.before(createMenu);
+  for(const details of [createMenu,settings]){
+    details.addEventListener('toggle',()=>{
+      if(details.open){
+        for(const other of [createMenu,settings])if(other!==details)other.open=false;
+        placeRibbonPopover(details);
+      }
+    });
+  }
+  window.addEventListener('pointerdown',event=>{
+    for(const details of [createMenu,settings]){
+      if(details.open&&!details.contains(event.target))details.open=false;
+    }
+  });
+  window.addEventListener('keydown',event=>{
+    if(event.key==='Escape'){createMenu.open=false;settings.open=false;}
+  });
+  window.addEventListener('resize',()=>{
+    if(createMenu.open)placeRibbonPopover(createMenu);
+    if(settings.open)placeRibbonPopover(settings);
+  });
   modelAction.onclick=()=>{
     if(!selectedModel())return;
     setTool('model');
@@ -676,7 +736,7 @@ const defaultMap=()=>{
   next.pieces.push(assetPiece('chrome-sphere',new T.Vector3(labProbe.x,labProbe.y,labProbe.z)));
   return parseMap(next);
 };
-map=defaultMap();
+map=parseMap({format:'gorilla-lab-map',version:1,name:'Chargement…',worldSize:48,spawn:{x:0,y:.06,z:3},pieces:[]});
 const mirror=new T.Mesh(new T.BoxGeometry(1.8,2.03,.10),new T.MeshStandardMaterial({color:'#8daebc',metalness:.9,roughness:.12}));
 mirror.position.set(labMirror.x,labMirror.y,labMirror.z);
 mirror.userData.editorAssetId='lab-mirror';
@@ -2080,6 +2140,7 @@ function sync() {
     setPieceVisibility(pieceViewIds.length-1,true);
   }
   $('map-name').value = map.name;
+  if($('map-title')&&document.activeElement!==$('map-title'))$('map-title').value = map.name;
   $('map-world-size').value=map.worldSize??240;
   $('map-boundary').value=map.boundary?.diameter??0;
   $('map-ceiling').value=map.boundary?.ceiling??128;
@@ -2965,6 +3026,14 @@ $('map-name').onchange = event => {
   map = parseMap(map);
   sync();
 };
+if($('map-title')){
+  $('map-title').onchange = event => {
+    remember();
+    map.name = event.target.value;
+    map = parseMap(map);
+    sync();
+  };
+}
 $('piece-search').addEventListener('input',updatePieceList);
 $('pieces').onchange = event => {if(event.target.value!=='')choose(Number(event.target.value));};
 $('focus-piece').onclick=()=>{
@@ -3712,17 +3781,26 @@ const worldEditor=createWorldEditor($('world-dialog'),{
 });
 
 async function startEditor(){
-if(exercise==='blackwater')map=parseMap(blackwaterLab());
-if(exercise==='poolroom')map=parseMap(poolRoom());
-if(exercise==='mining')map=parseMap(miningCourse());
-if(exercise==='validation')map=parseMap(createValidationCourse());
-if(exercise==='lunar')map=parseMap(createLunarCourse());
-if(exercise==='signal')map=parseMap(signalCourse());
-if(entityDemo)map=parseMap(entityExercise());
+let loadedActive=false;
+const loadExerciseMap=()=>{
+  if(exercise==='blackwater')return parseMap(blackwaterLab());
+  if(exercise==='poolroom')return parseMap(poolRoom());
+  if(exercise==='mining')return parseMap(miningCourse());
+  if(exercise==='validation')return parseMap(createValidationCourse());
+  if(exercise==='lunar')return parseMap(createLunarCourse());
+  if(exercise==='signal')return parseMap(signalCourse());
+  if(entityDemo)return parseMap(entityExercise());
+  return null;
+};
 try {
   let loadedFromGame=false;
-  if(editorParams.get('project')==='1')await worldEditor.restore(editorParams.get('card'));
-  else if(editorParams.get('fromGame')==='1'){const raw=await readLocalMap('gorilla-lab-editor-from-game');if(raw){map=parseMap(raw);loadedFromGame=true;}}
+  if(editorParams.get('project')==='1'){
+    await worldEditor.restore(editorParams.get('card'));
+    loadedActive=Boolean(worldEditor.active);
+  }else if(editorParams.get('fromGame')==='1'){
+    const raw=await readLocalMap('gorilla-lab-editor-from-game');
+    if(raw){map=parseMap(raw);loadedFromGame=true;loadedActive=true;}
+  }
   const draft = worldEditor.active||loadedFromGame?null:await readLocalMap(draftKey);
   if (draft) {
     const saved=parseMap(draft);
@@ -3737,9 +3815,14 @@ try {
           notice('Carte mise à niveau : relief, objets et éléments du Spawn désormais éditables.');
         }else map=saved;
       }else map=saved;
+      loadedActive=true;
     }
   }
 } catch {}
+if(!loadedActive){
+  const exMap=loadExerciseMap();
+  map=exMap??defaultMap();
+}
 applyEditedModel();
 await applyEditedEntity();
 setTool('move');
