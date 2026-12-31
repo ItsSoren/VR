@@ -1,6 +1,7 @@
 import * as T from 'three';
 import {surfaceSounds,ambientSounds,maxSoundAssets,maxSoundAssetLength,normalizeSurfaceSound,normalizeSoundZones,normalizeSoundAssets} from './map-audio-format.js';
 import {createMapAudio} from './map-audio.js';
+import {openAudioStudio} from './audio-studio.js';
 
 const profileFields=[
   ['volume','Volume',0,1,.01],['volumeVariation','Variation de volume',0,.8,.01],
@@ -166,10 +167,35 @@ export function createAudioEditor({container,scene,getMap,getPiece,getCenter,rem
     const audioFiles=map.soundAssets??[];
     const input=Object.assign(make('input'),{type:'file',accept:'audio/*'});
     input.disabled=audioFiles.length>=maxSoundAssets;
+    function saveStudioAsset({name,dataUrl},replaceId=null){
+      if(getMap()!==map)return;
+      const current=map.soundAssets??[];
+      const asset={id:replaceId??`audio-${crypto.randomUUID()}`,name,data:dataUrl};
+      const candidate=replaceId?current.map(item=>item.id===replaceId?asset:item):[...current,asset];
+      const next=normalizeSoundAssets(candidate);
+      if(!next.some(item=>item.id===asset.id)){
+        setStatus(`Enregistrement impossible. Vérifiez la taille ou la limite de ${maxSoundAssets} sons.`);return;
+      }
+      remember();map.soundAssets=next;activeAsset=asset.id;stopPreview();save();refresh();
+      setStatus(replaceId?`Son « ${name} » mis à jour.`:`Son « ${name} » ajouté aux menus de sélection.`);
+    }
+    const openStudioBtn=button('Studio audio (enregistrer / effets / compresser)',()=>{
+      if(audioFiles.length>=maxSoundAssets){setStatus(`Limite de ${maxSoundAssets} sons atteinte. Éditez ou supprimez un son existant.`);return;}
+      stopPreview();
+      openAudioStudio({onSave:result=>saveStudioAsset(result)});
+    });
+    openStudioBtn.style.width='100%';
     input.onchange=()=>{
       const file=input.files[0];
       if(!file)return;
-      if(!file.type.startsWith('audio/')||file.size>450_000){setStatus('Choisissez un fichier audio de moins de 450 ko.');return;}
+      if(!file.type.startsWith('audio/')){setStatus('Choisissez un fichier audio.');return;}
+      if(file.size>450_000){
+        stopPreview();
+        openAudioStudio({initialFile:file,onSave:result=>saveStudioAsset(result)});
+        setStatus('Fichier > 450 ko ouvert dans le Studio audio pour rogner et compresser.');
+        input.value='';
+        return;
+      }
       const reader=new FileReader();
       reader.onload=()=>{
         if(getMap()!==map)return;
@@ -179,18 +205,26 @@ export function createAudioEditor({container,scene,getMap,getPiece,getCenter,rem
         const current=map.soundAssets??[];
         const next=normalizeSoundAssets([...current,asset]);
         if(data.length>maxSoundAssetLength||!next.some(item=>item.id===asset.id)){
-          setStatus(`Import impossible. Vérifiez la taille, le format ou la limite de ${maxSoundAssets} sons.`);return;
+          stopPreview();
+          openAudioStudio({initialFile:file,onSave:result=>saveStudioAsset(result)});
+          setStatus('Format ou taille incompatible — ouvert dans le Studio audio pour convertir/compresser.');return;
         }
         remember();map.soundAssets=next;activeAsset=asset.id;save();refresh();setStatus('Son ajouté aux menus de sélection.');
       };
       reader.onerror=()=>setStatus('Impossible de lire ce fichier.');
       reader.readAsDataURL(file);
     };
-    assets.append(control('Importer un fichier audio (450 ko maximum)',input));
+    assets.append(openStudioBtn,control('Importer un fichier audio (auto-studio si > 450 ko)',input));
     if(!audioFiles.length)return;
     const selection=make('select');
     for(const {id,name} of audioFiles)selection.add(new Option(name,id));
     if(audioFiles.some(item=>item.id===activeAsset))selection.value=activeAsset;
+    const editBtn=button('Éditer / effets',()=>{
+      const item=audioFiles.find(entry=>entry.id===selection.value);
+      if(!item)return;
+      stopPreview();
+      openAudioStudio({initialName:item.name,initialDataUrl:item.data,onSave:result=>saveStudioAsset(result,item.id)});
+    });
     const remove=button('Supprimer le son',()=>{
       remember();map.soundAssets=audioFiles.filter(item=>item.id!==selection.value);
       stopPreview();save();refresh();
@@ -209,7 +243,7 @@ export function createAudioEditor({container,scene,getMap,getPiece,getCenter,rem
     updateUsage();
     const buttons=previewActions(()=>normalizeSurfaceSound({clip:selection.value,volume:.8,
       volumeVariation:0,rateVariation:0,pitchVariation:0}));
-    buttons.append(remove);
+    buttons.append(editBtn,remove);
     assets.append(control('Son importé',selection),buttons,usage);
   }
   function refresh(){
