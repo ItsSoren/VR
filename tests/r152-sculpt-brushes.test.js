@@ -471,3 +471,107 @@ test('R152 createSculptDeltaHistory stores sparse deltas, evicts past maxSteps, 
 
   geo.dispose();
 });
+
+test('R152 review regressions: strength=0 no-op, scale-invariant clayStrips, mirror plane, pinch/crease clamp, sampler & delta validation',()=>{
+  const center=new T.Vector3(0,0,0),zero=new T.Vector3();
+
+  // strength=0 must not deform clay, clayStrips, or snakeHook
+  {
+    const geo=makePlaneGrid(2,20);
+    const pos=geo.attributes.position.array;
+    pos[Math.floor(pos.length/6)*3+1]=0.25;
+    geo.computeVertexNormals();
+    const adj=sculptNeighbors(geo),n=geo.attributes.normal.array;
+    const weights=sculptInfluence(pos,adj,center,0.5);
+    for(const [tool,tr] of [['clay',zero],['clayStrips',new T.Vector3(1,0,0)],['snakeHook',new T.Vector3(0,0.3,0)]]){
+      const out=pos.slice();
+      shapeSculpt(out,pos,n,adj,weights,center,tool,tr,0);
+      assert.deepEqual(Array.from(out),Array.from(pos),`${tool} with strength=0 must be a no-op`);
+    }
+    geo.dispose();
+  }
+
+  // clayStrips remains anisotropic at small Gorilla Lab brush radius (r=0.08m)
+  {
+    const geo=makePlaneGrid(0.4,32);
+    const adj=sculptNeighbors(geo),pos=geo.attributes.position.array,n=geo.attributes.normal.array;
+    const weights=sculptInfluence(pos,adj,center,0.08);
+    const out=pos.slice();
+    shapeSculpt(out,pos,n,adj,weights,center,'clayStrips',new T.Vector3(0.05,0,0),0.02);
+    let alongH=0,perpH=0;
+    for(const [id] of weights){
+      const x=Math.abs(pos[id*3]),z=Math.abs(pos[id*3+2]),y=out[id*3+1];
+      if(x>0.04&&x<0.06&&z<0.01)alongH=Math.max(alongH,y);
+      if(z>0.04&&z<0.06&&x<0.01)perpH=Math.max(perpH,y);
+    }
+    assert.ok(alongH>perpH*2,`expected strong clayStrips anisotropy at r=0.08: along=${alongH} perp=${perpH}`);
+    geo.dispose();
+  }
+
+  // mirror=true reflects options.planeOrigin and options.planeNormal
+  {
+    const geo=makePlaneGrid(2,20);
+    const pos=geo.attributes.position.array;
+    for(let i=0;i<pos.length/3;i++)pos[i*3+1]=Math.abs(pos[i*3])*0.5;
+    geo.computeVertexNormals();
+    const adj=sculptNeighbors(geo),n=geo.attributes.normal.array;
+    const cR=new T.Vector3(0.5,0.25,0),cL=new T.Vector3(-0.5,0.25,0);
+    const nR=new T.Vector3(-0.5,1,0).normalize();
+    const out=pos.slice();
+    shapeSculpt(out,pos,n,adj,sculptInfluence(pos,adj,cR,0.3),cR,'flatten',zero,1,false,{planeOrigin:cR,planeNormal:nR});
+    shapeSculpt(out,pos,n,adj,sculptInfluence(pos,adj,cL,0.3),cL,'flatten',zero,1,true,{planeOrigin:cR,planeNormal:nR});
+    let maxAsym=0;
+    for(let i=0;i<pos.length/3;i++){
+      const x=pos[i*3],z=pos[i*3+2];
+      if(x<-0.25&&x>-0.75){
+        for(let j=0;j<pos.length/3;j++){
+          if(Math.abs(pos[j*3]+x)<1e-4&&Math.abs(pos[j*3+2]-z)<1e-4){
+            maxAsym=Math.max(maxAsym,Math.abs(out[i*3+1]-out[j*3+1]));
+          }
+        }
+      }
+    }
+    assert.ok(maxAsym<1e-5,`mirrored flatten plane asymmetry too high: ${maxAsym}`);
+    geo.dispose();
+  }
+
+  // High-strength pinch & crease do not cross brush center and invert mesh
+  {
+    const geo=makePlaneGrid(2,24);
+    const adj=sculptNeighbors(geo),pos=geo.attributes.position.array,n=geo.attributes.normal.array;
+    const weights=sculptInfluence(pos,adj,center,0.5);
+    for(const tool of ['pinch','crease']){
+      const out=pos.slice();
+      shapeSculpt(out,pos,n,adj,weights,center,tool,zero,1.5);
+      for(const [id] of weights){
+        if(pos[id*3]>0.01)assert.ok(out[id*3]>=0,`${tool} must not cross center (+X -> -X)`);
+        if(pos[id*3]<-0.01)assert.ok(out[id*3]<=0,`${tool} must not cross center (-X -> +X)`);
+      }
+    }
+    geo.dispose();
+  }
+
+  // Stroke sampler guards non-finite coords & caps tiny-spacing floods
+  {
+    const s=createStrokeSampler({spacing:0,maxStamps:64});
+    s.reset(new T.Vector3(0,0,0));
+    const flood=s.sample(new T.Vector3(0.5,0,0));
+    assert.equal(flood.length,64);
+    assert.ok(Math.abs(flood[flood.length-1].x-0.5)<1e-6);
+    assert.equal(s.sample(new T.Vector3(Infinity,0,0)).length,0);
+    assert.equal(s.sample(new T.Vector3(NaN,0,0)).length,0);
+  }
+
+  // Delta history validates candidate bounds & recordDelta lengths
+  {
+    const h=createSculptDeltaHistory();
+    const before=new Float32Array([0,0,0, 1,0,0]);
+    const after=new Float32Array([0,1,0, 1,0,0, 2,0,0]);
+    assert.equal(h.record(before,after,[0,2,-1]),true);
+    const target=after.slice(0,6);
+    assert.equal(h.undo(target).count,1);
+    assert.deepEqual(Array.from(target),[0,0,0, 1,0,0]);
+    assert.equal(h.recordDelta({ids:[0],before:[1,2],after:[3]}),false);
+    assert.equal(h.recordDelta({ids:[0],before:[1,2,3],after:[4,5,6]}),true);
+  }
+});

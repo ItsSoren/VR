@@ -364,3 +364,76 @@ test('R153 brush ring preview builds oriented ring, inner ring, normal/tangent r
   assert.equal(ringGeo.attributes.position.count,25);
   ringGeo.dispose();
 });
+
+test('R153 review regressions: non-indexed/degenerate adjacency, scratch partial normals & stale guard, scale-invariant QEM, ring innerRatio clamp',()=>{
+  // Non-indexed geometry returns null instead of throwing
+  const nonIndexed=new T.BoxGeometry(1,1,1).toNonIndexed();
+  assert.equal(buildSculptAdjacency(nonIndexed),null);
+  assert.equal(getCachedAdjacency(nonIndexed),null);
+  nonIndexed.dispose();
+
+  // Degenerate self-loop triangle never puts a vertex in its own neighbor list
+  const degAdj=buildSculptAdjacency(new Uint16Array([0,0,1, 1,2,0]),3);
+  assert.deepEqual(Array.from(degAdj.getNeighbors(0)),[1,2]);
+  assert.ok(!Array.from(degAdj.getNeighbors(1)).includes(1));
+
+  // Reusable scratch partial normals match full computeVertexNormals across repeated stamps
+  const plane=makePlane(2,14);
+  const scratch=createSculptScratch(plane.attributes.position.count,plane.index.count);
+  const adj=getCachedAdjacency(plane);
+  const pos=plane.attributes.position.array;
+  const w1=sculptInfluence(pos,adj,new T.Vector3(-0.3,0,0),0.35);
+  const w2=sculptInfluence(pos,adj,new T.Vector3(0.3,0,0),0.35);
+  shapeSculpt(pos,pos.slice(),plane.attributes.normal.array,adj,w1,new T.Vector3(-0.3,0,0),'draw',new T.Vector3(),0.15);
+  applySculptPositionsInPlace(plane,w1,{adjacency:adj,scratch});
+  shapeSculpt(pos,pos.slice(),plane.attributes.normal.array,adj,w2,new T.Vector3(0.3,0,0),'draw',new T.Vector3(),0.12);
+  applySculptPositionsInPlace(plane,new Set(w2.map(([id])=>id)),{adjacency:adj,scratch});
+  const partialNormals=plane.attributes.normal.array.slice();
+  plane.computeVertexNormals();
+  let maxErr=0;
+  for(let i=0;i<partialNormals.length;i++){
+    maxErr=Math.max(maxErr,Math.abs(partialNormals[i]-plane.attributes.normal.array[i]));
+  }
+  assert.ok(maxErr<1e-5,`scratch partial normal max error ${maxErr}`);
+
+  // Stale adjacency after refineSculpt is detected and falls back safely
+  const stale=buildSculptAdjacency(plane);
+  assert.ok(refineSculpt(plane,[new T.Vector3(0,0,0)],0.5,0.08,undefined,{scratch}));
+  applySculptPositionsInPlace(plane,[plane.attributes.position.count-1],{adjacency:stale,scratch});
+  assert.ok(plane.attributes.normal.array.every(Number.isFinite));
+
+  // Invalid inputs return false cleanly
+  assert.equal(refineSculpt(plane,[new T.Vector3()],0,0.1),false);
+  assert.equal(simplifySculptQEM(plane,[new T.Vector3()],0.5,0),false);
+
+  // Scale-invariant QEM collapses flat half before high-curvature half at both 1.0x and 0.1x scale
+  for(const scale of [1.0,0.1]){
+    const g=makePlane(0.4*scale,24);
+    const p=g.attributes.position.array;
+    for(let i=0;i<p.length/3;i++){
+      const x=p[i*3]/scale,z=p[i*3+2]/scale;
+      if(x>0.02)p[i*3+1]=scale*0.04*Math.sin((x-0.02)*25)*Math.cos(z*25);
+    }
+    g.computeVertexNormals();
+    const countSide=(geo,sign)=>{
+      const arr=geo.attributes.position.array;
+      let c=0;
+      for(let i=0;i<geo.attributes.position.count;i++)if(sign>0?arr[i*3]>0.02*scale:arr[i*3]<-0.02*scale)c++;
+      return c;
+    };
+    const bf=countSide(g,-1),bc=countSide(g,1);
+    assert.ok(simplifySculptQEM(g,[new T.Vector3(0,0,0)],0.25*scale,0.045*scale,{maxCollapses:20,qemWeight:1}));
+    const flatRemoved=bf-countSide(g,-1);
+    const curvedRemoved=bc-countSide(g,1);
+    assert.ok(flatRemoved>curvedRemoved*3,`scale=${scale} expected flat(${flatRemoved}) >> curved(${curvedRemoved})`);
+    g.dispose();
+  }
+
+  // Brush ring preview suppresses innerRing when innerRatio >= 1 or <= 0
+  const badInner=createBrushRingPreview(new T.Vector3(),new T.Vector3(0,1,0),0.5,{innerRatio:1.5});
+  assert.equal(badInner.innerRing,null);
+  const negInner=createBrushRingPreview(new T.Vector3(),new T.Vector3(0,1,0),0.5,{innerRatio:-0.2});
+  assert.equal(negInner.innerRing,null);
+
+  plane.dispose();
+});

@@ -9,7 +9,9 @@ const adjacencyCache=new WeakMap();
  */
 export function buildSculptAdjacency(geometryOrIndex,vertexCountArg,target=null){
   const isGeometry=Boolean(geometryOrIndex?.attributes?.position);
+  if(isGeometry&&!geometryOrIndex.index)return null;
   const index=isGeometry?geometryOrIndex.index.array:geometryOrIndex;
+  if(!index)return null;
   const vertexCount=isGeometry?geometryOrIndex.attributes.position.count:vertexCountArg;
   const triCount=Math.floor(index.length/3);
   const faceRefCount=triCount*3;
@@ -29,7 +31,9 @@ export function buildSculptAdjacency(geometryOrIndex,vertexCountArg,target=null)
   for(let i=0;i<faceRefCount;i+=3){
     const a=index[i],b=index[i+1],c=index[i+2];
     faceCounts[a]++;faceCounts[b]++;faceCounts[c]++;
-    edgeCounts[a]+=2;edgeCounts[b]+=2;edgeCounts[c]+=2;
+    if(b!==a)edgeCounts[a]++;if(c!==a)edgeCounts[a]++;
+    if(c!==b)edgeCounts[b]++;if(a!==b)edgeCounts[b]++;
+    if(a!==c)edgeCounts[c]++;if(b!==c)edgeCounts[c]++;
   }
 
   // Prefix sums for incident faces and raw directed edge slots.
@@ -65,9 +69,9 @@ export function buildSculptAdjacency(geometryOrIndex,vertexCountArg,target=null)
     faces[fWrite[a]++]=t;
     faces[fWrite[b]++]=t;
     faces[fWrite[c]++]=t;
-    rawNeighbors[eWrite[a]++]=b;rawNeighbors[eWrite[a]++]=c;
-    rawNeighbors[eWrite[b]++]=c;rawNeighbors[eWrite[b]++]=a;
-    rawNeighbors[eWrite[c]++]=a;rawNeighbors[eWrite[c]++]=b;
+    if(b!==a)rawNeighbors[eWrite[a]++]=b;if(c!==a)rawNeighbors[eWrite[a]++]=c;
+    if(c!==b)rawNeighbors[eWrite[b]++]=c;if(a!==b)rawNeighbors[eWrite[b]++]=a;
+    if(a!==c)rawNeighbors[eWrite[c]++]=a;if(b!==c)rawNeighbors[eWrite[c]++]=b;
   }
 
   // Sort each vertex's directed neighbors, deduplicate, and detect boundary edges (count === 1).
@@ -207,60 +211,107 @@ export function createSculptScratch(initialVertices=0,initialIndices=0){
  * When `dirtyIds` is supplied and a CSR adjacency is available, only normals for vertices
  * touching modified triangles are recomputed (fast path for small brush stamps).
  */
-export function applySculptPositionsInPlace(geometry,dirtyIds=null,{recomputeNormals=true,recomputeBounds=true,adjacency=null}={}){
+export function applySculptPositionsInPlace(geometry,dirtyIds=null,{recomputeNormals=true,recomputeBounds=true,adjacency=null,scratch=null}={}){
   const posAttr=geometry.attributes.position;
   posAttr.needsUpdate=true;
   if(recomputeNormals){
     const normAttr=geometry.attributes.normal;
-    if(dirtyIds?.length&&normAttr&&geometry.index){
-      const adj=adjacency??getCachedAdjacency(geometry);
-      const pos=posAttr.array,norm=normAttr.array,idx=geometry.index.array;
-      const dirtyVerts=new Set();
-      const dirtyFaces=new Set();
-      for(let i=0;i<dirtyIds.length;i++){
-        const entry=dirtyIds[i];
-        const id=Array.isArray(entry)?entry[0]:entry;
-        if(id<0||id>=posAttr.count)continue;
-        dirtyVerts.add(id);
-        const fStart=adj.faceOffsets[id],fEnd=adj.faceOffsets[id+1];
-        for(let k=fStart;k<fEnd;k++){
-          const f=adj.faces[k];
-          dirtyFaces.add(f);
-          const fi=f*3;
-          dirtyVerts.add(idx[fi]);dirtyVerts.add(idx[fi+1]);dirtyVerts.add(idx[fi+2]);
+    const dirtyCount=dirtyIds?(dirtyIds.length??dirtyIds.size??0):0;
+    if(dirtyCount>0&&normAttr&&geometry.index){
+      const idx=geometry.index.array;
+      const vCount=posAttr.count;
+      const triCount=Math.floor(idx.length/3);
+      const adjValid=adjacency&&adjacency.vertexCount===vCount&&
+        (!adjacency._indexCount||adjacency._indexCount===idx.length);
+      const adj=adjValid?adjacency:getCachedAdjacency(geometry);
+      if(!adj){
+        geometry.computeVertexNormals();
+      }else{
+        const pos=posAttr.array,norm=normAttr.array;
+        // Flat typed-array marks + accumulator (zero Set/Map/per-vertex Array allocations).
+        let vertMark,faceMark,acc,dirtyList,faceList;
+        if(scratch){
+          scratch.ensureVertices(vCount);
+          acc=scratch.normalAccum;
+          if(!scratch._vertMark||scratch._vertMark.length<vCount)scratch._vertMark=new Uint8Array(vCount);
+          if(!scratch._faceMark||scratch._faceMark.length<triCount)scratch._faceMark=new Uint8Array(triCount);
+          if(!scratch._dirtyList||scratch._dirtyList.length<vCount)scratch._dirtyList=new Uint32Array(vCount);
+          if(!scratch._faceList||scratch._faceList.length<triCount)scratch._faceList=new Uint32Array(triCount);
+          vertMark=scratch._vertMark;
+          faceMark=scratch._faceMark;
+          dirtyList=scratch._dirtyList;
+          faceList=scratch._faceList;
+        }else{
+          acc=new Float32Array(vCount*3);
+          vertMark=new Uint8Array(vCount);
+          faceMark=new Uint8Array(triCount);
+          dirtyList=new Uint32Array(vCount);
+          faceList=new Uint32Array(triCount);
         }
-      }
-      // Zero accumulator for all vertices touching any dirty face.
-      const acc=new Map();
-      for(const v of dirtyVerts)acc.set(v,[0,0,0]);
-      // Re-accumulate area-weighted normals from ALL faces incident to each dirty vertex.
-      const allFaces=new Set(dirtyFaces);
-      for(const v of dirtyVerts){
-        const fStart=adj.faceOffsets[v],fEnd=adj.faceOffsets[v+1];
-        for(let k=fStart;k<fEnd;k++)allFaces.add(adj.faces[k]);
-      }
-      for(const f of allFaces){
-        const fi=f*3;
-        const a=idx[fi],b=idx[fi+1],c=idx[fi+2];
-        const ax=pos[a*3],ay=pos[a*3+1],az=pos[a*3+2];
-        const abx=pos[b*3]-ax,aby=pos[b*3+1]-ay,abz=pos[b*3+2]-az;
-        const acx=pos[c*3]-ax,acy=pos[c*3+1]-ay,acz=pos[c*3+2]-az;
-        const nx=aby*acz-abz*acy;
-        const ny=abz*acx-abx*acz;
-        const nz=abx*acy-aby*acx;
-        const aa=acc.get(a);if(aa){aa[0]+=nx;aa[1]+=ny;aa[2]+=nz;}
-        const bb=acc.get(b);if(bb){bb[0]+=nx;bb[1]+=ny;bb[2]+=nz;}
-        const cc=acc.get(c);if(cc){cc[0]+=nx;cc[1]+=ny;cc[2]+=nz;}
-      }
-      for(const [v,sum] of acc){
-        const len=Math.hypot(sum[0],sum[1],sum[2]);
-        const at=v*3;
-        if(len>1e-12){
-          const inv=1/len;
-          norm[at]=sum[0]*inv;norm[at+1]=sum[1]*inv;norm[at+2]=sum[2]*inv;
+        let dvLen=0,dfLen=0;
+        const markVert=v=>{
+          if(vertMark[v])return;
+          vertMark[v]=1;
+          const at=v*3;
+          acc[at]=0;acc[at+1]=0;acc[at+2]=0;
+          dirtyList[dvLen++]=v;
+        };
+        const markFace=f=>{
+          if(faceMark[f])return;
+          faceMark[f]=1;
+          faceList[dfLen++]=f;
+        };
+        const seedVert=entry=>{
+          const id=Array.isArray(entry)?entry[0]:entry;
+          if(!Number.isInteger(id)||id<0||id>=vCount)return;
+          markVert(id);
+          const fStart=adj.faceOffsets[id],fEnd=adj.faceOffsets[id+1];
+          for(let k=fStart;k<fEnd;k++){
+            const f=adj.faces[k];
+            markFace(f);
+            const fi=f*3;
+            markVert(idx[fi]);markVert(idx[fi+1]);markVert(idx[fi+2]);
+          }
+        };
+        if(dirtyIds.length!==undefined){
+          for(let i=0;i<dirtyIds.length;i++)seedVert(dirtyIds[i]);
+        }else{
+          for(const entry of dirtyIds)seedVert(entry);
         }
+        // Gather all remaining faces incident to dirty vertices so area-weighted normals match full recompute.
+        for(let i=0;i<dvLen;i++){
+          const v=dirtyList[i];
+          const fStart=adj.faceOffsets[v],fEnd=adj.faceOffsets[v+1];
+          for(let k=fStart;k<fEnd;k++)markFace(adj.faces[k]);
+        }
+        for(let i=0;i<dfLen;i++){
+          const fi=faceList[i]*3;
+          const a=idx[fi],b=idx[fi+1],c=idx[fi+2];
+          const ax=pos[a*3],ay=pos[a*3+1],az=pos[a*3+2];
+          const abx=pos[b*3]-ax,aby=pos[b*3+1]-ay,abz=pos[b*3+2]-az;
+          const acx=pos[c*3]-ax,acy=pos[c*3+1]-ay,acz=pos[c*3+2]-az;
+          const nx=aby*acz-abz*acy;
+          const ny=abz*acx-abx*acz;
+          const nz=abx*acy-aby*acx;
+          if(vertMark[a]){const o=a*3;acc[o]+=nx;acc[o+1]+=ny;acc[o+2]+=nz;}
+          if(vertMark[b]){const o=b*3;acc[o]+=nx;acc[o+1]+=ny;acc[o+2]+=nz;}
+          if(vertMark[c]){const o=c*3;acc[o]+=nx;acc[o+1]+=ny;acc[o+2]+=nz;}
+        }
+        for(let i=0;i<dvLen;i++){
+          const v=dirtyList[i],at=v*3;
+          const sx=acc[at],sy=acc[at+1],sz=acc[at+2];
+          const len=Math.hypot(sx,sy,sz);
+          if(len>1e-12){
+            const inv=1/len;
+            norm[at]=sx*inv;norm[at+1]=sy*inv;norm[at+2]=sz*inv;
+          }
+          vertMark[v]=0;
+        }
+        if(scratch){
+          for(let i=0;i<dfLen;i++)faceMark[faceList[i]]=0;
+        }
+        normAttr.needsUpdate=true;
       }
-      normAttr.needsUpdate=true;
     }else{
       geometry.computeVertexNormals();
     }
@@ -554,13 +605,17 @@ export function simplifySculptQEM(geometry,centers,radius,spacing,options={}){
     qemWeight=1,
     flipEdges=false,
   }=options;
-  const posAttr=geometry.attributes.position;
-  const idxAttr=geometry.index;
+  const posAttr=geometry?.attributes?.position;
+  const idxAttr=geometry?.index;
+  if(!posAttr||!idxAttr||!(radius>0)||!(spacing>0)||!centers?.length)return false;
   const pos=posAttr.array;
   const index=idxAttr.array;
   const count=posAttr.count;
   const triCount=Math.floor(index.length/3);
-  const adj=options.adjacency??getCachedAdjacency(geometry);
+  const adjValid=options.adjacency&&options.adjacency.vertexCount===count&&
+    (!options.adjacency._indexCount||options.adjacency._indexCount===index.length);
+  const adj=adjValid?options.adjacency:getCachedAdjacency(geometry);
+  if(!adj)return false;
   const normals=geometry.attributes.normal?.array;
   const radius2=radius*radius;
 
@@ -639,6 +694,8 @@ export function simplifySculptQEM(geometry,centers,radius,spacing,options={}){
   const optPt=new Float64Array(3);
   const candidates=[];
   const lengthScale=maxLength2>1e-12?1/maxLength2:1;
+  // Normalize quadric error (units: length^4) by maxLength2^2 so QEM scoring is scale-invariant.
+  const qemScale=maxLength2>1e-12?1/(maxLength2*maxLength2):1;
 
   for(let a=0;a<count;a++){
     if(!region[a]||sharp[a])continue;
@@ -665,9 +722,9 @@ export function simplifySculptQEM(geometry,centers,radius,spacing,options={}){
       for(let m=0;m<10;m++)sumQ[m]=quadrics[oa+m]+quadrics[ob+m];
       const qErr=optimalQuadricPoint(sumQ,ax,ay,az,bx,by,bz,optPt);
       if(onSeamA&&onSeamB)optPt[0]=0;
-      // Blend normalized quadric error with edge length so flat planes collapse shortest edges
-      // first while curved silhouette edges with high quadric distance are strongly preserved.
-      const score=qErr*qemWeight*1000+length2*lengthScale;
+      // Blend scale-invariant normalized quadric error with edge length so flat planes collapse
+      // shortest edges first while curved silhouette edges are preserved at any mesh scale.
+      const score=qErr*qemScale*qemWeight*100+length2*lengthScale;
       candidates.push({a,b,score,x:optPt[0],y:optPt[1],z:optPt[2]});
     }
   }
@@ -865,7 +922,8 @@ export function createBrushRingPreview(center,normal,radius,options={}){
   const segments=Math.max(8,Math.round(options.segments??48));
   const normalOffset=options.normalOffset??.003;
   const normalLength=options.normalLength??Math.max(.04,radius*.85);
-  const innerRatio=options.innerRatio??0;
+  const rawInnerRatio=options.innerRatio??0;
+  const innerRatio=Number.isFinite(rawInnerRatio)&&rawInnerRatio>0&&rawInnerRatio<1?rawInnerRatio:0;
   const mirror=Boolean(options.mirror);
   const mirrorAxis=options.mirrorAxis==='y'?'y':options.mirrorAxis==='z'?'z':'x';
   const strokeTangent=options.strokeTangent??null;
