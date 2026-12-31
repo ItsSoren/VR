@@ -142,8 +142,12 @@ export function attachSculptSubparts(data,bones,pivots=data?.pivots??[]){
     const bone=bones[boneIdx];
     const bonePivot=pivots[boneIdx]??[0,0,0];
     const geo=makeSubpartGeometry(part.shape);
+    const hasDom=typeof document!=='undefined'&&document.createElementNS;
+    const map=part.texture&&hasDom?new T.TextureLoader().load(part.texture,data?.onTextureLoad):null;
+    if(map){map.colorSpace=T.SRGBColorSpace;map.anisotropy=4;map.wrapS=map.wrapT=T.RepeatWrapping;disposables.push(map);}
     const mat=new T.MeshStandardMaterial({
-      color:part.color??'#d8dce2',
+      color:map?'#ffffff':(part.color??'#d8dce2'),
+      map,
       roughness:part.roughness??.45,
       metalness:part.metalness??0,
       emissive:part.emissive??'#000000',

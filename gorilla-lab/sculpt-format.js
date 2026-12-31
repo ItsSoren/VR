@@ -122,6 +122,7 @@ export function normalizeSculptSubparts(raw,jointCount=sculptJoints.length){
       metalness:bounded(part.metalness,0,1,0),
       emissive:typeof part.emissive==='string'&&hexColor.test(part.emissive)?part.emissive.toLowerCase():'#000000',
       emissiveIntensity:bounded(part.emissiveIntensity,0,4,0),
+      ...(isSculptTexture(part.texture)?{texture:part.texture}:{}),
       bone:Number.isInteger(part.bone)?Math.max(0,Math.min(jointCount-1,part.bone)):0,
       ...(part.mirror===true?{mirror:true}:{}),
     }];

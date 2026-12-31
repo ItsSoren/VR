@@ -128,6 +128,12 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
                 <label>Couleur <input data-ui="sub-color" type="color"></label>
                 <label>Lueur <input data-ui="sub-emissive" type="color"></label>
               </div>
+              <div class="entity-actions">
+                <button type="button" data-ui="sub-paint" title="Peindre directement la texture du sous-objet (iris, pupille, veines…)">🎨 Peindre texture</button>
+                <button type="button" data-ui="sub-tex-import" title="Importer une image PNG/JPG/WebP sur ce sous-objet">Importer</button>
+                <button type="button" data-ui="sub-tex-clear" title="Retirer la texture">Retirer</button>
+              </div>
+              <input type="file" data-ui="sub-tex-file" accept="image/png,image/jpeg,image/webp" hidden>
               <label>Rugosité <input data-ui="sub-rough" type="range" min="0" max="1" step=".05"></label>
               <label>Intensité lueur <input data-ui="sub-glow" type="range" min="0" max="4" step=".1"></label>
               <label><input data-ui="sub-mirror" type="checkbox"> Symétrie X (miroir)</label>
@@ -504,7 +510,8 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     }
   }
   function attachActiveSubGizmo(){
-    if(!subPreviewGroup.visible||subGizmoMode==='off'||activeSubIndex<0||!data?.subparts?.[activeSubIndex]){
+    const inSculpt=$('mode')?.value==='sculpt';
+    if(!inSculpt||!subPreviewGroup.visible||subGizmoMode==='off'||activeSubIndex<0||!data?.subparts?.[activeSubIndex]){
       subGizmo.detach();return;
     }
     const primary=subPreviewGroup.children.find(c=>c.userData.subpartIndex===activeSubIndex&&!c.userData.subpartMirror);
@@ -525,6 +532,15 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
       child.material?.dispose();
     }
   }
+  const subTexCache=new Map();
+  function subTextureFor(url){
+    if(!url)return null;
+    if(subTexCache.has(url))return subTexCache.get(url);
+    const tex=new T.TextureLoader().load(url,()=>requestRender());
+    tex.colorSpace=T.SRGBColorSpace;tex.anisotropy=4;tex.wrapS=tex.wrapT=T.RepeatWrapping;
+    subTexCache.set(url,tex);
+    return tex;
+  }
   function refreshSubPreview(){
     clearSubPreview();
     subPreviewGroup.visible=Boolean(mesh?.visible);
@@ -532,8 +548,10 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     for(const [idx,part] of list.entries()){
       const geo=makeSubpartGeometry(part.shape);
       const selected=idx===activeSubIndex;
+      const map=subTextureFor(part.texture);
       const mat=new T.MeshStandardMaterial({
-        color:part.color,
+        color:map?'#ffffff':part.color,
+        map,
         roughness:part.roughness??.45,
         metalness:part.metalness??0,
         emissive:part.emissive??'#000000',
@@ -625,6 +643,37 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     if(!list.length)delete data.subparts;
     syncSubUI();edit();
   });
+  bindSub('sub-paint',()=>{
+    const p=data?.subparts?.[activeSubIndex];if(!p)return;
+    openTextureStudio({
+      name:p.name||'Sous-objet',
+      initial:p.texture??null,
+      tint:p.color,
+      maxDataBytes:maxSculptTextureLength,
+      onApply:async url=>{
+        p.texture=url;refreshSubPreview();edit();
+        status(`Texture appliquée sur « ${p.name} » !`);
+      },
+    });
+  });
+  bindSub('sub-tex-import',()=>$('sub-tex-file')?.click());
+  bindSub('sub-tex-clear',()=>editActiveSub(p=>{delete p.texture;}));
+  if($('sub-tex-file'))$('sub-tex-file').onchange=async e=>{
+    const file=e.target.files?.[0];e.target.value='';
+    const p=data?.subparts?.[activeSubIndex];
+    if(!file||!p)return;
+    try{
+      const bmp=await createImageBitmap(file);
+      const size=Math.min(512,Math.max(bmp.width,bmp.height));
+      const c=document.createElement('canvas');c.width=c.height=size;
+      c.getContext('2d').drawImage(bmp,0,0,size,size);bmp.close();
+      let url=c.toDataURL('image/webp',.82);
+      if(url.length>maxSculptTextureLength)url=c.toDataURL('image/webp',.55);
+      if(url.length>maxSculptTextureLength)throw Error('Image trop lourde.');
+      p.texture=url;refreshSubPreview();edit();
+      status(`Texture importée sur « ${p.name} ».`);
+    }catch(err){status('Import impossible : '+(err?.message??err));}
+  };
   const editActiveSub=fn=>{
     const p=data?.subparts?.[activeSubIndex];if(!p)return;
     fn(p);refreshSubPreview();edit();
@@ -1852,7 +1901,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   listen(canvas,'pointerdown',event=>{
     if(event.button!==0||subGizmoDragging||stroke||pivotDrag||poseDrag||paintStroke||stretchDrag||targetDrag)return;
     setRay(event.clientX,event.clientY);
-    if(subPreviewGroup.visible&&subGizmoMode!=='off'&&subPreviewGroup.children.length){
+    if(subPreviewGroup.visible&&subGizmoMode!=='off'&&subPreviewGroup.children.length&&$('mode')?.value==='sculpt'){
       // Let TransformControls handle its own axes/rings/cubes first.
       if(subGizmo.object&&subGizmo.axis)return;
       const subHit=ray.intersectObjects(subPreviewGroup.children,false)[0];
@@ -1860,6 +1909,15 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
         activeSubIndex=subHit.object.userData.subpartIndex;
         syncSubUI();
         status(`Calque « ${data.subparts[activeSubIndex]?.name??''} » sélectionné — glisse le gizmo, Ctrl+D dupliquer, Suppr retirer.`);
+        return;
+      }
+    }
+    if(subPreviewGroup.visible&&$('mode')?.value==='textures'&&subPreviewGroup.children.length){
+      const subHit=ray.intersectObjects(subPreviewGroup.children,false)[0];
+      if(subHit&&Number.isInteger(subHit.object.userData.subpartIndex)){
+        activeSubIndex=subHit.object.userData.subpartIndex;
+        syncSubUI();
+        status(`« ${data.subparts[activeSubIndex]?.name??''} » est un sous-objet : utilise « 🎨 Peindre texture » dans Sculpture pour le peindre directement.`);
         return;
       }
     }
@@ -2064,7 +2122,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     if(!canLeave())return;
     cancelEstimate(false);stopReactionPreview();void audition?.close();
     light.shadow.map?.dispose();renderer.shadowMap.enabled=previousShadows;
-    events.abort();observer.disconnect();cancelAnimationFrame(raf);controls.dispose();subGizmo.detach();subGizmoHelper.removeFromParent();subGizmo.dispose();rig?.dispose();
+    events.abort();observer.disconnect();cancelAnimationFrame(raf);controls.dispose();subGizmo.detach();subGizmoHelper.removeFromParent();subGizmo.dispose();for(const t of subTexCache.values())t.dispose();subTexCache.clear();rig?.dispose();
     ghostRig?.dispose();ghostMaterial.dispose();clearSculptPreview();clearSubPreview();
     const resources=new Set([contactMaterial,selectedContactMaterial]);
     scene.traverse(node=>{if(node.geometry)resources.add(node.geometry);if(node.material)resources.add(node.material);});

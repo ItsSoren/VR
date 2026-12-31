@@ -38,6 +38,14 @@ test('normalizeSculpt omits empty subparts for legacy compat and validates indep
   assert.equal(parts[0].mirror, true);
   assert.equal(parts[1].shape, 'sphere');
   assert.equal(parts[1].bone, sculptJoints.length - 1);
+
+  const validTex = 'data:image/png;base64,iVBORw0KGgo=';
+  const textured = normalizeSculptSubparts([
+    { name: 'Œil peint', shape: 'sphere', texture: validTex },
+    { name: 'Texture invalide', shape: 'sphere', texture: 'javascript:alert(1)' },
+  ], sculptJoints.length);
+  assert.equal(textured[0].texture, validTex);
+  assert.equal('texture' in textured[1], false);
 });
 
 test('sculptRig attaches independent subparts (and X-mirror twins) to target bones and disposes cleanly', () => {
