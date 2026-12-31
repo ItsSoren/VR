@@ -11,6 +11,7 @@ import {openTextureStudio} from './texture-studio.js';
 import {defaultSculptClips,sculptFrames,sculptGroup,sculptLoop,sculptGroups,sculptGroupSlots,sculptSlotName,maxSculptVariants} from './sculpt-motion.js';
 import {sculptPreset,applyLarryTexture} from './larry-model.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {TransformControls} from 'three/addons/controls/TransformControls.js';
 import {readSculpts,normalizeSculpt,normalizeSculptSubparts,normalizeAvatarMeta,maxAvatarVrVertices,maxSculptSubparts,sculptSubpartShapes,sculptStorage,sculptJoints,sculptStates,sculptPose,maxSculptVertices,sculptTextureZones,sculptRigJoints,maxExtraBones,maxPaintZones,maxSculptTextureLength,sculptTextureScale,sculptTexturePlacement,sculptHitbox,sculptFinishes} from './sculpt-format.js';
 import {avatarPartsToSculpt,equippedSculptAvatarKey,vrAvatarBudgetReport} from './character-rig.js';
 import {readModelPack} from './model-pack.js';
@@ -102,8 +103,14 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
             <label>Calque actif <select data-ui="sub-list"></select></label>
             <div data-ui="sub-editor" hidden style="display:grid;gap:5px">
               <div class="entity-actions">
-                <button type="button" data-ui="sub-dup">Dupliquer</button>
-                <button type="button" data-ui="sub-del">Supprimer</button>
+                <button type="button" data-ui="sub-gizmo-translate" aria-pressed="true" title="Déplacer en 3D">✣ Déplacer</button>
+                <button type="button" data-ui="sub-gizmo-rotate" aria-pressed="false" title="Tourner en 3D">⟳ Tourner</button>
+                <button type="button" data-ui="sub-gizmo-scale" aria-pressed="false" title="Redimensionner en 3D">⤢ Échelle</button>
+                <button type="button" data-ui="sub-gizmo-off" aria-pressed="false" title="Masquer le gizmo pour sculpter le corps">Brosse</button>
+              </div>
+              <div class="entity-actions">
+                <button type="button" data-ui="sub-dup" title="Dupliquer (Ctrl+D)">⧉ Dupliquer</button>
+                <button type="button" data-ui="sub-del" title="Supprimer (Suppr)">⌫ Supprimer</button>
               </div>
               <label>Nom <input data-ui="sub-name" maxlength="28"></label>
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px">
@@ -452,9 +459,66 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   const subRotInputs=fields('sub-rot',5,-360,360);
   const subScaleInputs=fields('sub-scale',.02,.01,4);
   let activeSubIndex=-1;
+  let subGizmoMode='translate';
+  let subGizmoDragging=false;
   const subPreviewGroup=new T.Group();
   scene.add(subPreviewGroup);
+  const subGizmo=new TransformControls(camera,canvas);
+  const subGizmoHelper=subGizmo.getHelper();
+  subGizmoHelper.renderOrder=10;
+  scene.add(subGizmoHelper);
+  subGizmo.setMode('translate');
+  subGizmo.addEventListener('dragging-changed',e=>{
+    subGizmoDragging=Boolean(e.value);
+    controls.enabled=!subGizmoDragging;
+    if(subGizmoDragging)cursor(null);
+  });
+  subGizmo.addEventListener('objectChange',()=>{
+    const obj=subGizmo.object;
+    const part=data?.subparts?.[activeSubIndex];
+    if(!obj||!part)return;
+    part.pos=[obj.position.x,obj.position.y,obj.position.z].map(v=>Math.round(T.MathUtils.clamp(v,-4,4)*1000)/1000);
+    part.rot=[
+      T.MathUtils.radToDeg(obj.rotation.x),
+      T.MathUtils.radToDeg(obj.rotation.y),
+      T.MathUtils.radToDeg(obj.rotation.z),
+    ].map(v=>Math.round(T.MathUtils.clamp(v,-360,360)*10)/10);
+    part.scale=[obj.scale.x,obj.scale.y,obj.scale.z].map(v=>Math.round(T.MathUtils.clamp(v,.01,4)*1000)/1000);
+    part.pos.forEach((v,i)=>{subPosInputs[i].value=v;});
+    part.rot.forEach((v,i)=>{subRotInputs[i].value=v;});
+    part.scale.forEach((v,i)=>{subScaleInputs[i].value=v;});
+    // Sync mirrored twin immediately without rebuilding the dragged mesh.
+    const twin=subPreviewGroup.children.find(c=>c.userData.subpartIndex===activeSubIndex&&c.userData.subpartMirror);
+    if(twin){
+      twin.position.set(-part.pos[0],part.pos[1],part.pos[2]);
+      twin.rotation.set(T.MathUtils.degToRad(part.rot[0]),T.MathUtils.degToRad(-part.rot[1]),T.MathUtils.degToRad(-part.rot[2]));
+      twin.scale.set(part.scale[0],part.scale[1],part.scale[2]);
+    }
+    edit();
+    requestRender();
+  });
+  function syncSubGizmoButtons(){
+    for(const mode of ['translate','rotate','scale','off']){
+      const b=$('sub-gizmo-'+mode);
+      if(b)b.setAttribute('aria-pressed',String(subGizmoMode===mode));
+    }
+  }
+  function attachActiveSubGizmo(){
+    if(!subPreviewGroup.visible||subGizmoMode==='off'||activeSubIndex<0||!data?.subparts?.[activeSubIndex]){
+      subGizmo.detach();return;
+    }
+    const primary=subPreviewGroup.children.find(c=>c.userData.subpartIndex===activeSubIndex&&!c.userData.subpartMirror);
+    if(primary){subGizmo.setMode(subGizmoMode);subGizmo.attach(primary);}
+    else subGizmo.detach();
+  }
+  function setSubGizmoMode(mode){
+    subGizmoMode=mode;
+    syncSubGizmoButtons();
+    attachActiveSubGizmo();
+    requestRender();
+  }
   function clearSubPreview(){
+    subGizmo.detach();
     for(const child of [...subPreviewGroup.children]){
       subPreviewGroup.remove(child);
       child.geometry?.dispose();
@@ -478,6 +542,8 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
       const sides=part.mirror&&Math.abs(part.pos[0])>.001?[1,-1]:[1];
       for(const sign of sides){
         const m=new T.Mesh(geo,mat);
+        m.userData.subpartIndex=idx;
+        m.userData.subpartMirror=sign<0;
         m.position.set(part.pos[0]*sign,part.pos[1],part.pos[2]);
         m.rotation.set(T.MathUtils.degToRad(part.rot[0]),T.MathUtils.degToRad(part.rot[1]*sign),T.MathUtils.degToRad(part.rot[2]*sign));
         m.scale.set(part.scale[0],part.scale[1],part.scale[2]);
@@ -485,6 +551,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
         subPreviewGroup.add(m);
       }
     }
+    attachActiveSubGizmo();
     requestRender();
   }
   function syncSubUI(){
@@ -516,9 +583,16 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     const list=data.subparts??[];
     if(list.length>=maxSculptSubparts){status('Limite de '+maxSculptSubparts+' sous-objets atteinte.');return;}
     const next=normalizeSculptSubparts([...list,{name:overrides.name??shape,shape,pos:[0,1.25,-.28],scale:[.28,.28,.28],color:'#d8dce2',bone:1,...overrides}],sculptRigJoints(data).length);
-    data.subparts=next;activeSubIndex=next.length-1;syncSubUI();edit();
+    data.subparts=next;activeSubIndex=next.length-1;
+    if(subGizmoMode==='off')subGizmoMode='translate';
+    syncSubGizmoButtons();syncSubUI();edit();
+    status('Sous-objet ajouté — glisse les flèches 3D pour le placer, Ctrl+D pour dupliquer.');
   }
   const bindSub=(key,fn)=>{const el=$(key);if(el)el.onclick=fn;};
+  bindSub('sub-gizmo-translate',()=>setSubGizmoMode('translate'));
+  bindSub('sub-gizmo-rotate',()=>setSubGizmoMode('rotate'));
+  bindSub('sub-gizmo-scale',()=>setSubGizmoMode('scale'));
+  bindSub('sub-gizmo-off',()=>setSubGizmoMode('off'));
   bindSub('sub-add-sphere',()=>addSubpart('sphere',{name:'Sphère'}));
   bindSub('sub-add-ring',()=>addSubpart('ring',{name:'Anneau / Iris',scale:[.28,.28,.12]}));
   bindSub('sub-add-torus',()=>addSubpart('torus',{name:'Tore / Paupière',scale:[.36,.22,.22]}));
@@ -1776,8 +1850,19 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
 
   }
   listen(canvas,'pointerdown',event=>{
-    if(event.button!==0||stroke||pivotDrag||poseDrag||paintStroke||stretchDrag||targetDrag)return;
+    if(event.button!==0||subGizmoDragging||stroke||pivotDrag||poseDrag||paintStroke||stretchDrag||targetDrag)return;
     setRay(event.clientX,event.clientY);
+    if(subPreviewGroup.visible&&subGizmoMode!=='off'&&subPreviewGroup.children.length){
+      // Let TransformControls handle its own axes/rings/cubes first.
+      if(subGizmo.object&&subGizmo.axis)return;
+      const subHit=ray.intersectObjects(subPreviewGroup.children,false)[0];
+      if(subHit&&Number.isInteger(subHit.object.userData.subpartIndex)){
+        activeSubIndex=subHit.object.userData.subpartIndex;
+        syncSubUI();
+        status(`Calque « ${data.subparts[activeSubIndex]?.name??''} » sélectionné — glisse le gizmo, Ctrl+D dupliquer, Suppr retirer.`);
+        return;
+      }
+    }
     if(targetMarker.visible&&ray.intersectObject(targetMarker,false).length){
       plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(new T.Vector3()),targetMarker.position);
       const point=ray.ray.intersectPlane(plane,new T.Vector3());
@@ -1979,7 +2064,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     if(!canLeave())return;
     cancelEstimate(false);stopReactionPreview();void audition?.close();
     light.shadow.map?.dispose();renderer.shadowMap.enabled=previousShadows;
-    events.abort();observer.disconnect();cancelAnimationFrame(raf);controls.dispose();rig?.dispose();
+    events.abort();observer.disconnect();cancelAnimationFrame(raf);controls.dispose();subGizmo.detach();subGizmoHelper.removeFromParent();subGizmo.dispose();rig?.dispose();
     ghostRig?.dispose();ghostMaterial.dispose();clearSculptPreview();clearSubPreview();
     const resources=new Set([contactMaterial,selectedContactMaterial]);
     scene.traverse(node=>{if(node.geometry)resources.add(node.geometry);if(node.material)resources.add(node.material);});
@@ -2009,6 +2094,15 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     }
     if(editing)return;
     if(modifier&&key==='s'){event.preventDefault();$('save').click();return;}
+    if(modifier&&key==='d'&&subPreviewGroup.visible&&activeSubIndex>=0&&data?.subparts?.[activeSubIndex]){
+      event.preventDefault();$('sub-dup')?.click();return;
+    }
+    if(key==='delete'&&subPreviewGroup.visible&&subGizmoMode!=='off'&&activeSubIndex>=0&&data?.subparts?.[activeSubIndex]){
+      event.preventDefault();$('sub-del')?.click();return;
+    }
+    if(key==='escape'&&subGizmo.object){
+      event.preventDefault();setSubGizmoMode('off');status('Gizmo masqué — tu peux sculpter le corps.');return;
+    }
     if(modifier&&(key==='z'||key==='y')){
       event.preventDefault();$(event.shiftKey||key==='y'?'redo':'undo').click();return;
     }
@@ -2047,6 +2141,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     if(paintDirty){paintDirty=false;rig?.refreshPaint();}
     if(rig){
       subPreviewGroup.visible=false;
+      subGizmo.detach();
       if(started!==null){
         const frames=previewFrames(),duration=clipDuration(frames),elapsed=(now-started)/1000;
         const loop=looping();
@@ -2083,6 +2178,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
       guideLine.frustumCulled=false;
     }else{
       subPreviewGroup.visible=Boolean(mesh?.visible);
+      if(subPreviewGroup.visible&&subGizmoMode!=='off'&&activeSubIndex>=0&&!subGizmo.object)attachActiveSubGizmo();
     }
     if(fill.intensity)camera.getWorldDirection(fill.position).multiplyScalar(-4);
     const showingContacts=rig&&!$('contact-guides-label').hidden&&$('contact-guides').checked;
