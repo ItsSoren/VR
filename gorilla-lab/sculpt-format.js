@@ -1,5 +1,6 @@
 import {normalizeSculptReactions} from './sculpt-reactions.js';
 import {normalizeSculptContacts} from './sculpt-contacts.js';
+import {isSoundClip} from './map-audio-format.js';
 import {minKeyGap,maxKeyGap} from './sculpt-timeline.js';
 
 import {sculptStates,sculptGroups,maxSculptVariants} from './sculpt-motion.js';
@@ -58,6 +59,9 @@ export function sculptHitbox(raw){
 }
 export const sculptStorage='gorilla-lab-entity-models-v1';
 export const maxSculptVertices=12000;
+export const maxAvatarVrVertices=4000;
+export const characterUsages=['entity','avatar','both'];
+export const audioSlotKeys=['idle','alert','attack','step'];
 export const sculptVertexCounts={sphere:2562,cube:1946};
 export const sculptJoints=[
   ['Torse',-1,[0,.65,0]],['Tete',0,[0,1.18,0]],
@@ -78,6 +82,26 @@ for(const [side,sign] of [['G',-1],['D',1]]){
 }
 const bounded=(value,low,high,fallback=0)=>Number.isFinite(value)?Math.max(low,Math.min(high,value)):fallback;
 export const maxExtraBones=12;
+export function normalizeAvatarMeta(raw){
+  if(!raw||typeof raw!=='object')return {
+    hideHeadInFirstPerson:true,
+    hideLegsInGorillaMode:true,
+    handGripOffset:[0,0,0],
+  };
+  return {
+    hideHeadInFirstPerson:raw.hideHeadInFirstPerson!==false,
+    hideLegsInGorillaMode:raw.hideLegsInGorillaMode!==false,
+    handGripOffset:[0,1,2].map(i=>bounded(raw.handGripOffset?.[i],-.5,.5,0)),
+  };
+}
+export function normalizeAudioSlots(raw){
+  if(!raw||typeof raw!=='object')return {};
+  const out={};
+  for(const key of audioSlotKeys){
+    if(typeof raw[key]==='string'&&isSoundClip(raw[key]))out[key]=raw[key];
+  }
+  return out;
+}
 export const sculptRigJoints=data=>[...sculptJoints,...(data?.extraBones??[]).map(bone=>[bone.name,bone.parent,[0,0,0]])];
 export const sculptPose=(data)=>sculptRigJoints(data).map(()=>[0,0,0]);
 export function normalizeSculpt(raw){
@@ -141,8 +165,15 @@ export function normalizeSculpt(raw){
     };
   }
 
+  const usage=raw.usage==='avatar'||raw.usage==='both'?raw.usage:'entity';
+  const avatarMeta=raw.avatarMeta||usage!=='entity'?normalizeAvatarMeta(raw.avatarMeta):null;
+  const audioSlots=normalizeAudioSlots(raw.audioSlots);
+
   return {
     base:raw.base,
+    ...(usage!=='entity'?{usage}:{}),
+    ...(avatarMeta?{avatarMeta}:{}),
+    ...(Object.keys(audioSlots).length?{audioSlots}:{}),
     ...(Object.keys(namedVariants).length?{namedVariants}:{}),
     ...(Object.keys(textures).length?{textures}:{}),
     ...(Object.keys(placement).length?{texturePlacement:placement}:{}),
