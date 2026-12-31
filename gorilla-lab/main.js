@@ -2354,11 +2354,18 @@ function updateAdvancedDebugHud(time,inVR){
   const r=renderer.info.render,m=renderer.info.memory;
   const state=swimmingLast?'EAU':grounded?'SOL':'AIR';
   const mode=inVR?'VR '+(renderer.xr.getSession()?.frameRate??refreshRate)+'Hz':'PC';
+  const cpuMs=physicsCpuMs+renderSubmissionCpuMs+mirrorCpuMs;
+  const estCpuFps=Math.min(999,Math.round(1000/Math.max(1,cpuMs)));
+  // Rough Quest 3 projection: stereo submission overhead + mobile triangle/call budget.
+  const q3Ms=Math.max(cpuMs*2.3+1.5,(r.calls*.035)+(r.triangles/1000)*.055);
+  const estQ3Fps=Math.min(120,Math.max(20,Math.round(1000/Math.max(1,q3Ms))));
+  const q3Tag=estQ3Fps>=80?'OK':estQ3Fps>=65?'LIM':'LOURD';
   debugHud.textContent=[
     `PERF [${mode}]  ${fps} FPS  (1% low: ${low1})`,
     `frame  med ${p50.toFixed(1)} · p95 ${p95.toFixed(1)} · p99 ${p99.toFixed(1)} ms`,
     `CPU    phys ${physicsCpuMs.toFixed(2)} · rend ${renderSubmissionCpuMs.toFixed(2)} · mir ${mirrorCpuMs.toFixed(2)} ms`,
     `GPU    ${r.calls} calls · ${(r.triangles/1000).toFixed(1)}k tris`,
+    `EST    PC ~${estCpuFps} FPS (CPU) · Q3 ~${estQ3Fps} FPS [${q3Tag}]`,
     `MEM    ${m.geometries} geo · ${m.textures} tex · ${renderer.info.programs?.length??0} shd`,
     `QUAL   ${settings.auto?autoQualitySummary(autoQuality)+' Rés'+autoQuality.resolution+' Fov'+autoQuality.foveation:'Man '+liveLevel+'/10'}`,
     `POS    ${worldHead.x.toFixed(1)}, ${worldHead.y.toFixed(1)}, ${worldHead.z.toFixed(1)} [${state}]`,
