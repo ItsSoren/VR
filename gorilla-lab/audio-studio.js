@@ -121,11 +121,22 @@ export function openAudioStudio({ initialName = 'Nouveau son', initialDataUrl = 
             <label>Fondu sortie <span data-val="fadeOut">0.00 s</span><input type="range" data-fx="fadeOut" min="0" max="2" step="0.02" value="0"></label>
             <label>Coupe-bas (Hz) <span data-val="lowCutHz">0 Hz</span><input type="range" data-fx="lowCutHz" min="0" max="800" step="10" value="0"></label>
             <label>Coupe-haut (Hz) <span data-val="highCutHz">0 Hz</span><input type="range" data-fx="highCutHz" min="0" max="7500" step="100" value="0"></label>
+            <label>Sub-bass / Punch <span data-val="subBoost">0 %</span><input type="range" data-fx="subBoost" min="0" max="1" step="0.02" value="0"></label>
+            <label>Noise Gate <span data-val="gateDb">Off</span><input type="range" data-fx="gateDb" min="-60" max="0" step="1" value="0"></label>
             <label>Saturation / Drive <span data-val="drive">0 %</span><input type="range" data-fx="drive" min="0" max="1" step="0.02" value="0"></label>
             <label>Bitcrush <span data-val="bitcrush">16 bit</span><input type="range" data-fx="bitcrush" min="4" max="16" step="1" value="16"></label>
+            <label>Rétro / Downsample <span data-val="downsample">1×</span><input type="range" data-fx="downsample" min="1" max="16" step="1" value="1"></label>
+            <label>Ring Mod (Hz) <span data-val="ringFreq">Off</span><input type="range" data-fx="ringFreq" min="0" max="240" step="2" value="0"></label>
+            <label>Ring Mod mix <span data-val="ringMix">0 %</span><input type="range" data-fx="ringMix" min="0" max="1" step="0.02" value="0"></label>
+            <label>Trémolo (Hz) <span data-val="tremoloRate">Off</span><input type="range" data-fx="tremoloRate" min="0" max="20" step="0.5" value="0"></label>
+            <label>Trémolo prof. <span data-val="tremoloDepth">0 %</span><input type="range" data-fx="tremoloDepth" min="0" max="1" step="0.02" value="0"></label>
+            <label>Chorus mix <span data-val="chorusMix">0 %</span><input type="range" data-fx="chorusMix" min="0" max="0.9" step="0.02" value="0"></label>
+            <label>Chorus prof. <span data-val="chorusDepth">40 %</span><input type="range" data-fx="chorusDepth" min="0.1" max="1" step="0.02" value="0.4"></label>
             <label>Écho délai <span data-val="echoDelay">0.00 s</span><input type="range" data-fx="echoDelay" min="0" max="1.2" step="0.02" value="0"></label>
             <label>Écho feedback <span data-val="echoFeedback">0 %</span><input type="range" data-fx="echoFeedback" min="0" max="0.8" step="0.02" value="0"></label>
             <label>Écho mix <span data-val="echoMix">0 %</span><input type="range" data-fx="echoMix" min="0" max="0.85" step="0.02" value="0"></label>
+            <label>Réverbe mix <span data-val="reverbMix">0 %</span><input type="range" data-fx="reverbMix" min="0" max="0.95" step="0.02" value="0"></label>
+            <label>Réverbe taille <span data-val="reverbSize">55 %</span><input type="range" data-fx="reverbSize" min="0.2" max="1" step="0.02" value="0.55"></label>
             <label>Compresseur seuil <span data-val="compThresholdDb">0 dB</span><input type="range" data-fx="compThresholdDb" min="-36" max="0" step="1" value="0"></label>
             <label>Compresseur ratio <span data-val="compRatio">1:1</span><input type="range" data-fx="compRatio" min="1" max="12" step="0.5" value="1"></label>
             <label class="check"><input type="checkbox" data-fx="normalize" checked> Normaliser le volume</label>
@@ -210,8 +221,11 @@ export function openAudioStudio({ initialName = 'Nouveau son', initialDataUrl = 
     const fmt = (key, v) => {
       if (key === 'speed') return `${Number(v).toFixed(2)}×`;
       if (key === 'fadeIn' || key === 'fadeOut' || key === 'echoDelay') return `${Number(v).toFixed(2)} s`;
-      if (key === 'lowCutHz' || key === 'highCutHz') return v > 0 ? `${Math.round(v)} Hz` : 'Off';
-      if (key === 'drive' || key === 'echoFeedback' || key === 'echoMix') return `${Math.round(v * 100)} %`;
+      if (key === 'lowCutHz' || key === 'highCutHz' || key === 'ringFreq') return v > 0 ? `${Math.round(v)} Hz` : 'Off';
+      if (key === 'tremoloRate') return v > 0 ? `${Number(v).toFixed(1)} Hz` : 'Off';
+      if (key === 'gateDb') return v < 0 ? `${Math.round(v)} dB` : 'Off';
+      if (key === 'downsample') return `${Math.round(v)}×`;
+      if (key === 'drive' || key === 'echoFeedback' || key === 'echoMix' || key === 'subBoost' || key === 'ringMix' || key === 'tremoloDepth' || key === 'chorusMix' || key === 'chorusDepth' || key === 'reverbMix' || key === 'reverbSize') return `${Math.round(v * 100)} %`;
       if (key === 'bitcrush') return `${Math.round(v)} bit`;
       if (key === 'compThresholdDb') return `${Math.round(v)} dB`;
       if (key === 'compRatio') return `${Number(v)}:1`;
