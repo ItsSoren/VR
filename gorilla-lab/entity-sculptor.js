@@ -11,11 +11,11 @@ import {openTextureStudio} from './texture-studio.js';
 import {defaultSculptClips,sculptFrames,sculptGroup,sculptLoop,sculptGroups,sculptGroupSlots,sculptSlotName,maxSculptVariants} from './sculpt-motion.js';
 import {sculptPreset,applyLarryTexture} from './larry-model.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {readSculpts,normalizeSculpt,normalizeAvatarMeta,maxAvatarVrVertices,sculptStorage,sculptJoints,sculptStates,sculptPose,maxSculptVertices,sculptTextureZones,sculptRigJoints,maxExtraBones,maxPaintZones,maxSculptTextureLength,sculptTextureScale,sculptTexturePlacement,sculptHitbox,sculptFinishes} from './sculpt-format.js';
+import {readSculpts,normalizeSculpt,normalizeSculptSubparts,normalizeAvatarMeta,maxAvatarVrVertices,maxSculptSubparts,sculptSubpartShapes,sculptStorage,sculptJoints,sculptStates,sculptPose,maxSculptVertices,sculptTextureZones,sculptRigJoints,maxExtraBones,maxPaintZones,maxSculptTextureLength,sculptTextureScale,sculptTexturePlacement,sculptHitbox,sculptFinishes} from './sculpt-format.js';
 import {avatarPartsToSculpt,equippedSculptAvatarKey,vrAvatarBudgetReport} from './character-rig.js';
 import {readModelPack} from './model-pack.js';
 import {sculptNeighbors,refineSculpt,simplifySculpt,sculptInfluence,shapeSculpt} from './sculpt-brush.js';
-import {sculptGeometry,sculptVertices,sculptRig,materializeSculpt,applySculptPose} from './sculpt-rig.js';
+import {sculptGeometry,sculptVertices,sculptRig,materializeSculpt,applySculptPose,makeSubpartGeometry} from './sculpt-rig.js';
 
 export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   const models=readSculpts(localStorage);
@@ -88,8 +88,46 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
           <label data-ui="strength-label">Intensit&eacute; <input data-ui="strength" type="range" min=".15" max="1" step=".05" value=".65"></label>
           <label><input data-ui="mirror" type="checkbox" checked> Sym&eacute;trie gauche / droite</label>
           <label><input data-ui="adaptive" type="checkbox" checked> Ajouter des polygones sous la brosse</label>
+          <fieldset style="margin:6px 0;padding:7px;border:1px solid #48736a;border-radius:5px;display:grid;gap:6px">
+            <legend>Sous-objets indépendants (non fusionnés)</legend>
+            <div class="entity-actions">
+              <button type="button" data-ui="sub-add-sphere">+ Sphère</button>
+              <button type="button" data-ui="sub-add-ring">+ Anneau</button>
+              <button type="button" data-ui="sub-add-torus">+ Tore</button>
+              <button type="button" data-ui="sub-add-cone">+ Cône</button>
+              <button type="button" data-ui="sub-add-capsule">+ Capsule</button>
+              <button type="button" data-ui="sub-add-box">+ Bloc</button>
+              <button type="button" data-ui="sub-preset-eye" class="strong">👁 Œil géant</button>
+            </div>
+            <label>Calque actif <select data-ui="sub-list"></select></label>
+            <div data-ui="sub-editor" hidden style="display:grid;gap:5px">
+              <div class="entity-actions">
+                <button type="button" data-ui="sub-dup">Dupliquer</button>
+                <button type="button" data-ui="sub-del">Supprimer</button>
+              </div>
+              <label>Nom <input data-ui="sub-name" maxlength="28"></label>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px">
+                <label>Forme <select data-ui="sub-shape">
+                  <option value="sphere">Sphère</option><option value="box">Bloc</option>
+                  <option value="capsule">Capsule</option><option value="cone">Cône</option>
+                  <option value="cylinder">Cylindre</option><option value="torus">Tore</option><option value="ring">Anneau</option>
+                </select></label>
+                <label>Os attaché <select data-ui="sub-bone"></select></label>
+              </div>
+              <fieldset><legend>Position XYZ (m)</legend><div data-ui="sub-pos" style="display:flex;gap:4px"></div></fieldset>
+              <fieldset><legend>Rotation XYZ (°)</legend><div data-ui="sub-rot" style="display:flex;gap:4px"></div></fieldset>
+              <fieldset><legend>Taille XYZ (m)</legend><div data-ui="sub-scale" style="display:flex;gap:4px"></div></fieldset>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px">
+                <label>Couleur <input data-ui="sub-color" type="color"></label>
+                <label>Lueur <input data-ui="sub-emissive" type="color"></label>
+              </div>
+              <label>Rugosité <input data-ui="sub-rough" type="range" min="0" max="1" step=".05"></label>
+              <label>Intensité lueur <input data-ui="sub-glow" type="range" min="0" max="4" step=".1"></label>
+              <label><input data-ui="sub-mirror" type="checkbox"> Symétrie X (miroir)</label>
+            </div>
+          </fieldset>
           <fieldset style="margin:6px 0;padding:7px;border:1px solid #486270;border-radius:5px">
-            <legend>Kit Monstre (1 clic)</legend>
+            <legend>Kit Monstre (soudé au corps)</legend>
             <div class="entity-actions">
               <button type="button" data-ui="kit-head">+ Tête</button>
               <button type="button" data-ui="kit-arms">+ Bras ×2</button>
@@ -410,6 +448,124 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   const pivots=fields('pivot',.02,-3,3),rotations=fields('rotation',1,-180,180),translations=fields('translation',.01,-3,3);
   const meshPosition=fields('mesh-position',.05,-3,3);
   [.46,.72,0].forEach((value,i)=>{meshPosition[i].value=value;});
+  const subPosInputs=fields('sub-pos',.02,-4,4);
+  const subRotInputs=fields('sub-rot',5,-360,360);
+  const subScaleInputs=fields('sub-scale',.02,.01,4);
+  let activeSubIndex=-1;
+  const subPreviewGroup=new T.Group();
+  scene.add(subPreviewGroup);
+  function clearSubPreview(){
+    for(const child of [...subPreviewGroup.children]){
+      subPreviewGroup.remove(child);
+      child.geometry?.dispose();
+      child.material?.dispose();
+    }
+  }
+  function refreshSubPreview(){
+    clearSubPreview();
+    subPreviewGroup.visible=Boolean(mesh?.visible);
+    const list=data?.subparts??[];
+    for(const [idx,part] of list.entries()){
+      const geo=makeSubpartGeometry(part.shape);
+      const selected=idx===activeSubIndex;
+      const mat=new T.MeshStandardMaterial({
+        color:part.color,
+        roughness:part.roughness??.45,
+        metalness:part.metalness??0,
+        emissive:part.emissive??'#000000',
+        emissiveIntensity:selected?Math.max(part.emissiveIntensity??0,.28):(part.emissiveIntensity??0),
+      });
+      const sides=part.mirror&&Math.abs(part.pos[0])>.001?[1,-1]:[1];
+      for(const sign of sides){
+        const m=new T.Mesh(geo,mat);
+        m.position.set(part.pos[0]*sign,part.pos[1],part.pos[2]);
+        m.rotation.set(T.MathUtils.degToRad(part.rot[0]),T.MathUtils.degToRad(part.rot[1]*sign),T.MathUtils.degToRad(part.rot[2]*sign));
+        m.scale.set(part.scale[0],part.scale[1],part.scale[2]);
+        m.castShadow=m.receiveShadow=true;
+        subPreviewGroup.add(m);
+      }
+    }
+    requestRender();
+  }
+  function syncSubUI(){
+    const sel=$('sub-list'),editor=$('sub-editor');
+    if(!sel||!editor)return;
+    const list=data?.subparts??[];
+    if(!list.length){activeSubIndex=-1;sel.replaceChildren(option('','Aucun sous-objet'));editor.hidden=true;refreshSubPreview();return;}
+    activeSubIndex=Math.max(0,Math.min(list.length-1,activeSubIndex));
+    sel.replaceChildren(...list.map((p,i)=>option(String(i),`${i+1}. ${p.name} (${p.shape})`)));
+    sel.value=String(activeSubIndex);
+    editor.hidden=false;
+    const part=list[activeSubIndex];
+    const boneSel=$('sub-bone');
+    boneSel.replaceChildren(...sculptRigJoints(data).map(([name],i)=>option(String(i),name)));
+    boneSel.value=String(part.bone??0);
+    $('sub-name').value=part.name;
+    $('sub-shape').value=part.shape;
+    part.pos.forEach((v,i)=>{subPosInputs[i].value=Number(v.toFixed(3));});
+    part.rot.forEach((v,i)=>{subRotInputs[i].value=Number(v.toFixed(1));});
+    part.scale.forEach((v,i)=>{subScaleInputs[i].value=Number(v.toFixed(3));});
+    $('sub-color').value=part.color;
+    $('sub-emissive').value=part.emissive??'#000000';
+    $('sub-rough').value=String(part.roughness??.45);
+    $('sub-glow').value=String(part.emissiveIntensity??0);
+    $('sub-mirror').checked=Boolean(part.mirror);
+    refreshSubPreview();
+  }
+  function addSubpart(shape,overrides={}){
+    const list=data.subparts??[];
+    if(list.length>=maxSculptSubparts){status('Limite de '+maxSculptSubparts+' sous-objets atteinte.');return;}
+    const next=normalizeSculptSubparts([...list,{name:overrides.name??shape,shape,pos:[0,1.25,-.28],scale:[.28,.28,.28],color:'#d8dce2',bone:1,...overrides}],sculptRigJoints(data).length);
+    data.subparts=next;activeSubIndex=next.length-1;syncSubUI();edit();
+  }
+  const bindSub=(key,fn)=>{const el=$(key);if(el)el.onclick=fn;};
+  bindSub('sub-add-sphere',()=>addSubpart('sphere',{name:'Sphère'}));
+  bindSub('sub-add-ring',()=>addSubpart('ring',{name:'Anneau / Iris',scale:[.28,.28,.12]}));
+  bindSub('sub-add-torus',()=>addSubpart('torus',{name:'Tore / Paupière',scale:[.36,.22,.22]}));
+  bindSub('sub-add-cone',()=>addSubpart('cone',{name:'Cône / Corne',scale:[.14,.36,.14]}));
+  bindSub('sub-add-capsule',()=>addSubpart('capsule',{name:'Capsule / Tentacule',scale:[.14,.42,.14]}));
+  bindSub('sub-add-box',()=>addSubpart('box',{name:'Bloc'}));
+  bindSub('sub-preset-eye',()=>{
+    const eyeParts=[
+      {name:'Sclère (globe)',shape:'sphere',pos:[0,1.15,0],rot:[0,0,0],scale:[1.05,1.05,1.0],color:'#f0ebe3',roughness:.12,bone:1},
+      {name:'Iris lumineux',shape:'ring',pos:[0,1.15,-.44],rot:[0,0,0],scale:[.62,.62,.28],color:'#d94818',emissive:'#ff3a14',emissiveIntensity:1.5,roughness:.2,bone:1},
+      {name:'Pupille',shape:'sphere',pos:[0,1.15,-.48],rot:[0,0,0],scale:[.28,.34,.14],color:'#0c0b10',roughness:.05,bone:1},
+      {name:'Reflet',shape:'sphere',pos:[-.12,1.27,-.52],rot:[0,0,0],scale:[.11,.11,.06],color:'#ffffff',emissive:'#ffffff',emissiveIntensity:1.2,roughness:.05,bone:1},
+      {name:'Paupière haute',shape:'torus',pos:[0,1.35,-.14],rot:[32,0,0],scale:[1.24,.78,1.12],color:'#4a2c33',roughness:.75,bone:1},
+      {name:'Paupière basse',shape:'torus',pos:[0,.95,-.14],rot:[-32,0,0],scale:[1.22,.72,1.08],color:'#4a2c33',roughness:.75,bone:1},
+      {name:'Nerf optique',shape:'capsule',pos:[.32,1.05,.52],rot:[78,0,-22],scale:[.24,.75,.24],color:'#70323c',roughness:.65,bone:0,mirror:true},
+    ];
+    data.subparts=normalizeSculptSubparts(eyeParts,sculptRigJoints(data).length);
+    activeSubIndex=1;syncSubUI();edit();
+    status('👁 Œil géant créé en 7 calques indépendants — sélectionne n’importe lequel pour le bouger/colorer/agrandir !');
+  });
+  if($('sub-list'))$('sub-list').onchange=()=>{activeSubIndex=Number($('sub-list').value);syncSubUI();};
+  bindSub('sub-dup',()=>{
+    const list=data.subparts??[],p=list[activeSubIndex];if(!p||list.length>=maxSculptSubparts)return;
+    data.subparts=normalizeSculptSubparts([...list,{...structuredClone(p),name:p.name+' (copie)',pos:[p.pos[0]+.12,p.pos[1],p.pos[2]]}],sculptRigJoints(data).length);
+    activeSubIndex=data.subparts.length-1;syncSubUI();edit();
+  });
+  bindSub('sub-del',()=>{
+    const list=data.subparts??[];if(!list[activeSubIndex])return;
+    list.splice(activeSubIndex,1);
+    if(!list.length)delete data.subparts;
+    syncSubUI();edit();
+  });
+  const editActiveSub=fn=>{
+    const p=data?.subparts?.[activeSubIndex];if(!p)return;
+    fn(p);refreshSubPreview();edit();
+  };
+  if($('sub-name'))$('sub-name').oninput=()=>editActiveSub(p=>{p.name=$('sub-name').value.slice(0,28)||'Pièce';});
+  if($('sub-shape'))$('sub-shape').onchange=()=>editActiveSub(p=>{p.shape=$('sub-shape').value;});
+  if($('sub-bone'))$('sub-bone').onchange=()=>editActiveSub(p=>{p.bone=Number($('sub-bone').value);});
+  if($('sub-color'))$('sub-color').oninput=()=>editActiveSub(p=>{p.color=$('sub-color').value;});
+  if($('sub-emissive'))$('sub-emissive').oninput=()=>editActiveSub(p=>{p.emissive=$('sub-emissive').value;});
+  if($('sub-rough'))$('sub-rough').oninput=()=>editActiveSub(p=>{p.roughness=Number($('sub-rough').value);});
+  if($('sub-glow'))$('sub-glow').oninput=()=>editActiveSub(p=>{p.emissiveIntensity=Number($('sub-glow').value);});
+  if($('sub-mirror'))$('sub-mirror').onchange=()=>editActiveSub(p=>{if($('sub-mirror').checked)p.mirror=true;else delete p.mirror;});
+  subPosInputs.forEach((inp,i)=>{inp.oninput=()=>editActiveSub(p=>{p.pos[i]=T.MathUtils.clamp(inp.valueAsNumber||0,-4,4);});});
+  subRotInputs.forEach((inp,i)=>{inp.oninput=()=>editActiveSub(p=>{p.rot[i]=T.MathUtils.clamp(inp.valueAsNumber||0,-360,360);});});
+  subScaleInputs.forEach((inp,i)=>{inp.oninput=()=>editActiveSub(p=>{p.scale[i]=T.MathUtils.clamp(inp.valueAsNumber||.1,.01,4);});});
   const requestRender=()=>{if(!raf)raf=requestAnimationFrame(render);};
   controls.addEventListener('change',requestRender);
   const observer=new ResizeObserver(requestRender);observer.observe(canvas);
@@ -774,6 +930,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     if($('avatar-hide-head'))$('avatar-hide-head').checked=meta.hideHeadInFirstPerson;
     if($('avatar-hide-legs'))$('avatar-hide-legs').checked=meta.hideLegsInGorillaMode;
     updateAvatarBudgetUi();
+    syncSubUI();
     $('color').value=data.color;material.color.set(data.color);
     $('blend').value=data.skinBlend??.5;
     $('mode').value='sculpt';status('');library();updateMode();
@@ -949,7 +1106,8 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     const usage=$('character-usage').value;
     if(usage==='entity'){delete data.usage;}
     else{data.usage=usage;data.avatarMeta=normalizeAvatarMeta(data.avatarMeta);}
-    updateAvatarBudgetUi();edit();
+    updateAvatarBudgetUi();
+    syncSubUI();edit();
   };
   if($('avatar-hide-head'))$('avatar-hide-head').onchange=()=>{
     data.avatarMeta=normalizeAvatarMeta({...data.avatarMeta,hideHeadInFirstPerson:$('avatar-hide-head').checked});edit();
@@ -1822,7 +1980,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     cancelEstimate(false);stopReactionPreview();void audition?.close();
     light.shadow.map?.dispose();renderer.shadowMap.enabled=previousShadows;
     events.abort();observer.disconnect();cancelAnimationFrame(raf);controls.dispose();rig?.dispose();
-    ghostRig?.dispose();ghostMaterial.dispose();clearSculptPreview();
+    ghostRig?.dispose();ghostMaterial.dispose();clearSculptPreview();clearSubPreview();
     const resources=new Set([contactMaterial,selectedContactMaterial]);
     scene.traverse(node=>{if(node.geometry)resources.add(node.geometry);if(node.material)resources.add(node.material);});
     resources.add(activeMaterial);resources.add(jointMaterial);
@@ -1888,6 +2046,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     if(sculptPreviewDirty)updateSculptPreview();
     if(paintDirty){paintDirty=false;rig?.refreshPaint();}
     if(rig){
+      subPreviewGroup.visible=false;
       if(started!==null){
         const frames=previewFrames(),duration=clipDuration(frames),elapsed=(now-started)/1000;
         const loop=looping();
@@ -1922,6 +2081,8 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
       if(prior?.array.length===lines.length){prior.array.set(lines);prior.needsUpdate=true;}
       else guideLine.geometry.setAttribute('position',new T.Float32BufferAttribute(lines,3));
       guideLine.frustumCulled=false;
+    }else{
+      subPreviewGroup.visible=Boolean(mesh?.visible);
     }
     if(fill.intensity)camera.getWorldDirection(fill.position).multiplyScalar(-4);
     const showingContacts=rig&&!$('contact-guides-label').hidden&&$('contact-guides').checked;

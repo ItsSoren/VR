@@ -121,6 +121,62 @@ export function sculptBones(data,root=new T.Group()){
   return {root,bones,segments,restPositions:bones.map(bone=>bone.position.clone())};
 }
 
+export function makeSubpartGeometry(shape){
+  switch(shape){
+    case 'box':return new T.BoxGeometry(1,1,1,1,1,1);
+    case 'capsule':return new T.CapsuleGeometry(.35,.6,6,14);
+    case 'cone':return new T.ConeGeometry(.5,1,16);
+    case 'cylinder':return new T.CylinderGeometry(.5,.5,1,16);
+    case 'torus':return new T.TorusGeometry(.42,.13,12,28);
+    case 'ring':return new T.TorusGeometry(.46,.06,10,32);
+    default:return new T.SphereGeometry(.5,20,16);
+  }
+}
+
+export function attachSculptSubparts(data,bones,pivots=data?.pivots??[]){
+  const list=Array.isArray(data?.subparts)?data.subparts:[];
+  const created=[];
+  const disposables=[];
+  for(const [index,part] of list.entries()){
+    const boneIdx=Math.max(0,Math.min(bones.length-1,part.bone??0));
+    const bone=bones[boneIdx];
+    const bonePivot=pivots[boneIdx]??[0,0,0];
+    const geo=makeSubpartGeometry(part.shape);
+    const mat=new T.MeshStandardMaterial({
+      color:part.color??'#d8dce2',
+      roughness:part.roughness??.45,
+      metalness:part.metalness??0,
+      emissive:part.emissive??'#000000',
+      emissiveIntensity:part.emissiveIntensity??0,
+    });
+    disposables.push(geo,mat);
+    const sides=part.mirror&&Math.abs(part.pos?.[0]??0)>.001?[1,-1]:[1];
+    for(const sign of sides){
+      const mesh=new T.Mesh(geo,mat);
+      mesh.name=part.name+(sign<0?' (Sym)':'');
+      mesh.userData.subpartIndex=index;
+      mesh.userData.subpartMirror=sign<0;
+      mesh.castShadow=true;mesh.receiveShadow=true;
+      mesh.position.set((part.pos?.[0]??0)*sign-bonePivot[0],(part.pos?.[1]??0)-bonePivot[1],(part.pos?.[2]??0)-bonePivot[2]);
+      mesh.rotation.set(
+        T.MathUtils.degToRad(part.rot?.[0]??0),
+        T.MathUtils.degToRad((part.rot?.[1]??0)*sign),
+        T.MathUtils.degToRad((part.rot?.[2]??0)*sign)
+      );
+      mesh.scale.set(part.scale?.[0]??.25,part.scale?.[1]??.25,part.scale?.[2]??.25);
+      bone.add(mesh);
+      created.push(mesh);
+    }
+  }
+  return {
+    meshes:created,
+    dispose(){
+      for(const m of created)m.removeFromParent();
+      for(const d of disposables)d.dispose();
+    },
+  };
+}
+
 export function sculptRig(data,geometry=sculptGeometry(data.base,data.vertices,data.indices)){
   const mesh=new T.SkinnedMesh(geometry);
   mesh.material.dispose();
@@ -141,8 +197,9 @@ export function sculptRig(data,geometry=sculptGeometry(data.base,data.vertices,d
   geometry.setAttribute('skinWeight',new T.Float32BufferAttribute(weights,4));
   mesh.bind(new T.Skeleton(bones));
   const surface=materializeSculpt(data,mesh);
-  return {mesh,bones,restPositions,...surface,dispose(){
-    mesh.skeleton.dispose();surface.dispose();
+  const subparts=attachSculptSubparts(data,bones,data.pivots);
+  return {mesh,bones,restPositions,subparts:subparts.meshes,...surface,dispose(){
+    subparts.dispose();mesh.skeleton.dispose();surface.dispose();
   }};
 }
 

@@ -59,6 +59,8 @@ export function sculptHitbox(raw){
 }
 export const sculptStorage='gorilla-lab-entity-models-v1';
 export const maxSculptVertices=12000;
+export const maxSculptSubparts=32;
+export const sculptSubpartShapes=['sphere','box','capsule','cone','cylinder','torus','ring'];
 export const maxAvatarVrVertices=4000;
 export const characterUsages=['entity','avatar','both'];
 export const audioSlotKeys=['idle','alert','attack','step'];
@@ -101,6 +103,29 @@ export function normalizeAudioSlots(raw){
     if(typeof raw[key]==='string'&&isSoundClip(raw[key]))out[key]=raw[key];
   }
   return out;
+}
+export function normalizeSculptSubparts(raw,jointCount=sculptJoints.length){
+  if(!Array.isArray(raw))return [];
+  const hexColor=/^#[0-9a-f]{6}$/i;
+  return raw.slice(0,maxSculptSubparts).flatMap((part,i)=>{
+    if(!part||typeof part!=='object')return [];
+    const shape=sculptSubpartShapes.includes(part.shape)?part.shape:'sphere';
+    const vec3=(arr,min,max,fb)=>[0,1,2].map(a=>bounded(arr?.[a],min,max,fb[a]));
+    return [{
+      name:typeof part.name==='string'&&part.name.trim()?part.name.trim().slice(0,28):'Pièce '+(i+1),
+      shape,
+      pos:vec3(part.pos,-4,4,[0,1.2,0]),
+      rot:vec3(part.rot,-360,360,[0,0,0]),
+      scale:vec3(part.scale,.01,4,[.25,.25,.25]),
+      color:typeof part.color==='string'&&hexColor.test(part.color)?part.color.toLowerCase():'#d8dce2',
+      roughness:bounded(part.roughness,0,1,.45),
+      metalness:bounded(part.metalness,0,1,0),
+      emissive:typeof part.emissive==='string'&&hexColor.test(part.emissive)?part.emissive.toLowerCase():'#000000',
+      emissiveIntensity:bounded(part.emissiveIntensity,0,4,0),
+      bone:Number.isInteger(part.bone)?Math.max(0,Math.min(jointCount-1,part.bone)):0,
+      ...(part.mirror===true?{mirror:true}:{}),
+    }];
+  });
 }
 export const sculptRigJoints=data=>[...sculptJoints,...(data?.extraBones??[]).map(bone=>[bone.name,bone.parent,[0,0,0]])];
 export const sculptPose=(data)=>sculptRigJoints(data).map(()=>[0,0,0]);
@@ -168,12 +193,14 @@ export function normalizeSculpt(raw){
   const usage=raw.usage==='avatar'||raw.usage==='both'?raw.usage:'entity';
   const avatarMeta=raw.avatarMeta||usage!=='entity'?normalizeAvatarMeta(raw.avatarMeta):null;
   const audioSlots=normalizeAudioSlots(raw.audioSlots);
+  const subparts=normalizeSculptSubparts(raw.subparts,joints.length);
 
   return {
     base:raw.base,
     ...(usage!=='entity'?{usage}:{}),
     ...(avatarMeta?{avatarMeta}:{}),
     ...(Object.keys(audioSlots).length?{audioSlots}:{}),
+    ...(subparts.length?{subparts}:{}),
     ...(Object.keys(namedVariants).length?{namedVariants}:{}),
     ...(Object.keys(textures).length?{textures}:{}),
     ...(Object.keys(placement).length?{texturePlacement:placement}:{}),
