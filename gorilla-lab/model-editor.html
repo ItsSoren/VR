@@ -375,7 +375,7 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
     <div class="viewport-head es-viewport-head">
       <strong id="viewport-title">ESPACE DE CONSTRUCTION / 3D</strong><a id="quick-send-to-map" href="./editor.html" title="Enregistrer et ouvrir l’atelier des cartes avec ce modèle prêt à poser">↗ Placer sur une carte</a>
       <div class="viewport-controls es-viewport-controls">
-        <label class="ghost-note" for="snap-step">AIMANT</label><select id="snap-step" title="Grille de transformation">
+        <label class="ghost-note es-vs-synced-inline" for="snap-step">AIMANT</label><select id="snap-step" class="es-vs-synced-inline" title="Grille de transformation">
           <option value="0">Libre</option><option value="0.01">1 cm</option><option value="0.05" selected>5 cm</option><option value="0.1">10 cm</option><option value="0.25">25 cm</option></select>
         <details class="section-view"><summary>Coupe 3D</summary>
   <div class="section-view-fields">
@@ -383,7 +383,7 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
     <label>Position <input type="number" step=".1" value="0" id="model-section-level" disabled></label>
     <label><input type="checkbox" id="model-section-reverse" disabled> Inverser le côté</label>
   </div>
-</details><label><input type="checkbox" id="grid-toggle" checked> Grille</label>
+</details><label class="es-vs-synced-inline"><input type="checkbox" id="grid-toggle" checked> Grille</label>
         <span class="es-camera-presets" role="group" aria-label="Préréglages caméra">
           <button id="view-front" title="Vue avant, axe −Z">Avant</button>
           <button id="view-side" title="Vue latérale">Côté</button>

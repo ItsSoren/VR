@@ -44,6 +44,7 @@ import {
   EDITOR_SHELL_CLASSES,
   mountTransformRailGroup,
   syncTransformToolButtons,
+  createViewSettingsPopover,
 } from './editor-shell.js';
 import {
   parseMap, arenaMap, exampleMap, makePiece, mapMaterials, materialColors, surfacePresets,
@@ -778,7 +779,7 @@ const sharedRamp = rampGeometry();
 const sharedArch = archGeometry();
 const sharedStairs = stairsGeometry();
 const sharedVault = vaultGeometry();
-const mapTextures=createMapTextureCache({onReady:queueRender});
+const mapTextures=createMapTextureCache({onReady:()=>{if(!mapShowTextures)refreshDiagnostics();queueRender();}});
 const spawnOffset=.025;
 const spawnRadius=.36;
 const spawnGeometry=new T.RingGeometry(.24,spawnRadius,40).rotateX(-Math.PI/2);
@@ -927,6 +928,7 @@ const normalMatrix = new T.Matrix3();
 const multiSelection=new Set(),extraSelectionBoxes=[];
 // Track piece identity across normalization and undo without writing view state into map JSON.
 let pieceViewIds=[],pieceVisibilityOverrides=new WeakSet();
+let mapViewMask='all',mapShowTextures=true,mapViewSettings=null;
 const visiblePieceMeshes=[],pickablePieces=[];
 const ghostPreview=createGhostPreview();
 let ghostedPieces=new WeakSet();
@@ -935,7 +937,15 @@ let piecesIsolated=false;
 
 function isPieceVisible(index){
   // The set marks hidden pieces in the regular view and visible pieces in isolation.
-  return pieceVisibilityOverrides.has(pieceViewIds[index])===piecesIsolated;
+  if(pieceVisibilityOverrides.has(pieceViewIds[index])!==piecesIsolated)return false;
+  if(mapViewMask==='all')return true;
+  const piece=map?.pieces?.[index];
+  if(!piece)return true;
+  if(mapViewMask==='solid')return piece.solid!==false;
+  if(mapViewMask==='non-solid')return piece.solid===false;
+  if(mapViewMask==='models')return Boolean(piece.model);
+  if(mapViewMask==='terrain')return Boolean(piece.terrain||piece.water);
+  return true;
 }
 
 function setPieceVisibility(index,visible){
@@ -1827,7 +1837,8 @@ function updateInspector() {
 function applyEnvironmentPreview(){
   const show=Boolean(map.arenaBase||map.environment||$('environment-fog-preview').checked);
   const work=$('work-light').checked,power=$('work-light-power').valueAsNumber;
-  ambient.intensity=2.6*(work?power:1);sun.intensity=1.8*(work?power:1);
+  const factor=work?(Number.isFinite(power)?power:1):0.35;
+  ambient.intensity=2.6*factor;sun.intensity=1.8*factor;
   sun.visible=ambient.visible=!show||work;
   for(const light of previewArena.lighting)light.visible=show&&!work;
   const {sunDisk}=previewArena;
@@ -1887,7 +1898,13 @@ $('environment-aim-sun').onclick=()=>{
   controls.update();queueRender();
 };
 $('environment-fog-preview').onchange=applyEnvironmentPreview;
-$('work-light').onchange=$('work-light-power').oninput=applyEnvironmentPreview;
+$('work-light').onchange=$('work-light-power').oninput=()=>{
+  mapViewSettings?.setState({
+    workLight:$('work-light').checked,
+    workLightPower:$('work-light-power').valueAsNumber,
+  },{silent:true});
+  applyEnvironmentPreview();
+};
 $('light-list').onchange=event=>{
   if(event.target.value==='')return;
   setTool('move');choose(Number(event.target.value));
@@ -2197,6 +2214,7 @@ function loadMap(next, message) {
   generatorEditor?.close?.();
   dryCamera=null;waterEditor.resetPreview();
   $('debug-wire').checked=false;
+  mapViewSettings?.setState({wireframe:false},{silent:true});
   remember();
   map = next;
   pieceViewIds=[];
@@ -3411,20 +3429,36 @@ function updateDebugStats(){
   $('debug-stats').textContent=count+' éléments · '+tris.toLocaleString('fr-FR')+' triangles au rendu · espace '+(map?.worldSize??240)+' m';
 }
 const wireMaterials=new Map();
+const textureMaterials=new Map();
 function refreshDiagnostics(){
   for(const box of [...diagnosticBoxes.children]){diagnosticBoxes.remove(box);box.geometry.dispose();box.material.dispose();}
   grid.visible=$('debug-grid').checked;
   for(const [material,original] of wireMaterials)material.wireframe=original;
   wireMaterials.clear();
+  for(const [material,saved] of textureMaterials){
+    material.map=saved.map;
+    material.normalMap=saved.normalMap;
+    material.needsUpdate=true;
+  }
+  textureMaterials.clear();
   const wire=$('debug-wire').checked;
+  const showTex=mapShowTextures;
   $('view-wire').setAttribute('aria-pressed',String(wire));
   $('view-wire').textContent=wire?'Quitter le maillage':'Maillage';
   for(const mesh of visiblePieceMeshes){
-    if(wire)mesh.traverse(node=>{
+    if(wire||!showTex)mesh.traverse(node=>{
       if(!node.isMesh)return;
       for(const material of Array.isArray(node.material)?node.material:[node.material]){
-        if(!wireMaterials.has(material))wireMaterials.set(material,material.wireframe);
-        material.wireframe=true;
+        if(wire){
+          if(!wireMaterials.has(material))wireMaterials.set(material,material.wireframe);
+          material.wireframe=true;
+        }
+        if(!showTex&&(material.map||material.normalMap)){
+          if(!textureMaterials.has(material))textureMaterials.set(material,{map:material.map,normalMap:material.normalMap});
+          material.map=null;
+          material.normalMap=null;
+          material.needsUpdate=true;
+        }
       }
     });
     if($('debug-hitboxes').checked){
@@ -3469,10 +3503,75 @@ function refreshDiagnostics(){
 }
 function toggleWire(){
   $('debug-wire').checked=!$('debug-wire').checked;
+  mapViewSettings?.setState({wireframe:$('debug-wire').checked},{silent:true});
   refreshDiagnostics();
 }
 $('view-wire').onclick=toggleWire;
-for(const id of ['debug-grid','debug-wire','debug-hitboxes'])$(id).onchange=refreshDiagnostics;
+for(const id of ['debug-grid','debug-wire','debug-hitboxes'])$(id).onchange=()=>{
+  if(id==='debug-grid'||id==='debug-wire'){
+    mapViewSettings?.setState({
+      grid:$('debug-grid').checked,
+      wireframe:$('debug-wire').checked,
+    },{silent:true});
+  }
+  refreshDiagnostics();
+};
+$('snap').addEventListener('change',()=>{
+  mapViewSettings?.setState({snap:Number($('snap').value)},{silent:true});
+});
+// Mount shared R150 ⚙ Paramètres de vue popover into the 3D viewport header strip.
+{
+  const vpActions=document.querySelector('.view-3d .view-header .actions');
+  if(vpActions){
+    const mapSnapOptions=[...$('snap').options].map(opt=>({value:opt.value,label:opt.textContent}));
+    const applyMapViewSettings=(next,changed)=>{
+      const set=new Set(changed??['workLight','workLightPower','grid','wireframe','showTextures','mask','snap']);
+      if(set.has('workLight'))$('work-light').checked=next.workLight;
+      if(set.has('workLightPower'))$('work-light-power').value=String(next.workLightPower);
+      if(set.has('workLight')||set.has('workLightPower'))applyEnvironmentPreview();
+      if(set.has('grid'))$('debug-grid').checked=next.grid;
+      if(set.has('wireframe'))$('debug-wire').checked=next.wireframe;
+      if(set.has('showTextures'))mapShowTextures=next.showTextures;
+      if(set.has('snap')){
+        const match=[...$('snap').options].find(opt=>Math.abs(Number(opt.value)-next.snap)<1e-6);
+        if(match)$('snap').value=match.value;
+        showGhost(null);
+      }
+      if(set.has('mask')){
+        mapViewMask=next.mask;
+        refreshPieceVisibility();
+      }else if(set.has('grid')||set.has('wireframe')||set.has('showTextures')){
+        refreshDiagnostics();
+      }
+    };
+    mapViewSettings=createViewSettingsPopover({
+      id:'map-view-settings',
+      scope:'map',
+      defaults:{
+        workLight:$('work-light').checked,
+        workLightPower:Number.isFinite($('work-light-power').valueAsNumber)?$('work-light-power').valueAsNumber:1,
+        grid:$('debug-grid').checked,
+        wireframe:$('debug-wire').checked,
+        showTextures:true,
+        mask:'all',
+        snap:Number.isFinite(Number($('snap').value))?Number($('snap').value):0.25,
+      },
+      masks:[
+        {value:'all',label:'Tout afficher'},
+        {value:'solid',label:'Solides uniquement'},
+        {value:'non-solid',label:'Non solides / zones'},
+        {value:'models',label:'Modèles 3D'},
+        {value:'terrain',label:'Terrains & eau'},
+      ],
+      snapOptions:mapSnapOptions,
+      onChange:applyMapViewSettings,
+    });
+    const focusBtn=$('focus-3d');
+    if(focusBtn&&focusBtn.parentNode===vpActions)vpActions.insertBefore(mapViewSettings.element,focusBtn);
+    else vpActions.append(mapViewSettings.element);
+    applyMapViewSettings(mapViewSettings.getState());
+  }
+}
 $('debug-coords').onchange=()=>{if(!$('debug-coords').checked)updateDebugStats();};
 for(const canvas of [screen,plan])canvas.addEventListener('pointermove',event=>{
   if(!$('debug-coords').checked||gesture||planPan)return;

@@ -29,6 +29,7 @@ import {startingSketch} from './custom-shape.js';
 import {
   upgradeTransformButton,
   syncTransformToolButtons,
+  createViewSettingsPopover,
 } from './editor-shell.js';
 
 // GORILLA / FOUNDRY. Part transforms are authored in model coordinates.
@@ -57,6 +58,8 @@ try{
 let renderer=null,orbit=null,gizmo=null,viewMode='select',hitboxEditing=false;
 let materialPreviewEnvironment=null;
 let transformMoved=false,sculptWorkspace=null,directWorkspace=null;
+let foundryWireframe=false,foundryShowTextures=true,foundryViewSettings=null;
+const foundryOriginalWire=new WeakMap(),foundryOriginalMaps=new WeakMap();
 let pendingDraft=0,gestureStart=null,fieldHistory=null;
 const undoStack=[],redoStack=[],maxUndo=48;
 const previews=new T.Group();
@@ -457,6 +460,7 @@ function updateParts(){
   $('selection-count').textContent=selected.length+' sélectionnée'+(selected.length===1?'':'s');
   const hidden=hiddenParts();
   $('mask-set').value=activeMask();
+  foundryViewSettings?.setState({mask:activeMask()},{silent:true,save:false});
   $('solo-part').disabled=!selected.length;
   const ghostButton=$('ghost-parts');
   const allGhosted=selected.length>0&&selected.every(index=>ghostedParts.has(parts[index]));
@@ -1210,10 +1214,11 @@ function partMesh(part){
   }
   const mesh=new T.Mesh(createModelPartGeometry(source,new T.Vector3(...part.scale)),partMaterial);
   mesh.userData.ownMaterial=ownMaterial;
-  partMaterial.userData.stickersReady?.then(render);
-  partMaterial.userData.textureReady?.then(render);
+  const rerenderDisplay=()=>{applyFoundryDisplayOverrides();render();};
+  partMaterial.userData.stickersReady?.then(rerenderDisplay);
+  partMaterial.userData.textureReady?.then(rerenderDisplay);
   const image=partMaterial?.map?.image;
-  if(image?.addEventListener&&!image.complete)image.addEventListener('load',render,{once:true});
+  if(image?.addEventListener&&!image.complete)image.addEventListener('load',rerenderDisplay,{once:true});
   mesh.position.fromArray(part.position);
   mesh.rotation.order='ZYX';
   mesh.rotation.set(...part.rotation.map(T.MathUtils.degToRad));
@@ -1314,6 +1319,36 @@ function updateReferencePreview(){
     referencePreviews.add(ghost);
   });
 }
+function applyFoundryDisplayOverrides(){
+  for(const mesh of previews.children){
+    mesh.traverse(node=>{
+      if(!node.isMesh||!node.material)return;
+      for(const mat of Array.isArray(node.material)?node.material:[node.material]){
+        if(!foundryOriginalWire.has(mat))foundryOriginalWire.set(mat,Boolean(mat.wireframe));
+        mat.wireframe=foundryWireframe?true:foundryOriginalWire.get(mat);
+        if(!foundryShowTextures&&(mat.map||mat.normalMap)){
+          const prev=foundryOriginalMaps.get(mat);
+          foundryOriginalMaps.set(mat,{
+            map:mat.map||prev?.map||null,
+            normalMap:mat.normalMap||prev?.normalMap||null,
+          });
+          mat.map=null;mat.normalMap=null;mat.needsUpdate=true;
+        }else if(foundryShowTextures&&foundryOriginalMaps.has(mat)){
+          const saved=foundryOriginalMaps.get(mat);
+          mat.map=saved.map;mat.normalMap=saved.normalMap;mat.needsUpdate=true;
+          foundryOriginalMaps.delete(mat);
+        }
+      }
+    });
+  }
+}
+function applyFoundryLighting(workLight,power){
+  const active=Boolean(workLight);
+  hemi.visible=true;
+  hemi.intensity=active?2.4*power:0.35;
+  sun.visible=active;
+  sun.intensity=active?2.05*power:0;
+}
 function updatePreview(frame=false){
   if(paintTool.active?.part&&paintTool.active.part!==currentPart())paintTool.stop(false);
   gizmo?.detach();
@@ -1329,6 +1364,7 @@ function updatePreview(frame=false){
   });
   updateReferencePreview();
   updateHitboxPreview();
+  applyFoundryDisplayOverrides();
   $('preview-empty').hidden=Boolean(renderer&&
     (parts.length>hidden.size||referencePreviews.children.length));
   $('preview-empty').textContent=!renderer?'Prévisualisation 3D indisponible : les valeurs restent modifiables.'
@@ -1401,6 +1437,7 @@ function toggleReference(id){
 function changeMask(slot){
   if(!modelId)return;
   workspace.active[modelId]=slot;storeWorkspace();
+  foundryViewSettings?.setState({mask:slot},{silent:true});
   updateParts();updatePreview();
 }
 function setTool(tool){
@@ -2305,8 +2342,65 @@ $('view-front').onclick=()=>setView('front');
 $('view-side').onclick=()=>setView('side');
 $('view-top').onclick=()=>setView('top');
 if($('view-perspective'))$('view-perspective').onclick=()=>setView('perspective');
-$('grid-toggle').onchange=event=>{guide.visible=event.target.checked;render();};
-$('snap-step').onchange=attachGizmo;
+$('grid-toggle').onchange=event=>{
+  guide.visible=event.target.checked;
+  foundryViewSettings?.setState({grid:event.target.checked},{silent:true});
+  render();
+};
+$('snap-step').onchange=()=>{
+  foundryViewSettings?.setState({snap:Number($('snap-step').value)},{silent:true});
+  attachGizmo();
+};
+// Mount shared R150 ⚙ Paramètres de vue popover into Foundry's viewport header bar.
+{
+  const vpControls=document.querySelector('.viewport-head .viewport-controls');
+  if(vpControls){
+    const maskOptions=[...$('mask-set').options].map(opt=>({value:opt.value,label:opt.textContent}));
+    const snapOptions=[...$('snap-step').options].map(opt=>({value:opt.value,label:opt.textContent}));
+    const applyFoundryViewSettings=(next,changed)=>{
+      const set=new Set(changed??['workLight','workLightPower','grid','wireframe','showTextures','mask','snap']);
+      if(set.has('workLight')||set.has('workLightPower'))applyFoundryLighting(next.workLight,next.workLightPower);
+      if(set.has('grid')){
+        $('grid-toggle').checked=next.grid;
+        guide.visible=next.grid;
+      }
+      if(set.has('wireframe'))foundryWireframe=next.wireframe;
+      if(set.has('showTextures'))foundryShowTextures=next.showTextures;
+      if(set.has('wireframe')||set.has('showTextures'))applyFoundryDisplayOverrides();
+      if(set.has('snap')){
+        const match=[...$('snap-step').options].find(opt=>Math.abs(Number(opt.value)-next.snap)<1e-6);
+        if(match)$('snap-step').value=match.value;
+        attachGizmo();
+      }
+      if(set.has('mask')&&$('mask-set').value!==next.mask){
+        $('mask-set').value=next.mask;
+        changeMask(next.mask);
+        return;
+      }
+      render();
+    };
+    foundryViewSettings=createViewSettingsPopover({
+      id:'foundry-view-settings',
+      scope:'foundry',
+      defaults:{
+        workLight:true,
+        workLightPower:1,
+        grid:$('grid-toggle').checked,
+        wireframe:false,
+        showTextures:true,
+        mask:$('mask-set').value||'all',
+        snap:Number.isFinite(Number($('snap-step').value))?Number($('snap-step').value):0.05,
+      },
+      masks:maskOptions,
+      snapOptions,
+      onChange:applyFoundryViewSettings,
+    });
+    const focusToggle=$('focus-toggle');
+    if(focusToggle&&focusToggle.parentNode===vpControls)vpControls.insertBefore(foundryViewSettings.element,focusToggle);
+    else vpControls.append(foundryViewSettings.element);
+    applyFoundryViewSettings(foundryViewSettings.getState());
+  }
+}
 $('focus-toggle').onclick=()=>{
   document.body.classList.toggle('preview-fullscreen');
   setTimeout(()=>window.dispatchEvent(new Event('resize')),0);
