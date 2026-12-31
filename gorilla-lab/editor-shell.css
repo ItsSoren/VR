@@ -561,6 +561,64 @@ body.es-model-editor .tool-rail.sculpt-rail {
   cursor: pointer;
 }
 
+/* R151: Entity Sculptor focused sub-tabs & view settings slot */
+.es-sculpt-subtabs {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 3px;
+  margin: 6px 0 8px;
+}
+
+.es-sculpt-subtabs > button {
+  padding: 5px 3px;
+  font-size: 10px;
+  font-weight: 700;
+  border-radius: 4px;
+  border: 1px solid #35414c;
+  background: #1b222a;
+  color: #b7c6d3;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.es-sculpt-subtabs > button:hover {
+  background: #252f3a;
+  color: #e6eef5;
+}
+
+.es-sculpt-subtabs > button[aria-pressed="true"] {
+  background: #2c4352;
+  border-color: var(--es-accent, #74dadb);
+  color: #ffffff;
+}
+
+.es-sculpt-view-settings-slot {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+}
+
+.es-scale-row {
+  display: grid;
+  grid-template-columns: auto auto 1fr auto;
+  gap: 4px;
+  align-items: center;
+}
+
+.es-scale-dims {
+  font-size: 11px;
+  color: #a9c0d1;
+  font-variant-numeric: tabular-nums;
+}
+
+.es-sculpt-rail-compact {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 3px;
+}
+
 .es-vs-row.es-vs-range {
   flex-direction: column;
   align-items: stretch;

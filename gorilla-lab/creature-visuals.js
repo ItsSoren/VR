@@ -124,17 +124,22 @@ export function createEntityVisuals(scene){
   const source=new T.Vector3(),end=new T.Vector3(),hit=new T.Vector3(),normal=new T.Vector3(),direction=new T.Vector3();
   const rayRotation=new T.Quaternion(),inverse=new T.Quaternion(),blockers=[];
   let time=0;
+  const entityScale=p=>{
+    const raw=Number.isFinite(p?.scale)?p.scale:looks.get(p?.id)?.scale;
+    return Number.isFinite(raw)?Math.max(.1,Math.min(10,raw)):1;
+  };
   function make(p){
     const definition=looks.get(p.id);
+    const s=entityScale(p);
     if(definition?.look==='larry'&&!definition.sculpt){
       const root=new T.Group(),rig=createLarryRig();
-      root.add(rig.mesh);root.position.set(p.x,p.y,p.z);root.rotation.y=p.yaw;scene.add(root);
+      root.add(rig.mesh);root.position.set(p.x,p.y,p.z);root.rotation.y=p.yaw;root.scale.setScalar(s);scene.add(root);
       return {root,rig,larry:true,clock:0};
     }
     if(definition?.sculpt){
       const root=new T.Group(),rig=sculptRig(definition.sculpt),fallback=defaultSculptClips();
       if(definition.sculpt.skinTexture==='larry'&&!definition.sculpt.textures)applyLarryTexture(rig.mesh);
-      root.add(rig.mesh);root.position.set(p.x,p.y,p.z);root.rotation.y=p.yaw;scene.add(root);
+      root.add(rig.mesh);root.position.set(p.x,p.y,p.z);root.rotation.y=p.yaw;root.scale.setScalar(s);scene.add(root);
       const sculpt=definition.sculpt;
       const clips=sculptStates.map((_,slot)=>{
         const frames=sculptFrames(sculpt,slot),duration=sculpt.clipOptions?.[slot]?.duration;
@@ -173,10 +178,10 @@ export function createEntityVisuals(scene){
       hip.add(new T.Mesh(geometry.foot,bodyMaterial));root.add(hip);
       return {sign,shoulder,elbow,hip};
     });
-    root.position.set(p.x,p.y,p.z);root.rotation.y=p.yaw;scene.add(root);
+    root.position.set(p.x,p.y,p.z);root.rotation.y=p.yaw;root.scale.setScalar(s);scene.add(root);
     return {root,head,eyes,limbs,stride:0,gait:0,nextRay:0};
   }
-  function project({root,head,eyes}){
+  function project({root,head,eyes},scale=1){
     root.updateMatrixWorld();
     direction.copy(forward).applyQuaternion(head.getWorldQuaternion(rayRotation));
     inverse.copy(root.getWorldQuaternion(rayRotation)).invert();
@@ -185,13 +190,13 @@ export function createEntityVisuals(scene){
       end.copy(source).addScaledVector(direction,fullBeam);
       const surface=palmContact(source,end,rayRotation.identity(),blockers,hit,normal,probe);
       const length=surface?Math.max(0,Math.min(fullBeam,end.copy(hit).sub(source).dot(direction))):fullBeam;
-      beam.scale.y=length/fullBeam;
+      beam.scale.y=(length/fullBeam)/scale;
       patch.visible=Boolean(surface)&&length>.035;
       if(patch.visible){
         patch.position.copy(hit).addScaledVector(normal,.002);
         root.worldToLocal(patch.position);
         patch.quaternion.setFromUnitVectors(planeNormal,normal.applyQuaternion(inverse));
-        patch.scale.setScalar(.026+.059*length);
+        patch.scale.setScalar((.026+.059*length)/scale);
       }
     }
   }
@@ -222,6 +227,8 @@ export function createEntityVisuals(scene){
       let art=models.get(p.id);
       if(!art){art=make(p);art.root.userData.entityId=p.id;models.set(p.id,art);}
       const {root,head,eyes,limbs}=art;
+      const s=entityScale(p);
+      root.scale.setScalar(s);
       const gap=Math.hypot(root.position.x-p.x,root.position.z-p.z);
       if(gap>2.5)root.position.set(p.x,p.y,p.z);
       else{
@@ -266,7 +273,7 @@ export function createEntityVisuals(scene){
           if(p.animationTime!==undefined)playSculptClip(art.rig,clips[art.slot],p.animationTime,sculptLoop(sculpt,art.slot));
           else playSculptClip(art.rig,clips[art.slot],art.clock+(p.animationSlot===undefined&&group!==3?dt:0),
             sculptLoop(sculpt,art.slot),art.previous,art.previous?blend:1);
-          root.scale.setScalar(scare&&group===3?1+.16*Math.exp(-art.clock*4):1);
+          root.scale.setScalar(s*(scare&&group===3?1+.16*Math.exp(-art.clock*4):1));
           art.clock+=dt;
         }
         continue;
@@ -293,7 +300,7 @@ export function createEntityVisuals(scene){
       }
       for(const {lens,beam} of eyes){lens.material=lenses[alert];beam.material=beams[alert];beam.visible=animate;}
       if(animate&&time>=art.nextRay){
-        project(art);
+        project(art,s);
         art.nextRay=time+.045;
       }
     }

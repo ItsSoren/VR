@@ -42,9 +42,10 @@ export function reactionDirection(entity,point){
 
 export function reactionInZone(rule,entity,point){
   const {x,z,side}=reactionDirection(entity,point);
-  const [cx,cy,cz]=rule.center,dy=point.y-entity.y-cy;
-  return (rule.direction==='any'||rule.direction===side)&&Math.abs(dy)<=rule.height*.5&&
-    (x-cx)**2+(z-cz)**2<=rule.radius**2;
+  const scale=Number.isFinite(entity?.scale)?Math.max(.1,Math.min(10,entity.scale)):1;
+  const [cx,cy,cz]=rule.center,dy=point.y-entity.y-cy*scale;
+  return (rule.direction==='any'||rule.direction===side)&&Math.abs(dy)<=rule.height*scale*.5&&
+    (x-cx*scale)**2+(z-cz*scale)**2<=(rule.radius*scale)**2;
 }
 
 export function reactionEnd(rule){

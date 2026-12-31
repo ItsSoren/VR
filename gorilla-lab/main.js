@@ -2903,7 +2903,7 @@ function runGameFrame(time,frame){
     }else if(rule){
       for(const action of rule.actions)if(action.type!=='animation')queuedEntityEffects.push({action,hit,at:time+action.at*1000});
     }else if(scare||definition?.look==='larry'||definition?.audioSlots?.attack||definition?.sculpt?.audioSlots?.attack){
-      larryAudio.scream({x:hit.x,y:hit.y+.85,z:hit.z},scare?.volume,definition);
+      larryAudio.scream({x:hit.x,y:hit.y+.85*(Number.isFinite(hit.scale)?hit.scale:definition?.scale??1),z:hit.z},scare?.volume,definition);
       if(definition?.sculpt?.contact!=='animate')larryResetAt=time+(scare?.duration??.68)*1000;
       showGameHint(definition.name);
     }else larryResetAt=time;
@@ -2912,7 +2912,7 @@ function runGameFrame(time,frame){
     const {action,hit,at}=queuedEntityEffects[i];
     if(time<at){i++;continue;}
     queuedEntityEffects.splice(i,1);
-    if(action.type==='scream')larryAudio.reaction({x:hit.x,y:hit.y+.85,z:hit.z},action,activeEntityDefinitions?.find(d=>d.id===hit.id));
+    if(action.type==='scream')larryAudio.reaction({x:hit.x,y:hit.y+.85*(Number.isFinite(hit.scale)?hit.scale:activeEntityDefinitions?.find(d=>d.id===hit.id)?.scale??1),z:hit.z},action,activeEntityDefinitions?.find(d=>d.id===hit.id));
     else if(action.type==='camera')creatureCameraEffect={start:time,end:time+action.duration*1000,action};
     else if(action.type==='message'){
       showGameHint(action.text);

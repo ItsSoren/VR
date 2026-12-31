@@ -15,16 +15,37 @@ import {defaultSculptClips,sculptFrames,sculptGroup,sculptLoop,sculptGroups,scul
 import {sculptPreset,applyLarryTexture} from './larry-model.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {TransformControls} from 'three/addons/controls/TransformControls.js';
-import {readSculpts,normalizeSculpt,normalizeSculptSubparts,normalizeAvatarMeta,maxAvatarVrVertices,maxSculptSubparts,sculptSubpartShapes,sculptStorage,sculptJoints,sculptStates,sculptPose,maxSculptVertices,sculptTextureZones,sculptRigJoints,maxExtraBones,maxPaintZones,maxSculptTextureLength,sculptTextureScale,sculptTexturePlacement,sculptHitbox,sculptFinishes} from './sculpt-format.js';
+import {readSculpts,normalizeSculpt,normalizeSculptSubparts,normalizeAvatarMeta,maxAvatarVrVertices,maxSculptSubparts,sculptSubpartShapes,sculptStorage,sculptJoints,sculptStates,sculptPose,maxSculptVertices,sculptTextureZones,sculptRigJoints,maxExtraBones,maxPaintZones,maxSculptTextureLength,sculptTextureScale,sculptTexturePlacement,sculptHitbox,sculptFinishes,scaleSculpt,sculptBounds} from './sculpt-format.js';
 import {avatarPartsToSculpt,equippedSculptAvatarKey,vrAvatarBudgetReport} from './character-rig.js';
 import {readModelPack} from './model-pack.js';
-import {sculptNeighbors,refineSculpt,simplifySculpt,sculptInfluence,shapeSculpt} from './sculpt-brush.js';
+import {readLocalMap,writeLocalMap} from './map-storage.js';
+import {entityEditKey,safeUuid} from './editor-entities.js';
+import {createViewSettingsPopover} from './editor-shell.js';
+import {
+  sculptNeighbors,
+  refineSculpt,
+  simplifySculpt,
+  sculptInfluence,
+  shapeSculpt,
+  sculptFalloffNames,
+  createStrokeSampler,
+  createSculptDeltaHistory,
+  createSculptScratch,
+  getCachedAdjacency,
+  applySculptPositionsInPlace,
+  createBrushRingPreview,
+  createBrushRingGeometry,
+  updateBrushRingGeometry,
+} from './sculpt-brush.js';
 import {sculptGeometry,sculptVertices,sculptRig,materializeSculpt,applySculptPose,makeSubpartGeometry} from './sculpt-rig.js';
 
 export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   const models=readSculpts(localStorage);
   const params=new URLSearchParams(location.search);
   const requested=params.get('entity');
+  const editingMapEntity=params.get('editMapEntity')==='1';
+  let stagedMapEntity=null;
+  let activeSculptSubtab='brush';
   const make=(tag,className,markup)=>{
     const element=document.createElement(tag);element.className=className;element.innerHTML=markup;return element;
   };
@@ -33,18 +54,25 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     <input data-ui="name" aria-label="Nom" maxlength="36">
     <button data-ui="sphere">Nouvelle sph&egrave;re</button><button data-ui="cube">Nouveau cube</button>
     <button class="strong" data-ui="save">Enregistrer l&rsquo;entit&eacute;</button>
-    <button type="button" data-ui="place">Placer sur la carte</button>`);
+    <button class="strong" type="button" data-ui="apply-map" hidden>Appliquer &agrave; la carte</button>
+    <button type="button" data-ui="place">Placer sur la carte</button>
+    <span class="es-sculpt-view-settings-slot"></span>`);
   const brushes=[
-    ['hook','K','Allonger','Prolonge une forme dans la direction du trait'],
+    ['snakeHook','K','Allonger','Tire une corne ou un membre effilé dans la direction du trait'],
     ['grab','G','Déplacer','Déplace le volume sous la brosse'],
-    ['draw','D','Relief','Ajoute du volume le long de la surface'],
-    ['carve','C','Creuser','Repousse la surface vers l’intérieur'],
-    ['smooth','S','Lisser','Estompe les bosses et les raccords'],
-    ['pinch','P','Pincer','Resserre les sommets pour marquer un pli'],
+    ['draw','D','Relief','Ajoute du volume organique le long de la surface'],
+    ['carve','C','Creuser','Creuse un sillon net vers l’intérieur'],
+    ['clay','A','Argile','Comble les creux et lisse vers le plan moyen'],
+    ['clayStrips','T','Bandes','Dépose des bandes de matière orientées le long du trait'],
+    ['inflate','I','Gonfler','Fait gonfler le volume le long des normales locales'],
+    ['flatten','L','Aplatir','Aplanit la surface vers le plan moyen sous la brosse'],
+    ['crease','E','Pli','Crée un pli net en pincement + creux en V'],
+    ['smooth','S','Lisser','Lissage Taubin sans rétrécir le volume'],
+    ['pinch','P','Pincer','Resserre les sommets vers l’axe du trait'],
     ['refine','B','Densifier','Subdivise les grandes arêtes sous la brosse'],
-    ['simplify','N','Simplifier','Fusionne les arêtes courtes sous la brosse'],
+    ['simplify','N','Simplifier','Réduit les triangles par décimation QEM sous la brosse'],
   ];
-  const rail=make('nav','tool-rail sculpt-rail',brushes.map(([key,letter,label,title])=>
+  const rail=make('nav','tool-rail es-rail sculpt-rail es-sculpt-rail-compact',brushes.map(([key,letter,label,title])=>
     `<button class="rail-btn" data-brush="${key}" title="${title} (${letter})"><span>${letter}</span><span>${label}</span></button>`).join(''));
   rail.setAttribute('aria-label','Brosses de sculpture');
   const inspector=make('aside','side sculpt-inspector',`
@@ -55,43 +83,46 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
           <button data-ui="animation-tab">Animations</button>
           <button data-ui="textures-tab">Textures</button>
         </div>
-        <div class="entity-actions">
-          <button data-ui="open-avatar" type="button" title="Basculer vers l’éditeur d’avatar joueur et de son rig articulé">Avatar joueur / Rig</button>
-          <button data-ui="convert-legacy-avatar" type="button" title="Convertir ton avatar classique par pièces en personnage sculptable">Convertir l’avatar classique</button>
-        </div>
-        <label>Rôle du personnage
-          <select data-ui="character-usage">
-            <option value="entity">Entité / Créature</option>
-            <option value="avatar">Avatar joueur (VR / PC)</option>
-            <option value="both">Les deux (Entité + Avatar)</option>
-          </select>
-        </label>
-        <fieldset data-ui="avatar-vr-options" hidden style="margin:6px 0;padding:7px;border:1px solid #486270;border-radius:5px;display:grid;gap:5px">
-          <legend>Profil Avatar VR (Gorilla Tag)</legend>
-          <output data-ui="avatar-budget"></output>
-          <label><input data-ui="avatar-hide-head" type="checkbox" checked> Masquer la tête en 1re personne VR</label>
-          <label><input data-ui="avatar-hide-legs" type="checkbox" checked> Sans jambes (style Gorilla Tag)</label>
-          <div class="entity-actions">
-            <button data-ui="avatar-optimize" type="button">Optimiser VR (&le; 4 000)</button>
-            <button data-ui="avatar-equip" type="button" class="strong">Équiper comme mon avatar</button>
-          </div>
-        </fieldset>
-        <details><summary>Importer ou exporter une entité</summary>
-          <label>Ouvrir un fichier .gorilla-entity.json <input data-ui="entity-import" type="file" accept=".json,application/json"></label>
-          <button data-ui="entity-export" type="button">Exporter l’entité complète</button>
-        </details>
         <select data-ui="mode" hidden><option value="sculpt">Sculpture</option><option value="motion">Squelette</option><option value="animation">Animations</option><option value="textures">Textures</option></select>
-        <label data-ui="preset-label">Modèle de départ <select data-ui="preset"><option value="">Choisir un modèle à copier</option><option value="sentinelle">Sentinelle</option><option value="vigie">Vigie</option><option value="larry">Big Larry</option></select></label>
-        <label><input data-ui="work-light" type="checkbox" checked> Éclairage de travail</label>
-        <label>Puissance de travail <input data-ui="work-light-power" type="range" min="0" max="2.5" step=".05" value="1"></label>
         <div data-ui="sculpt">
-          <label><input data-ui="sculpt-textures" type="checkbox" checked> Afficher les textures en sculpture</label>
-          <label>Afficher un masque <select data-ui="sculpt-mask"></select></label>
-          <label>Rayon <input data-ui="radius" type="range" min="8" max="160" step="1" value="52"></label>
-          <label data-ui="spacing-label" hidden>Taille des ar&ecirc;tes <input data-ui="spacing" type="range" min="3" max="34" step="1" value="11"><span data-ui="spacing-value">11 px</span></label>
-          <label data-ui="strength-label">Intensit&eacute; <input data-ui="strength" type="range" min=".15" max="1" step=".05" value=".65"></label>
-          <label><input data-ui="mirror" type="checkbox" checked> Sym&eacute;trie gauche / droite</label>
-          <label><input data-ui="adaptive" type="checkbox" checked> Ajouter des polygones sous la brosse</label>
+          <nav class="es-sculpt-subtabs" aria-label="Sous-onglets Sculpture">
+            <button type="button" data-ui="subtab-brush" data-subtab="brush" aria-pressed="true">Brosse</button>
+            <button type="button" data-ui="subtab-objects" data-subtab="objects" aria-pressed="false">Objets</button>
+            <button type="button" data-ui="subtab-mesh" data-subtab="mesh" aria-pressed="false">Maillage</button>
+            <button type="button" data-ui="subtab-identity" data-subtab="identity" aria-pressed="false">Identité</button>
+            <button type="button" data-ui="subtab-textures" data-subtab="textures" aria-pressed="false">Textures</button>
+          </nav>
+          <div data-ui="panel-brush">
+            <label>Rayon <input data-ui="radius" type="range" min="8" max="160" step="1" value="52"></label>
+            <label data-ui="spacing-label" hidden>Taille des ar&ecirc;tes <input data-ui="spacing" type="range" min="3" max="34" step="1" value="11"><span data-ui="spacing-value">11 px</span></label>
+            <label data-ui="strength-label">Intensit&eacute; <input data-ui="strength" type="range" min=".05" max="1" step=".05" value=".65"></label>
+            <label>Courbe d’att&eacute;nuation
+              <select data-ui="falloff">
+                <option value="smooth">Douce</option>
+                <option value="sharp">Vive</option>
+                <option value="sphere">Sph&eacute;rique</option>
+                <option value="flat">Plate</option>
+                <option value="tip">Pointe</option>
+                <option value="linear">Lin&eacute;aire</option>
+              </select>
+            </label>
+            <label>Espacement du trait <output data-ui="stroke-spacing-value">2 cm</output><input data-ui="stroke-spacing" type="range" min="0.5" max="10" step="0.5" value="2"></label>
+            <label>Souris paresseuse <output data-ui="lazy-mouse-value">0 cm</output><input data-ui="lazy-mouse" type="range" min="0" max="12" step="0.5" value="0"></label>
+            <label><input data-ui="mirror" type="checkbox" checked> Sym&eacute;trie gauche / droite</label>
+            <label><input data-ui="adaptive" type="checkbox" checked> Ajouter des polygones sous la brosse</label>
+            <div data-ui="thickness-options" hidden>
+              <label><input data-ui="protect-shell" type="checkbox" checked> Protéger la paroi opposée</label>
+              <label>Épaisseur minimale (mm) <input data-ui="min-thickness" type="number" min="1" max="200" value="10" step="1"></label>
+            </div>
+            <div data-ui="simplify-options" hidden>
+              <label>Application <select data-ui="simplify-mode"><option value="brush">Pinceau · cliquer ou glisser</option><option value="zone">Zone · plusieurs passes au clic</option></select></label>
+              <label>Réduction <input data-ui="simplify-strength" type="range" min="0" max="100" step="5" value="55"><output data-ui="simplify-percent">55 %</output></label>
+              <output data-ui="simplify-estimate" role="status">Survole une zone pour estimer le gain.</output>
+            </div>
+            <div class="entity-actions"><button data-ui="undo">Annuler</button> <button data-ui="redo">R&eacute;tablir</button></div>
+            <p data-ui="hint"></p>
+          </div>
+          <div data-ui="panel-objects" hidden>
           <fieldset style="margin:6px 0;padding:7px;border:1px solid #48736a;border-radius:5px;display:grid;gap:6px">
             <legend>Sous-objets indépendants (non fusionnés)</legend>
             <div class="entity-actions">
@@ -163,21 +194,59 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
             <fieldset><legend>Centre XYZ (m)</legend><div data-ui="mesh-position" style="display:flex;gap:4px"></div></fieldset>
             <button data-ui="mesh-merge">Assembler au maillage</button>
           </details>
-          <p data-ui="mesh-count"></p>
-          <div data-ui="thickness-options" hidden>
-            <label><input data-ui="protect-shell" type="checkbox" checked> Protéger la paroi opposée</label>
-            <label>Épaisseur minimale (mm) <input data-ui="min-thickness" type="number" min="1" max="200" value="10" step="1"></label>
           </div>
-          <div data-ui="simplify-options" hidden>
-            <label>Application <select data-ui="simplify-mode"><option value="brush">Pinceau · cliquer ou glisser</option><option value="zone">Zone · plusieurs passes au clic</option></select></label>
-            <label>Réduction <input data-ui="simplify-strength" type="range" min="0" max="100" step="5" value="55"><output data-ui="simplify-percent">55 %</output></label>
-            <output data-ui="simplify-estimate" role="status">Survole une zone pour estimer le gain.</output>
+          <div data-ui="panel-mesh" hidden>
+            <p data-ui="mesh-count"></p>
+            <fieldset style="margin:6px 0;padding:7px;border:1px solid #486270;border-radius:5px;display:grid;gap:5px">
+              <legend>Échelle globale (permanente)</legend>
+              <output data-ui="scale-dims" class="es-scale-dims">L 0,00 × H 0,00 × P 0,00 m</output>
+              <div class="es-scale-row">
+                <button type="button" data-ui="scale-half">×0.5</button>
+                <button type="button" data-ui="scale-double">×2</button>
+                <input type="number" data-ui="scale-factor" min="0.1" max="10" step="0.05" value="1" aria-label="Facteur d’échelle">
+                <button type="button" data-ui="scale-apply" class="strong">Appliquer</button>
+              </div>
+              <output data-ui="scale-report" role="status"></output>
+            </fieldset>
+            <button data-ui="simplify-all">Simplifier tout le mod&egrave;le</button>
+            <label>Couleur de base <input data-ui="color" type="color"></label>
           </div>
-          <button data-ui="simplify-all">Simplifier tout le mod&egrave;le</button>
-          <label><input data-ui="wire" type="checkbox"> Afficher les polygones</label>
-          <label>Couleur <input data-ui="color" type="color"></label>
-          <button data-ui="undo">Annuler</button> <button data-ui="redo">R&eacute;tablir</button>
-          <p data-ui="hint"></p>
+          <div data-ui="panel-identity" hidden>
+            <div class="entity-actions">
+              <button data-ui="open-avatar" type="button" title="Basculer vers l’éditeur d’avatar joueur et de son rig articulé">Avatar joueur / Rig</button>
+              <button data-ui="convert-legacy-avatar" type="button" title="Convertir ton avatar classique par pièces en personnage sculptable">Convertir l’avatar classique</button>
+            </div>
+            <label>Rôle du personnage
+              <select data-ui="character-usage">
+                <option value="entity">Entité / Créature</option>
+                <option value="avatar">Avatar joueur (VR / PC)</option>
+                <option value="both">Les deux (Entité + Avatar)</option>
+              </select>
+            </label>
+            <fieldset data-ui="avatar-vr-options" hidden style="margin:6px 0;padding:7px;border:1px solid #486270;border-radius:5px;display:grid;gap:5px">
+              <legend>Profil Avatar VR (Gorilla Tag)</legend>
+              <output data-ui="avatar-budget"></output>
+              <label><input data-ui="avatar-hide-head" type="checkbox" checked> Masquer la tête en 1re personne VR</label>
+              <label><input data-ui="avatar-hide-legs" type="checkbox" checked> Sans jambes (style Gorilla Tag)</label>
+              <div class="entity-actions">
+                <button data-ui="avatar-optimize" type="button">Optimiser VR (&le; 4 000)</button>
+                <button data-ui="avatar-equip" type="button" class="strong">Équiper comme mon avatar</button>
+              </div>
+            </fieldset>
+            <label data-ui="preset-label">Modèle de départ <select data-ui="preset"><option value="">Choisir un modèle à copier</option><option value="sentinelle">Sentinelle</option><option value="vigie">Vigie</option><option value="larry">Big Larry</option></select></label>
+            <details open><summary>Importer ou exporter une entité</summary>
+              <label>Ouvrir un fichier .gorilla-entity.json <input data-ui="entity-import" type="file" accept=".json,application/json"></label>
+              <button data-ui="entity-export" type="button">Exporter l’entité complète</button>
+            </details>
+          </div>
+          <!-- Hidden proxy controls kept synced with shared ⚙ Paramètres popover -->
+          <div hidden>
+            <input data-ui="work-light" type="checkbox" checked>
+            <input data-ui="work-light-power" type="range" min="0" max="2.5" step=".05" value="1">
+            <input data-ui="sculpt-textures" type="checkbox" checked>
+            <select data-ui="sculpt-mask"></select>
+            <input data-ui="wire" type="checkbox">
+          </div>
         </div>
         <div data-ui="textures" hidden>
           <label>Zone <select data-ui="texture-zone"></select></label>
@@ -360,6 +429,56 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     fill.intensity=enabled?.65*power:0;
     light.intensity=enabled?2.65*power:2.05;
   }
+  function setSculptSubtab(next){
+    if(next==='textures'){
+      $('mode').value='textures';
+      updateMode();
+      return;
+    }
+    activeSculptSubtab=next;
+    for(const key of ['brush','objects','mesh','identity']){
+      const panel=$('panel-'+key);
+      if(panel)panel.hidden=key!==next;
+      const btn=$('subtab-'+key);
+      if(btn)btn.setAttribute('aria-pressed',String(key===next));
+    }
+    const texBtn=$('subtab-textures');
+    if(texBtn)texBtn.setAttribute('aria-pressed','false');
+  }
+  for(const key of ['brush','objects','mesh','identity','textures']){
+    const btn=$('subtab-'+key);
+    if(btn)btn.onclick=()=>setSculptSubtab(key);
+  }
+  const viewSettingsSlot=toolbar.querySelector('.es-sculpt-view-settings-slot');
+  const viewSettings=createViewSettingsPopover({
+    id:'sculpt-view-settings',
+    title:'Paramètres de vue',
+    scope:'sculptor',
+    masks:[{value:'',label:'Aucun'}],
+    supports:{snap:false},
+    onChange(next){
+      $('work-light').checked=Boolean(next.workLight);
+      $('work-light-power').value=String(next.workLightPower);
+      $('sculpt-textures').checked=Boolean(next.showTextures);
+      $('wire').checked=Boolean(next.wireframe);
+      $('sculpt-mask').value=String(next.mask??'');
+      grid.visible=Boolean(next.grid);
+      material.wireframe=Boolean(next.wireframe);
+      applyWorkLight();
+      sculptPreviewDirty=true;
+      requestRender();
+    },
+  });
+  if(viewSettingsSlot)viewSettingsSlot.append(viewSettings.element);
+  {
+    const initialVs=viewSettings.getState();
+    $('work-light').checked=Boolean(initialVs.workLight);
+    $('work-light-power').value=String(initialVs.workLightPower);
+    $('sculpt-textures').checked=Boolean(initialVs.showTextures);
+    $('wire').checked=Boolean(initialVs.wireframe);
+    grid.visible=Boolean(initialVs.grid);
+    material.wireframe=Boolean(initialVs.wireframe);
+  }
   applyWorkLight();
   $('work-light').onchange=$('work-light-power').oninput=()=>{applyWorkLight();requestRender();};
   const targetMarker=new T.Mesh(new T.SphereGeometry(.065,12,8),
@@ -384,6 +503,24 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   const brushMesh=new T.Mesh(roundBrush,new T.MeshBasicMaterial({color:'#d0f1ff',side:T.DoubleSide,depthTest:false,depthWrite:false,transparent:true,opacity:.8}));
   brushMesh.renderOrder=4;
   scene.add(brushMesh);brushMesh.visible=false;
+  const brushRingLine=new T.Line(createBrushRingGeometry(48),new T.LineBasicMaterial({color:'#d0f1ff',depthTest:false,transparent:true,opacity:.92}));
+  brushRingLine.renderOrder=5;brushRingLine.visible=false;scene.add(brushRingLine);
+  const mirrorBrushRingLine=new T.Line(createBrushRingGeometry(48),new T.LineBasicMaterial({color:'#74dadb',depthTest:false,transparent:true,opacity:.65}));
+  mirrorBrushRingLine.renderOrder=5;mirrorBrushRingLine.visible=false;scene.add(mirrorBrushRingLine);
+  const brushRingPreviewOut={};
+  const strokeSampler=createStrokeSampler({spacing:.02,lazyRadius:0});
+  const deltaHistory=createSculptDeltaHistory({maxSteps:40});
+  const sculptScratch=createSculptScratch();
+  $('stroke-spacing').oninput=()=>{
+    const cm=Number($('stroke-spacing').value)||2;
+    $('stroke-spacing-value').textContent=cm.toFixed(cm%1?1:0)+' cm';
+    strokeSampler.setOptions({spacing:cm/100});
+  };
+  $('lazy-mouse').oninput=()=>{
+    const cm=Number($('lazy-mouse').value)||0;
+    $('lazy-mouse-value').textContent=cm.toFixed(cm%1?1:0)+' cm';
+    strokeSampler.setOptions({lazyRadius:cm/100});
+  };
   const guides=new T.Group();scene.add(guides);
   const dotGeo=new T.SphereGeometry(.027,9,6),jointMaterial=new T.MeshBasicMaterial({color:'#92b9db',depthTest:false});
   const activeMaterial=new T.MeshBasicMaterial({color:'#ffc35e',depthTest:false});
@@ -394,7 +531,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   const previewTimers=[];
   const ghostMaterial=new T.MeshBasicMaterial({color:'#8ddcff',transparent:true,opacity:.25,wireframe:true,depthWrite:false});
   const ray=new T.Raycaster(),pointer=new T.Vector2(),plane=new T.Plane(),axis=new T.Vector3();
-  const undo=[],redo=[],textureUndo=[],textureRedo=[];
+  const undo=[],redo=[],undoOrder=[],redoOrder=[],textureUndo=[],textureRedo=[];
   let activeBrush='hook',adaptiveMesh=false;
   let id,mesh,rig,data,pose,offsets,dirty=false,stroke,pivotDrag,poseDrag,frame=0,started=null,raf=0,adjacency=[];
   const option=(value,label)=>new Option(label,value);
@@ -408,8 +545,10 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
       ...(data.paintZones??[]).map(({name},i)=>option('zone-'+i,name)));
     select.value=Array.from(select.options).some(entry=>entry.value===previous)?previous:'all';
     const maskSelect=$('sculpt-mask'),previousMask=maskSelect.value;
-    maskSelect.replaceChildren(option('','Aucun'),...(data.paintZones??[]).map(({name},i)=>option(String(i),name)));
+    const maskItems=[{value:'',label:'Aucun'},...(data.paintZones??[]).map(({name},i)=>({value:String(i),label:name}))];
+    maskSelect.replaceChildren(...maskItems.map(item=>option(item.value,item.label)));
     if([...maskSelect.options].some(entry=>entry.value===previousMask))maskSelect.value=previousMask;
+    viewSettings.setMaskOptions(maskItems);
     const zone=selectedPaint();
     for(const key of ['paint-name-label','paint-delete','paint-mask'])$(key).hidden=!zone;
     $('paint-mask').parentElement.hidden=!zone||paintTarget()!=='zone';
@@ -731,10 +870,18 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   };
   const status=message=>{$('status').textContent=message;};
   const countText=new Intl.NumberFormat('fr-FR');
+  function updateScaleDims(){
+    const el=$('scale-dims');
+    if(!el||!mesh?.geometry)return;
+    const {size}=sculptBounds({vertices:sculptVertices(mesh.geometry)});
+    const fmt=n=>n.toFixed(2).replace('.',',');
+    el.textContent=`L ${fmt(size[0])} × H ${fmt(size[1])} × P ${fmt(size[2])} m`;
+  }
   function updateCount(){
     const {geometry}=mesh;
     if(data?.skinTexture==='larry'&&geometry.attributes.uv?.count!==geometry.attributes.position.count)applyLarryTexture(mesh);
     $('mesh-count').textContent=countText.format(geometry.index.count/3)+' triangles · '+countText.format(geometry.attributes.position.count)+' / '+countText.format(maxSculptVertices)+' sommets';
+    updateScaleDims();
     updateAvatarBudgetUi();
   }
   function updateAvatarBudgetUi(){
@@ -986,7 +1133,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   };
   if($('clip-sound-studio'))$('clip-sound-studio').onclick=()=>{
     openAudioStudio({onSave:({name,dataUrl})=>{
-      const asset={id:`audio-${crypto.randomUUID()}`,name,data:dataUrl};
+      const asset={id:`audio-${safeUuid()}`,name,data:dataUrl};
       const next=normalizeSoundAssets([...(data.embeddedSounds??[]),asset]).slice(0,6);
       if(!next.some(a=>a.id===asset.id)){status('Limite atteinte (6 sons max par entité) ou taille > 450 ko.');return;}
       data.embeddedSounds=next;
@@ -1113,7 +1260,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     for(const key of ['sculpt','motion','animation','textures']){
       $(key+'-tab').setAttribute('aria-pressed',String(key===mode));
     }
-    mesh.visible=mode==='sculpt';guides.visible=mode==='motion'||mode==='animation';brushMesh.visible=false;
+    mesh.visible=mode==='sculpt';guides.visible=mode==='motion'||mode==='animation';brushMesh.visible=false;brushRingLine.visible=false;mirrorBrushRingLine.visible=false;
     $('sculpt').hidden=mode!=='sculpt';
     $('motion').hidden=mode!=='motion'&&mode!=='animation';
     $('bind-settings').hidden=mode!=='motion';$('animation').hidden=mode!=='animation';
@@ -1123,6 +1270,8 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     document.body.dataset.sculptPanel=mode;
     $('translation-panel').hidden=mode!=='animation';
     $('textures').hidden=mode!=='textures';rail.hidden=mode!=='sculpt';timePanel.hidden=mode!=='animation';
+    const texSub=$('subtab-textures');
+    if(texSub)texSub.setAttribute('aria-pressed',String(mode==='textures'));
     syncTextureControls();
     for(const button of rail.querySelectorAll('[data-brush]'))button.disabled=!mesh.visible;
     title.textContent='Entité / '+{sculpt:'Sculpture',motion:'Squelette',animation:'Animations',textures:'Textures'}[mode];
@@ -1493,11 +1642,20 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     load('sphere',{id:undefined,name:legacy.name||'Mon avatar',sculpt:converted});
     status('Avatar converti ! Ajuste le maillage ou clique sur « Équiper comme mon avatar ».');
   };
+  const buildReturnParams=(extra={})=>{
+    const out=new URLSearchParams(extra);
+    const exercise=params.get('exercise');
+    if(exercise)out.set('exercise',exercise);
+    if(params.get('project')==='1')out.set('project','1');
+    const card=params.get('card');
+    if(card)out.set('card',card);
+    return out;
+  };
   function saveSculpt(){
     if(!id&&models.length>=20){status('La bibliothèque contient déjà 20 créatures.');return;}
     const sculpt=normalizeSculpt({...data,...snapshot()});
     if(!sculpt){status('Le maillage de cette entité est invalide.');return;}
-    const entry={id:id??crypto.randomUUID(),name:$('name').value.trim()||'Ma créature',sculpt};
+    const entry={id:id??safeUuid(),name:$('name').value.trim()||'Ma créature',sculpt};
     const next=[...models.filter(model=>model.id!==id),entry];
     try{localStorage.setItem(sculptStorage,JSON.stringify(next));}
     catch{status('Sauvegarde impossible. Le stockage du navigateur est plein ou bloqué.');return;}
@@ -1506,6 +1664,40 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     return entry;
   }
   $('save').onclick=saveSculpt;
+  const applyMapBtn=$('apply-map');
+  if(applyMapBtn){
+    applyMapBtn.hidden=!editingMapEntity;
+    applyMapBtn.onclick=async()=>{
+      const sculpt=normalizeSculpt({...data,...snapshot()});
+      if(!sculpt){status('Le maillage de cette entité est invalide.');return;}
+      const name=$('name').value.trim()||stagedMapEntity?.name||'Entité';
+      const payload={
+        entityId:stagedMapEntity?.entityId??null,
+        entityIndex:stagedMapEntity?.entityIndex??null,
+        name,
+        look:stagedMapEntity?.look??'sentinelle',
+        sculptId:id??stagedMapEntity?.sculptId??null,
+        sculpt,
+        savedAt:Date.now(),
+      };
+      try{
+        await writeLocalMap(entityEditKey,JSON.stringify(payload));
+      }catch(error){
+        status('Impossible de sauvegarder le retour vers la carte : '+(error?.message||'stockage indisponible.'));
+        return;
+      }
+      // Best-effort non-fatal localStorage mirror.
+      try{
+        const chosen=readSculpts(localStorage);
+        if(payload.sculptId&&(chosen.some(m=>m.id===payload.sculptId)||chosen.length<20)){
+          const next=[...chosen.filter(m=>m.id!==payload.sculptId),{id:payload.sculptId,name,sculpt}];
+          localStorage.setItem(sculptStorage,JSON.stringify(next));
+        }
+      }catch{}
+      dirty=false;
+      location.assign('./editor.html?'+buildReturnParams({tab:'entities',applyEntity:'1'}));
+    };
+  }
   $('entity-export').onclick=()=>{
     try{
       const entry=writeSculptEntityFile({name:$('name').value,sculpt:{...data,...snapshot()}});
@@ -1526,7 +1718,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
       const imported=readSculptEntityFile(JSON.parse(await file.text()));
       if(data!==prior||!canLeave())return;
       if(models.length>=20)throw Error('La bibliothèque contient déjà 20 créatures.');
-      const entry={id:crypto.randomUUID(),...imported};
+      const entry={id:safeUuid(),...imported};
       localStorage.setItem(sculptStorage,JSON.stringify([...models,entry]));
       models.push(entry);load(entry.sculpt.base,entry);status('Entité importée.');
     }catch(error){status(error.name==='QuotaExceededError'?'Le stockage du navigateur est plein.':error.message);}
@@ -1535,9 +1727,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   $('place').onclick=()=>{
     const entry=saveSculpt();
     if(!entry)return;
-    const params=new URLSearchParams({tab:'entities',entity:entry.id});
-    if(new URLSearchParams(location.search).get('exercise')==='entites')params.set('exercise','entites');
-    location.assign('./editor.html?'+params);
+    location.assign('./editor.html?'+buildReturnParams({tab:'entities',entity:entry.id}));
   };
   $('joint').onchange=()=>{updateControls();requestRender();};
   pivots.forEach((input,i)=>{input.onchange=()=>{
@@ -1810,11 +2000,30 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     requestRender();
   };
   const buffer=()=>mesh.geometry.attributes.position;
-  const snapshot=()=>({base:data.base,vertices:sculptVertices(mesh.geometry),
-    indices:adaptiveMesh?Array.from(mesh.geometry.index.array):undefined});
-  function changed(){
-    buffer().needsUpdate=true;mesh.geometry.boundingBox=null;
-    mesh.geometry.computeVertexNormals();mesh.geometry.computeBoundingSphere();edit();
+  const snapshot=()=>({
+    base:data.base,
+    vertices:sculptVertices(mesh.geometry),
+    indices:adaptiveMesh?Array.from(mesh.geometry.index.array):undefined,
+    pivots:structuredClone(data.pivots),
+    subparts:structuredClone(data.subparts),
+    hitbox:data.hitbox?structuredClone(data.hitbox):undefined,
+    contacts:data.contacts?structuredClone(data.contacts):undefined,
+    reactions:data.reactions?structuredClone(data.reactions):undefined,
+    clips:structuredClone(data.clips),
+    variantClips:data.variantClips?structuredClone(data.variantClips):undefined,
+    paintZones:data.paintZones?structuredClone(data.paintZones):undefined,
+    surfaceStamps:data.surfaceStamps?structuredClone(data.surfaceStamps):undefined,
+    avatarMeta:data.avatarMeta?structuredClone(data.avatarMeta):undefined,
+  });
+  function changed(dirtyIds=null){
+    if(dirtyIds&&mesh.geometry.attributes.normal&&mesh.geometry.index){
+      applySculptPositionsInPlace(mesh.geometry,dirtyIds,{adjacency:getCachedAdjacency(mesh.geometry),scratch:sculptScratch});
+    }else{
+      buffer().needsUpdate=true;mesh.geometry.boundingBox=null;
+      mesh.geometry.computeVertexNormals();mesh.geometry.computeBoundingSphere();
+    }
+    updateScaleDims();
+    edit();
   }
   function history(from,to){
     if(!from.length||stroke||!mesh.visible)return;
@@ -1822,12 +2031,87 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     const prior=from.pop();
     cancelEstimate(true);mesh.geometry.dispose();
     mesh.geometry=sculptGeometry(prior.base,prior.vertices,prior.indices);
+    if(prior.pivots)data.pivots=structuredClone(prior.pivots);
+    if(prior.subparts!==undefined)data.subparts=structuredClone(prior.subparts);
+    if(prior.hitbox!==undefined)data.hitbox=prior.hitbox?structuredClone(prior.hitbox):undefined;
+    if(prior.contacts!==undefined)data.contacts=prior.contacts?structuredClone(prior.contacts):undefined;
+    if(prior.reactions!==undefined)data.reactions=prior.reactions?structuredClone(prior.reactions):undefined;
+    if(prior.clips)data.clips=structuredClone(prior.clips);
+    if(prior.variantClips!==undefined)data.variantClips=prior.variantClips?structuredClone(prior.variantClips):undefined;
+    if(prior.paintZones!==undefined)data.paintZones=prior.paintZones?structuredClone(prior.paintZones):undefined;
+    if(prior.surfaceStamps!==undefined)data.surfaceStamps=prior.surfaceStamps?structuredClone(prior.surfaceStamps):undefined;
+    if(prior.avatarMeta!==undefined)data.avatarMeta=prior.avatarMeta?structuredClone(prior.avatarMeta):undefined;
     if(data.skinTexture==='larry')applyLarryTexture(mesh);
-    adaptiveMesh=Boolean(prior.indices);adjacency=sculptNeighbors(mesh.geometry);updateCount();
+    adaptiveMesh=Boolean(prior.indices);adjacency=sculptNeighbors(mesh.geometry);
+    clearSculptPreview();sculptPreviewDirty=true;
+    updateCount();syncSubUI?.();updateHitbox?.();updateControls?.();
     edit();
   }
-  $('undo').onclick=()=>history(undo,redo);
-  $('redo').onclick=()=>history(redo,undo);
+  function applyGlobalScale(factor){
+    if(stroke||!mesh.visible)return;
+    const f=Number(factor);
+    if(!Number.isFinite(f)||f<=0||Math.abs(f-1)<1e-6)return;
+    const prior=snapshot();
+    const currentSculpt={...data,...prior};
+    const {sculpt:scaled,clamped,warnings}=scaleSculpt(currentSculpt,f);
+    remember(prior);
+    mesh.geometry.dispose();
+    mesh.geometry=sculptGeometry(scaled.base,scaled.vertices,scaled.indices);
+    if(scaled.pivots)data.pivots=scaled.pivots;
+    if(scaled.subparts!==undefined)data.subparts=scaled.subparts;
+    if(scaled.hitbox!==undefined)data.hitbox=scaled.hitbox;
+    if(scaled.contacts!==undefined)data.contacts=scaled.contacts;
+    if(scaled.reactions!==undefined)data.reactions=scaled.reactions;
+    if(scaled.clips)data.clips=scaled.clips;
+    if(scaled.variantClips!==undefined)data.variantClips=scaled.variantClips;
+    if(scaled.paintZones!==undefined)data.paintZones=scaled.paintZones;
+    if(scaled.surfaceStamps!==undefined)data.surfaceStamps=scaled.surfaceStamps;
+    if(scaled.avatarMeta!==undefined)data.avatarMeta=scaled.avatarMeta;
+    if(data.skinTexture==='larry')applyLarryTexture(mesh);
+    adaptiveMesh=Boolean(scaled.indices);
+    adjacency=sculptNeighbors(mesh.geometry);
+    clearSculptPreview();sculptPreviewDirty=true;
+    updateCount();syncSubUI?.();updateHitbox?.();updateControls?.();
+    edit();
+    const report=$('scale-report');
+    const msg=clamped
+      ?`Échelle ×${f.toFixed(2)} appliquée (limité sur : ${warnings.join(', ')}).`
+      :`Échelle ×${f.toFixed(2)} appliquée.`;
+    if(report)report.textContent=msg;
+    status(msg);
+  }
+  $('scale-half').onclick=()=>applyGlobalScale(.5);
+  $('scale-double').onclick=()=>applyGlobalScale(2);
+  $('scale-apply').onclick=()=>applyGlobalScale(Number($('scale-factor').value));
+  const historyPush=entry=>{
+    undoOrder.push(entry);
+    redoOrder.length=0;
+    while(undoOrder.length>40)undoOrder.shift();
+  };
+  $('undo').onclick=()=>{
+    if(stroke||!mesh.visible)return;
+    const kind=undoOrder.at(-1);
+    if(kind==='delta'&&deltaHistory.canUndo){
+      undoOrder.pop();redoOrder.push('delta');
+      if(deltaHistory.undo(mesh.geometry)){updateScaleDims();edit();return;}
+    }
+    if(undo.length){
+      if(kind==='snapshot'){undoOrder.pop();redoOrder.push('snapshot');}
+      history(undo,redo);
+    }
+  };
+  $('redo').onclick=()=>{
+    if(stroke||!mesh.visible)return;
+    const kind=redoOrder.at(-1);
+    if(kind==='delta'&&deltaHistory.canRedo){
+      redoOrder.pop();undoOrder.push('delta');
+      if(deltaHistory.redo(mesh.geometry)){updateScaleDims();edit();return;}
+    }
+    if(redo.length){
+      if(kind==='snapshot'){redoOrder.pop();undoOrder.push('snapshot');}
+      history(redo,undo);
+    }
+  };
   $('mesh-merge').onclick=()=>{
     const kind=$('mesh-part').value,saved=models.find(model=>'model:'+model.id===kind);
     let part=saved?sculptGeometry(saved.sculpt.base,saved.sculpt.vertices,saved.sculpt.indices):
@@ -1853,7 +2137,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     if(welded.attributes.position.count>maxSculptVertices||welded.index.count>maxSculptVertices*7){
       welded.dispose();status('Maillage trop dense. Simplifie la pièce avant de l’assembler.');return;
     }
-    undo.push(snapshot());if(undo.length>35)undo.shift();redo.length=0;
+    remember(snapshot());
     mesh.geometry.dispose();mesh.geometry=welded;
     adaptiveMesh=true;adjacency=sculptNeighbors(welded);updateCount();
     if(data.skinTexture==='larry')applyLarryTexture(mesh);
@@ -1887,7 +2171,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     if(welded.attributes.position.count>maxSculptVertices||welded.index.count>maxSculptVertices*7){
       welded.dispose();status('Maillage trop dense. Simplifie un peu avant d’ajouter cette pièce.');return;
     }
-    undo.push(snapshot());if(undo.length>35)undo.shift();redo.length=0;
+    remember(snapshot());
     mesh.geometry.dispose();mesh.geometry=welded;
     adaptiveMesh=true;adjacency=sculptNeighbors(welded);updateCount();
     if(data.skinTexture==='larry')applyLarryTexture(mesh);
@@ -1926,16 +2210,29 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     return found&&(!faceOnly||found.face.normal.dot(ray.ray.direction)<-1e-5)?found:null;
   }
   function cursor(found,radius){
-    brushMesh.visible=Boolean(found);
+    const sculpting=Boolean(found&&radius===undefined&&mesh.visible);
+    brushMesh.visible=Boolean(found&&radius!==undefined);
+    brushRingLine.visible=sculpting;
+    mirrorBrushRingLine.visible=false;
     if(found){
       brushNormal.copy(found.face.normal);
-      brushMesh.position.copy(found.point).addScaledVector(brushNormal,.002);
-      const shape=radius===undefined?0:brushShape();
-      brushMesh.geometry=brushShapes[shape];
-      if(radius===undefined){
-        brushMesh.quaternion.setFromUnitVectors(ringNormal,brushNormal);
-        brushMesh.scale.setScalar(radiusAt(found.point));
+      if(sculpting){
+        const r=radiusAt(found.point);
+        const mirror=Boolean($('mirror').checked);
+        const preview=createBrushRingPreview(found.point,brushNormal,r,{mirror,out:brushRingPreviewOut});
+        brushRingLine.geometry.attributes.position.array.set(preview.ring);
+        brushRingLine.geometry.attributes.position.needsUpdate=true;
+        brushRingLine.geometry.boundingSphere=null;
+        if(mirror&&preview.mirror){
+          mirrorBrushRingLine.visible=true;
+          mirrorBrushRingLine.geometry.attributes.position.array.set(preview.mirror.ring);
+          mirrorBrushRingLine.geometry.attributes.position.needsUpdate=true;
+          mirrorBrushRingLine.geometry.boundingSphere=null;
+        }
       }else{
+        brushMesh.position.copy(found.point).addScaledVector(brushNormal,.002);
+        const shape=brushShape();
+        brushMesh.geometry=brushShapes[shape];
         sculptBrushAxes(brushNormal,brushAngle(),brushU,brushV);
         brushMesh.quaternion.setFromRotationMatrix(brushFrame.makeBasis(brushU,brushV,brushNormal));
         brushMesh.scale.set(radius,radius*(shape===1?.5:1),radius);
@@ -1996,9 +2293,10 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   }
   function influence(center,radius,mirror,face,protect=false){
     const seeds=face?[face.a,face.b,face.c]:undefined;
-    let direct=sculptInfluence(buffer().array,adjacency,center,radius,seeds);
+    const falloff=$('falloff')?.value||'smooth';
+    let direct=sculptInfluence(buffer().array,adjacency,center,radius,seeds,{falloff});
     let other=mirror&&Math.abs(center.x)>radius*.035?
-      sculptInfluence(buffer().array,adjacency,reflected(center),radius):[];
+      sculptInfluence(buffer().array,adjacency,reflected(center),radius,undefined,{falloff}):[];
     if(protect){
       const normals=mesh.geometry.attributes.normal,normal=new T.Vector3();
       const facing=face.normal,opposite=reflected(facing);
@@ -2011,10 +2309,11 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     return {direct:direct.filter(([id,w])=>w>=(mirrored.get(id)??0)),
       other:other.filter(([id,w])=>w>(strongest.get(id)??0))};
   }
-  function apply(center,weights,tool,delta,power,original=buffer().array.slice(),protect=false){
+  function apply(center,weights,tool,delta,power,original=buffer().array.slice(),protect=false,radius=0){
     const pos=buffer().array,normals=mesh.geometry.attributes.normal.array;
-    shapeSculpt(pos,original,normals,adjacency,weights.direct,center,tool,delta,power);
-    shapeSculpt(pos,original,normals,adjacency,weights.other,reflected(center),tool,delta,power,true);
+    const opts={maxExtent:3,snapSeam:true,radius};
+    shapeSculpt(pos,original,normals,adjacency,weights.direct,center,tool,delta,power,false,opts);
+    shapeSculpt(pos,original,normals,adjacency,weights.other,reflected(center),tool,delta,power,true,opts);
     if(!protect)return 0;
     const index=mesh.geometry.index;
     if(index!==guardIndex){guardIndex=index;guardThickness=sculptThicknessGuard(index.array,original);}
@@ -2024,6 +2323,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   }
   function remember(prior=snapshot()){
     undo.push(prior);if(undo.length>16)undo.shift();redo.length=0;
+    historyPush('snapshot');
   }
   $('simplify-all').onclick=()=>{
     if(stroke||!mesh.visible)return;
@@ -2116,8 +2416,11 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     const intensity=Number($('strength').value);
     const sign=(tool==='carve'?-1:1)*(event.ctrlKey||event.metaKey?-1:1);
     const strength=tool==='smooth'?.55:tool==='pinch'?.16:sign*rad*.19;
-    const stopped=apply(found.point,weights,tool,axis,power*intensity*strength,undefined,protect);
-    changed();
+    const stopped=apply(found.point,weights,tool,axis,power*intensity*strength,undefined,protect,rad);
+    const dirtyIds=[];
+    for(let i=0;i<weights.direct.length;i++)dirtyIds.push(weights.direct[i][0]);
+    for(let i=0;i<weights.other.length;i++)dirtyIds.push(weights.other[i][0]);
+    changed(dirtyIds);
     if(stopped)status('Épaisseur minimale atteinte sur la paroi opposée.');
 
   }
@@ -2207,20 +2510,30 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
         if(activeBrush==='simplify'&&$('simplify-mode').value==='zone'){stroke=null;cursor(null);return;}
       }else{
         const tool=event.shiftKey?'smooth':activeBrush;
-        remember();
+        const beforePos=buffer().array.slice();
+        const beforeVertCount=buffer().count;
+        const beforeIdxCount=mesh.geometry.index?.count??0;
         const protect=inward(tool,event)&&$('protect-shell').checked;
-        if(addDetail(center,radius,mirror,4,protect?found.face.normal:undefined)){found=sculptHit(tool,event)??found;edit();}
+        let topologyChanged=false;
+        if(addDetail(center,radius,mirror,4,protect?found.face.normal:undefined)){
+          remember(snapshot());
+          topologyChanged=true;
+          found=sculptHit(tool,event)??found;edit();
+        }
         const weights=influence(found.point,radius,mirror,found.face,protect);
         if(!weights.direct.length){
           status(buffer().count>=maxSculptVertices?'Limite de polygones atteinte. Agrandis la brosse.':'Agrandis la brosse pour atteindre les sommets de cette zone.');
           return;
         }
         plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(new T.Vector3()),found.point);
+        strokeSampler.reset(found.point);
         stroke={id:event.pointerId,tool,center:found.point,mirror,radius,weights,
           anchor:weights.direct.reduce((best,w)=>w[1]>best[1]?w:best)[0],
           original:tool==='grab'?buffer().array.slice():null,
+          beforePos:topologyChanged?null:beforePos,
+          beforeVertCount,beforeIdxCount,topologyChanged,
           projected:found.point.clone(),x:event.clientX,y:event.clientY,detailAt:found.point.clone()};
-        if(tool!=='hook'&&tool!=='grab')stamp(found,event,1);
+        if(tool!=='snakeHook'&&tool!=='hook'&&tool!=='grab')stamp(found,event,1);
       }
       cursor(null);
     }
@@ -2289,11 +2602,11 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     if(!stroke){const found=sculptHit(activeBrush,event);cursor(found);queueEstimate(found);return;}
     if(stroke.id!==event.pointerId)return;
     const intensity=Number($('strength').value);
-    if(stroke.tool==='grab'||stroke.tool==='hook'){
+    if(stroke.tool==='grab'||stroke.tool==='hook'||stroke.tool==='snakeHook'){
       if(!ray.ray.intersectPlane(plane,axis))return;
       if(stroke.tool==='grab'){
         delta.subVectors(axis,stroke.center);
-        apply(stroke.center,stroke.weights,'grab',delta,intensity,stroke.original);
+        apply(stroke.center,stroke.weights,'grab',delta,intensity,stroke.original,false,stroke.radius);
       }else{
         delta.subVectors(axis,stroke.projected);
         const steps=Math.min(24,Math.max(1,Math.ceil(delta.length()/(stroke.radius*.20))));
@@ -2303,7 +2616,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
           if(stroke.detailAt.distanceToSquared(tip)>stroke.radius**2*.42){
             addDetail(tip,stroke.radius,stroke.mirror,1);stroke.detailAt.copy(tip);
           }
-          apply(tip,influence(tip,stroke.radius,stroke.mirror),'hook',delta,.75+intensity*.35);
+          apply(tip,influence(tip,stroke.radius,stroke.mirror),'snakeHook',delta,.75+intensity*.35,undefined,false,stroke.radius);
         }
         stroke.projected.copy(axis);
       }
@@ -2333,9 +2646,14 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     }
     if(stroke?.id!==event.pointerId)return;
     const {tool,center,radius,mirror}=stroke;
-    if(tool==='grab'||tool==='hook'){
+    if(tool==='grab'||tool==='hook'||tool==='snakeHook'){
       tip.fromBufferAttribute(buffer(),stroke.anchor);
       if(tip.distanceToSquared(center)>1e-6&&addDetail(tip,radius,mirror,2))edit();
+    }
+    if(stroke.beforePos&&!stroke.topologyChanged&&
+      buffer().count===stroke.beforeVertCount&&
+      (mesh.geometry.index?.count??0)===stroke.beforeIdxCount){
+      if(deltaHistory.record(stroke.beforePos,buffer().array))historyPush('delta');
     }
     stroke=null;controls.enabled=true;
     setRay(event.clientX,event.clientY);cursor(hit());
@@ -2343,6 +2661,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   listen(canvas,'pointerleave',()=>{cancelEstimate(false);cursor(null);});
   function close(){
     if(!canLeave())return;
+    viewSettings?.destroy?.();
     cancelEstimate(false);stopReactionPreview();stopAllTrackSounds();if(clipAudioCtx?.close)void clipAudioCtx.close().catch(()=>{});void audition?.close();
     light.shadow.map?.dispose();renderer.shadowMap.enabled=previousShadows;
     events.abort();observer.disconnect();cancelAnimationFrame(raf);controls.dispose();subGizmo.detach();subGizmoHelper.removeFromParent();subGizmo.dispose();for(const t of subTexCache.values())t.dispose();subTexCache.clear();rig?.dispose();
@@ -2479,6 +2798,25 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   const opening=preset?sculptPreset(preset):models.find(model=>model.id===requested)??models.at(-1);
   load(opening?.sculpt.base??'sphere',opening);
   if(['motion','animation'].includes(params.get('mode'))){$('mode').value=params.get('mode');updateMode();}
+  if(editingMapEntity){
+    void readLocalMap(entityEditKey).then(raw=>{
+      if(!raw)return;
+      try{
+        const staged=JSON.parse(raw);
+        const sculpt=normalizeSculpt(staged?.sculpt);
+        if(!sculpt)return;
+        stagedMapEntity=staged;
+        load(sculpt.base,{id:staged.sculptId??undefined,name:staged.name||'Entité de la carte',sculpt});
+        if(['motion','animation'].includes(params.get('mode'))){$('mode').value=params.get('mode');updateMode();}
+        status(`Édition de « ${staged.name||'Entité'} » depuis la carte — clique « Appliquer à la carte » pour sauvegarder.`);
+        requestRender();
+      }catch(error){
+        status('Impossible de charger l’entité de la carte : '+(error?.message||'données invalides.'));
+      }
+    }).catch(error=>{
+      status('Stockage local indisponible : '+(error?.message||'erreur IndexedDB.'));
+    });
+  }
   requestRender();
   return {requestRender,close};
 }

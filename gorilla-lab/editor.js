@@ -34,7 +34,8 @@ import {normalizeTerrain,normalizeTerrainRule,maxTerrainRules,maxTerrainDensity,
 import {openTextureStudio} from './texture-studio.js';
 import {mostlyInRectangle} from './marquee-selection.js';
 import {createTrafficEditor} from './editor-traffic.js';
-import {createEntityEditor} from './editor-entities.js';
+import {createEntityEditor,entityEditKey} from './editor-entities.js';
+import {normalizeSculpt} from './sculpt-format.js';
 import {entityExercise} from './entity-format.js';
 import {createAudioEditor} from './editor-audio.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
@@ -559,6 +560,7 @@ function buildWorkspaceShell(){
     audioEditor?.setVisible(tab==='audio');
     trafficEditor?.setVisible(tab==='traffic');
     entityEditor?.setVisible(tab==='entities');
+    attachGizmo();
     content.scrollTop=0;
   };
   for(const button of tabs.querySelectorAll('button'))button.addEventListener('click',()=>setTab(button.dataset.tab));
@@ -594,7 +596,10 @@ entityEditor=createEntityEditor({container:$('entity-options'),scene,getMap:()=>
   if(!selectedPiece)return {x:point.x,y:point.y,z:point.z};
   const {x,y,z,h,terrain}=selectedPiece;
   return {x,y:terrain?y:y+h*.5,z};
-},remember,save:pendingSave,render:()=>{paintPlan();queueRender();}});
+},remember,save:pendingSave,render:()=>{paintPlan();queueRender();},onSelectionChange:entity=>{
+  if(entity&&$('scene-sidebar').dataset.tab==='entities')$('active-selection').textContent=entity.name;
+  attachGizmo();queueRender();
+}});
 const editorWaterVision=createWaterVision(),editorWaters=[],editorWaves=[],editorWaterSurfaces=[];
 const surfaceMaterialEditor=createSurfaceMaterialEditor({
   container:$('surface-material-editor'),
@@ -1268,7 +1273,9 @@ function updateSceneSelection() {
 
 // Terrain rotates in quarter turns around Y to preserve its heightfield.
 function attachGizmo() {
-  const mesh=selected===spawnSelection&&tool==='translate'?spawn:group.children[selected];
+  const sidebarTab=$('scene-sidebar')?.dataset?.tab;
+  const entityRoot=selected<0&&sidebarTab==='entities'?entityEditor?.getSelectedRoot?.():null;
+  const mesh=selected===spawnSelection&&tool==='translate'?spawn:(selected>=0?group.children[selected]:entityRoot);
   const terrain=current()?.terrain;
   const active=transformModes.has(tool)&&Boolean(mesh?.visible);
   gizmo.enabled=active;
@@ -1276,15 +1283,18 @@ function attachGizmo() {
     gizmo.detach();
     return;
   }
+  const isEntity=mesh===entityRoot&&Boolean(entityRoot);
   gizmo.setMode(tool);
   gizmo.setSpace(tool==='translate'?'world':'local');
   gizmo.setTranslationSnap(null);
-  const terrainRotate=Boolean(terrain&&tool==='rotate');
+  const terrainRotate=Boolean(!isEntity&&terrain&&tool==='rotate');
   gizmo.setRotationSnap(terrainRotate?Math.PI/2:null);
   gizmo.showX=gizmo.showZ=!terrainRotate;
-  gizmo.showY=!(terrain&&tool==='scale');
+  gizmo.showY=isEntity?(tool!=='rotate'):!(terrain&&tool==='scale');
   gizmo.attach(mesh);
-  $('tool-help').textContent=terrainRotate?'Tourne le terrain à plat par pas de 90° avec l’anneau vert.':toolHelp[tool];
+  $('tool-help').textContent=isEntity
+    ?(tool==='scale'?'Redimensionne l’entité uniformément (0,1× à 10×).':tool==='rotate'?'Tourne l’entité autour de l’axe vertical.':toolHelp[tool])
+    :(terrainRotate?'Tourne le terrain à plat par pas de 90° avec l’anneau vert.':toolHelp[tool]);
 }
 
 // Default scaling moves one face while preserving the opposite face.
@@ -1315,11 +1325,15 @@ screen.addEventListener('pointermove',trackScaleControl,{capture:true});
 gizmo.addEventListener('change',queueRender);
 gizmo.addEventListener('mouseDown',()=>{
   const piece=current();
+  const entity=selected<0&&$('scene-sidebar')?.dataset?.tab==='entities'?entityEditor?.getSelected?.():null;
   heldSnap=null;
   if(piece||gizmo.object===spawn){
     const scaleSides=tool==='scale'?scaleHandleSigns(gizmo.axis,gizmo.pointStart,gizmo.worldQuaternionStart):undefined;
     beforeTransform={map:structuredClone(map),selected,scaleSides,pieceViewIds:[...pieceViewIds]};
     editorTrace('transformation démarrée',{name:piece?.name??'Départ',axis:gizmo.axis,scaleSides,terrain:Boolean(piece?.terrain)});
+  }else if(entity&&gizmo.object===entityEditor?.getSelectedRoot?.()){
+    beforeTransform={map:structuredClone(map),selected,entityId:entity.id,startScale:entity.scale??1,pieceViewIds:[...pieceViewIds]};
+    editorTrace('transformation entité démarrée',{name:entity.name,axis:gizmo.axis,tool});
   }
   ctrlScaleHeld=Boolean(ctrlScaleHeld||window.event?.ctrlKey);
 });
@@ -1327,6 +1341,37 @@ gizmo.addEventListener('mouseDown',()=>{
 gizmo.addEventListener('objectChange',()=>{
   const piece=current(),mesh=gizmo.object,original=beforeTransform?.map.pieces[selected];
   const axes=['x','y','z'].filter(axis=>(gizmo.axis??'XYZ').includes(axis.toUpperCase()));
+  if(beforeTransform?.entityId!=null){
+    const entity=map.entities?.find(e=>e.id===beforeTransform.entityId);
+    if(!entity||!mesh)return;
+    const clamp=T.MathUtils.clamp;
+    if(tool==='translate'){
+      const limit=(map.worldSize??240)/2;
+      entity.x=clamp(mesh.position.x,-limit,limit);
+      entity.y=clamp(mesh.position.y,-maxWorldHeight,maxWorldHeight);
+      entity.z=clamp(mesh.position.z,-limit,limit);
+      mesh.position.set(entity.x,entity.y,entity.z);
+    }else if(tool==='rotate'){
+      entity.yaw=T.MathUtils.radToDeg(mesh.rotation.y);
+      mesh.rotation.set(0,T.MathUtils.degToRad(entity.yaw),0);
+    }else if(tool==='scale'){
+      const base=beforeTransform.startScale||1;
+      const sx=Math.abs(mesh.scale.x),sy=Math.abs(mesh.scale.y),sz=Math.abs(mesh.scale.z);
+      const axisChoice=gizmo.axis==='X'?sx:gizmo.axis==='Y'?sy:gizmo.axis==='Z'?sz:
+        Math.abs(sy-base)>=Math.abs(sx-base)&&Math.abs(sy-base)>=Math.abs(sz-base)?sy:
+        Math.abs(sz-base)>=Math.abs(sx-base)?sz:sx;
+      const nextScale=Math.round(clamp(axisChoice,.1,10)*1000)/1000;
+      entity.scale=nextScale;
+      mesh.scale.setScalar(nextScale);
+      entityEditor.syncScaleInput?.(nextScale);
+    }
+    mesh.updateMatrixWorld(true);
+    entityEditor.syncOutline?.();
+    entityEditor.syncPoseInputs?.();
+    paintPlan();
+    queueRender();
+    return;
+  }
   if(mesh===spawn&&beforeTransform){
     const limit=(map.worldSize??240)/2;
     const clamp=T.MathUtils.clamp;
@@ -1378,6 +1423,20 @@ gizmo.addEventListener('dragging-changed',({value})=>{
   if(value||!beforeTransform)return;
   const snapshot=beforeTransform;
   beforeTransform=null;
+  if(snapshot.entityId!=null){
+    const previous=snapshot.map.entities?.find(e=>e.id===snapshot.entityId);
+    const next=map.entities?.find(e=>e.id===snapshot.entityId);
+    if(JSON.stringify(previous)===JSON.stringify(next))return;
+    if(undoStack.length>=35)undoStack.shift();
+    undoStack.push(snapshot);
+    redoStack.length=0;
+    syncHistoryButtons();
+    map=parseMap(map);
+    sync();
+    attachGizmo();
+    notice('Transformation de l’entité appliquée.');
+    return;
+  }
   const spawnMoved=gizmo.object===spawn;
   const previous=spawnMoved?snapshot.map.spawn:snapshot.map.pieces[selected];
   const next=spawnMoved?map.spawn:current();
@@ -1567,6 +1626,54 @@ $('model-asset-edit-link').onclick=async event=>{
     notice('Impossible de préparer le retour à la carte.');
   }
 };
+
+async function applyEditedEntity(){
+  if(editorParams.get('applyEntity')!=='1')return;
+  const cleanUrl=new URL(location.href);
+  cleanUrl.searchParams.delete('applyEntity');
+  history.replaceState(null,'',cleanUrl);
+  let edit;
+  try{
+    const raw=await readLocalMap(entityEditKey);
+    if(!raw)return;
+    edit=JSON.parse(raw);
+    await writeLocalMap(entityEditKey,'').catch(()=>{});
+  }catch(error){
+    notice('Impossible de relire l’entité modifiée : '+(error?.message||'erreur de stockage.'));
+    return;
+  }
+  const sculpt=normalizeSculpt(edit?.sculpt);
+  if(!sculpt){
+    notice('L’entité modifiée est invalide.');
+    return;
+  }
+  const list=map.entities;
+  if(!Array.isArray(list)||!list.length){
+    notice('Aucune entité trouvée sur cette carte.');
+    return;
+  }
+  let index=list.findIndex(e=>edit.entityId!=null&&e.id===edit.entityId);
+  if(index<0&&Number.isInteger(edit.entityIndex)&&list[edit.entityIndex])index=edit.entityIndex;
+  if(index<0){
+    notice('L’entité d’origine est introuvable sur cette carte.');
+    return;
+  }
+  const target=list[index];
+  remember();
+  const next={
+    ...target,
+    sculpt,
+    ...(typeof edit.name==='string'&&edit.name.trim()?{name:edit.name.trim().slice(0,36)}:{}),
+  };
+  list[index]=next;
+  map=parseMap(map);
+  selected=-1;
+  sync();
+  window.setInspectorTab('entities');
+  entityEditor.select(map.entities[index].id);
+  attachGizmo();
+  notice(`Entité « ${map.entities[index].name} » mise à jour sur la carte.`);
+}
 
 function applyEditedModel(){
   const editedModelId=editorParams.get('applyModel');
@@ -1800,8 +1907,9 @@ function updateInspector() {
   $('p-yaw').step=terrain?'90':'1';
   $('surface').value = '';
   syncHistoryButtons();
-  $('active-selection').textContent=piece?piece.name:'Aucune sélection';
   const tab=document.querySelector('#scene-sidebar').dataset.tab;
+  const selectedEntity=tab==='entities'?entityEditor?.getSelected?.():null;
+  $('active-selection').textContent=piece?piece.name:(selectedEntity?selectedEntity.name:'Aucune sélection');
   if(tab==='props'&&!terrain||['behavior','material','textures','uv'].includes(tab)&&!piece)window.setInspectorTab('object');
   if(tab==='terrain'&&!terrain||tab==='water'&&terrain)window.setInspectorTab('surface');
   for(const key of ['behavior','material','textures','uv']){
@@ -2153,8 +2261,6 @@ function setTool(next) {
   tool = next;
   $('wall-trace-controls').hidden=next!=='wall';
   controls.mouseButtons.LEFT=tool==='view'?T.MOUSE.ROTATE:null;
-  attachGizmo();
-  queueRender();
   for (const button of toolButtons) button.setAttribute('aria-pressed', String(button.dataset.tool === tool));
   syncTransformToolButtons($('tool-rail'), tool);
 for (const canvas of [screen, plan]) {
@@ -2473,6 +2579,7 @@ function beginGesture(canvas, event) {
       choose(-1);
       window.setInspectorTab('entities');
       entityEditor.select(entity);
+      attachGizmo();
       return;
     }
   }
@@ -3632,6 +3739,7 @@ try {
   }
 } catch {}
 applyEditedModel();
+await applyEditedEntity();
 setTool('move');
 sync();
 resizeRenderer();

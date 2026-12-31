@@ -1,4 +1,5 @@
 import {audioSlotKeys,normalizeAudioSlots,readSculpts,sculptStorage} from './sculpt-format.js';
+import {writeLocalMap} from './map-storage.js';
 import {ambientSounds,maxSoundAssets,normalizeSoundAssets,surfaceSounds} from './map-audio-format.js';
 import {larryClips} from './larry-audio.js';
 import {openAudioStudio} from './audio-studio.js';
@@ -6,7 +7,11 @@ import * as T from 'three';
 import {createEntityVisuals} from './creature-visuals.js';
 import {creatureLooks,creaturePalette,maxMapEntities,maxPatrolPoints,normalizeEntities} from './entity-format.js';
 
-export function createEntityEditor({container,scene,getMap,getPoint,remember,save,render}){
+export const entityEditKey='gorilla-lab-edit-map-entity';
+export const safeUuid=()=>globalThis.crypto?.randomUUID?.()??
+  ('ent-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10));
+
+export function createEntityEditor({container,scene,getMap,getPoint,remember,save,render,onSelectionChange}){
   const group=new T.Group();
   group.visible=false;scene.add(group);
   const previewGroup=new T.Group();scene.add(previewGroup);
@@ -16,7 +21,12 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
   const sculptStyles=new WeakMap();
   function sculptStyle(sculpt){
     if(!sculpt)return null;
-    if(!sculptStyles.has(sculpt))sculptStyles.set(sculpt,JSON.stringify([sculpt.color,sculpt.vertices,sculpt.indices,sculpt.skinTexture,sculpt.textures,sculpt.textureScales,sculpt.texturePlacement,sculpt.paintZones,sculpt.surfaceStamps,sculpt.finish]));
+    if(!sculptStyles.has(sculpt))sculptStyles.set(sculpt,JSON.stringify([
+      sculpt.color,sculpt.vertices,sculpt.indices,sculpt.skinTexture,sculpt.textures,
+      sculpt.textureScales,sculpt.texturePlacement,sculpt.paintZones,sculpt.surfaceStamps,
+      sculpt.finish,sculpt.subparts,sculpt.pivots,sculpt.extraBones,sculpt.hitbox,
+      sculpt.contacts,sculpt.reactions,
+    ]));
     return sculptStyles.get(sculpt);
   }
   const markerGeometry=new T.ConeGeometry(.30,.58,5);
@@ -64,40 +74,68 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
     const saving=save();refresh();render();return saving;
   }
   const source=make('select'),sourceLabel=make('label','Corps sculpté ');
+  const buildSculptParams=()=>{
+    const currentParams=new URLSearchParams(location.search);
+    const out=new URLSearchParams({sculpt:'1'});
+    const exercise=currentParams.get('exercise');
+    if(exercise)out.set('exercise',exercise);
+    if(currentParams.get('project')==='1')out.set('project','1');
+    const card=currentParams.get('card');
+    if(card)out.set('card',card);
+    return out;
+  };
   const sculptLink=make('a','Atelier Entités & Avatars');
-  const sculptParams=new URLSearchParams({sculpt:'1'});
-  if(new URLSearchParams(location.search).get('exercise')==='entites')sculptParams.set('exercise','entites');
+  const sculptParams=buildSculptParams();
   sculptLink.href='./model-editor.html?'+sculptParams;sculptLink.target='_blank';sculptLink.rel='noopener';
   const avatarLink=make('a','Avatar joueur / Rig');
   avatarLink.href='./model-editor.html?avatar=1';avatarLink.target='_blank';avatarLink.rel='noopener';
-    const editSculpt=button('Modifier le corps et le squelette',async()=>{
+  const editSculpt=button('Modifier le corps et le squelette',async()=>{
     const d=current();
     if(!d)return;
+    const saved=await save();
+    if(saved===false){
+      message.textContent='Sauvegarde la carte avant d’ouvrir la sculpture.';return;
+    }
+    const params=buildSculptParams();
+    params.set('mode','motion');
     if(!d.sculpt){
-      const params=new URLSearchParams(sculptParams);
-      params.set('preset',d.look);params.set('mode','motion');
+      params.set('preset',d.look);
       location.assign('./model-editor.html?'+params);return;
     }
-    const chosen=readSculpts(localStorage);
-    let id=d.sculptId;
+    const payload={
+      entityId:d.id,
+      entityIndex:selected,
+      name:d.name,
+      look:d.look,
+      sculptId:d.sculptId??null,
+      sculpt:d.sculpt,
+      savedAt:Date.now(),
+    };
     try{
-      if(!id||!chosen.some(item=>item.id===id)){
-        if(chosen.length>=20){message.textContent='La bibliothèque contient déjà 20 corps.';return;}
-        id??=crypto.randomUUID();
+      await writeLocalMap(entityEditKey,JSON.stringify(payload));
+    }catch(error){
+      message.textContent='Impossible de préparer l’édition de l’entité : '+(error?.message||'stockage indisponible.');
+      return;
+    }
+    // Best-effort non-fatal mirror into localStorage library for convenience only.
+    try{
+      const chosen=readSculpts(localStorage);
+      let id=d.sculptId;
+      if((!id||!chosen.some(item=>item.id===id))&&chosen.length<20){
+        id=id??safeUuid();
         localStorage.setItem(sculptStorage,JSON.stringify([...chosen,{id,name:d.name,sculpt:d.sculpt}]));
         library=readSculpts(localStorage);
-        if(await commit(()=>{d.sculptId=id;})===false){
-          message.textContent='Sauvegarde la carte avant d’ouvrir la sculpture.';return;
-        }
       }
-    }catch{message.textContent='Impossible de récupérer la sculpture dans ce navigateur.';return;}
-    const params=new URLSearchParams(sculptParams);
-    params.set('entity',id);params.set('mode','motion');
+      if(id)params.set('entity',id);
+    }catch{
+      // Non-fatal: IndexedDB staging is the source of truth for editMapEntity=1.
+    }
+    params.set('editMapEntity','1');
     location.assign('./model-editor.html?'+params);
   });
   const updateSculpt=button('Appliquer le corps enregistré',()=>{
     const model=readSculpts(localStorage).find(item=>item.id===current()?.sculptId);
-    if(model)commit(()=>{current().sculpt=model.sculpt;});
+    if(model)commit(()=>{current().sculpt=model.sculpt;current().name=model.name;});
   });
   sourceLabel.append(source);
   hubLinks.append(sculptLink,avatarLink);
@@ -124,7 +162,7 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
     const map=getMap();if(!map)return;
     if((map.soundAssets??[]).length>=maxSoundAssets){message.textContent=`Limite de ${maxSoundAssets} sons atteinte.`;return;}
     openAudioStudio({onSave:({name,dataUrl})=>{
-      const asset={id:`audio-${crypto.randomUUID()}`,name,data:dataUrl};
+      const asset={id:`audio-${safeUuid()}`,name,data:dataUrl};
       const next=normalizeSoundAssets([...(map.soundAssets??[]),asset]);
       if(!next.some(item=>item.id===asset.id)){message.textContent='Son refusé (taille ou limite).';return;}
       commit(()=>{map.soundAssets=next;});
@@ -162,6 +200,7 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
   input('fur','Pelage','color');input('face','Visage','color');form.append(resetColors);
   input('x','X','number',-1024,1024,.05);input('y','Sol Y','number',-2999,2999,.05);
   input('z','Z','number',-1024,1024,.05);input('yaw','Orientation (°)','number',-360,360,1);
+  input('scale','Échelle globale','number',.1,10,.05);
   const fly=make('input');fly.type='checkbox';
   const flyLabel=make('label','Peut voler ');flyLabel.className='check';flyLabel.append(fly);form.append(flyLabel);
   fly.onchange=()=>commit(()=>{current().flying=fly.checked;});
@@ -213,7 +252,7 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
     else delete current().wanderRadius;
   });
   input('wanderRadius','Rayon autour du départ (m)','number',.5,100,.5);
-  list.onchange=()=>{selected=Number(list.value);clearPlacement();refresh();render();};
+  list.onchange=()=>{selected=Number(list.value);clearPlacement();refresh();render();onSelectionChange?.(current()??null);};
   function refreshPreviews(data){
     if(data===displayedDefinitions)return;
     displayedDefinitions=data;
@@ -295,11 +334,13 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
       editSculpt.textContent=d.sculpt?'Modifier le corps et le squelette':'Créer une copie modifiable';
       updateSculpt.hidden=!d.sculptId||!library.some(model=>model.id===d.sculptId);
       const palette=creaturePalette(d);
-      for(const [key,element] of Object.entries(fields))element.value=typeof d[key]==='number'?Number(d[key].toFixed(3)):palette[key]??d[key]??({hearing:4,leash:0,chaseSpeed:1.65,sightVertical:1.2}[key]??'');
+      for(const [key,element] of Object.entries(fields))element.value=typeof d[key]==='number'?Number(d[key].toFixed(3)):palette[key]??d[key]??({scale:1,hearing:4,leash:0,chaseSpeed:1.65,sightVertical:1.2}[key]??'');
       const mapAssets=getMap()?.soundAssets??[];
+      const embeddedAssets=d.sculpt?.embeddedSounds??[];
       const clipChoices=[
         ['','(Défaut)'],
         ...mapAssets.map(a=>[a.id,'🎙 '+a.name]),
+        ...embeddedAssets.filter(a=>!mapAssets.some(m=>m.id===a.id)).map(a=>[a.id,'📦 '+a.name]),
         ...Object.keys(larryClips).map(id=>[id,'Entité: '+id.replace('larry-','')]),
         ...Object.entries(surfaceSounds).map(([id,label])=>[id,label]),
         ...Object.entries(ambientSounds).map(([id,label])=>[id,label]),
@@ -326,13 +367,38 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
   function clearPlacement(){
     pendingSculpt=null;placement=null;
   }
+  function getSelectedRoot(){
+    const d=current();
+    if(!d||!visible)return null;
+    return previewGroup.children.find(root=>root.userData.entityId===d.id)??null;
+  }
+  function syncOutline(){
+    if(outline)outline.update();
+  }
+  function syncScaleInput(value){
+    if(fields.scale&&Number.isFinite(value))fields.scale.value=String(Number(value.toFixed(3)));
+  }
+  function syncPoseInputs(){
+    const d=current();
+    if(!d)return;
+    for(const key of ['x','y','z','yaw','scale']){
+      if(!fields[key])continue;
+      const v=key==='scale'?(d.scale??1):(d[key]??0);
+      fields[key].value=String(Number(Number(v).toFixed(3)));
+    }
+  }
   return {
     refresh,
+    getSelected:()=>visible?(current()??null):null,
+    getSelectedRoot,
+    syncOutline,
+    syncScaleInput,
+    syncPoseInputs,
     get selectedId(){return visible?current()?.id:null;},
     select(id){
       const index=definitions().findIndex(entity=>entity.id===id);
       if(index<0)return false;
-      selected=index;clearPlacement();refresh();render();return true;
+      selected=index;clearPlacement();refresh();render();onSelectionChange?.(current()??null);return true;
     },
     hit(ray){
       previewGroup.updateMatrixWorld(true);

@@ -75,9 +75,14 @@ export function createEntitySimulation(onCapture=()=>{}){
   const interactionTarget=new T.Sphere(interactionCenter);
   const navigation=createCreatureNavigation(query);
   let accumulator=0,time=0,pathBudget=0;
+  const entityScale=e=>{
+    const raw=Number.isFinite(e?.scale)?e.scale:e?.definition?.scale;
+    return Number.isFinite(raw)?Math.max(.1,Math.min(10,raw)):1;
+  };
   function set(definitions){
     entities.length=0;signals.clear();interactions.clear();protectedPlayers.clear();footsteps.clear();accumulator=time=0;
     for(const p of definitions)entities.push({id:p.id,definition:p,x:p.x,y:p.y,z:p.z,yaw:p.yaw*Math.PI/180,
+      scale:Number.isFinite(p.scale)?Math.max(.1,Math.min(10,p.scale)):1,
       contactRig:p.sculpt?.contacts?.length?sculptBones(p.sculpt):null,
       reactionStates:p.sculpt?.reactions?.map(()=>({inside:new Set(),seen:new Set(),nextAt:0})),
       waypoint:0,state:entityState.patrol,holdUntil:0,searchUntil:0,lookAt:0,seen:null,memory:null,caught:0,captureSeq:0,strike:null,fallSpeed:0,avoid:0,animationGroup:-1});
@@ -94,9 +99,9 @@ export function createEntitySimulation(onCapture=()=>{}){
       for(const [index,rule] of rules.entries()){
         if(rule.type!=='use'||!rule.actions.length||time<entity.reactionStates[index].nextAt||
           !reactionInZone(rule,entity,player))continue;
-        const [x,y,z]=rule.center,c=Math.cos(entity.yaw),s=Math.sin(entity.yaw);
-        interactionCenter.set(entity.x+x*c+z*s,entity.y+y,entity.z-x*s+z*c);
-        interactionTarget.radius=Math.min(.5,rule.radius);
+        const [x,y,z]=rule.center,c=Math.cos(entity.yaw),s=Math.sin(entity.yaw),sc=entityScale(entity);
+        interactionCenter.set(entity.x+(x*c+z*s)*sc,entity.y+y*sc,entity.z+(-x*s+z*c)*sc);
+        interactionTarget.radius=Math.min(.5,rule.radius)*sc;
         const hit=interactionRay.intersectSphere(interactionTarget,interactionHit);
         if(!hit)continue;
         const distance=interactionRay.origin.distanceTo(hit);
@@ -111,28 +116,33 @@ export function createEntitySimulation(onCapture=()=>{}){
     return true;
   }
   function targetVisible(e,p,boxes,radius,peripheral){
-    const horizontal=distance(e,p);
-    if(horizontal>radius||Math.abs(p.y-e.y-.8)>(e.definition.sightVertical??1.2)||
+    const horizontal=distance(e,p),sc=entityScale(e);
+    if(horizontal>radius||Math.abs(p.y-e.y-.8*sc)>(e.definition.sightVertical??1.2)||
       (peripheral&&horizontal>(e.definition.look==='larry'?3.4:1.05)&&Math.abs(turn(e.yaw,face(p.x-e.x,p.z-e.z)))>1.18))return false;
-    eyes.set(e.x,e.y+1.02,e.z);target.set(p.x,p.y,p.z);
+    eyes.set(e.x,e.y+1.02*sc,e.z);target.set(p.x,p.y,p.z);
     return !query.blocked(eyes,target,boxes);
   }
   function withinHitbox(e,p){
-    const sculpt=e.definition.sculpt,box=sculpt?.hitbox;
-    return !sculpt?.contacts?.length&&box&&distance(e,p)<=box.radius&&p.y>=e.y+box.base&&p.y<=e.y+box.base+box.height;
+    const sculpt=e.definition.sculpt,box=sculpt?.hitbox,sc=entityScale(e);
+    return !sculpt?.contacts?.length&&box&&distance(e,p)<=box.radius*sc&&p.y>=e.y+box.base*sc&&p.y<=e.y+(box.base+box.height)*sc;
   }
   function clearContact(e,p,boxes){
     if(e.contactRig)return false;
+    const sc=entityScale(e);
     if(!e.definition.sculpt?.hitbox)
-      return distance(e,p)<.52&&targetVisible(e,p,boxes,.55,false);
+      return distance(e,p)<.52*sc&&targetVisible(e,p,boxes,.55*sc,false);
     if(!withinHitbox(e,p))return false;
     const box=e.definition.sculpt.hitbox;
-    eyes.set(e.x,e.y+box.base+box.height*.5,e.z);target.set(p.x,p.y,p.z);
+    eyes.set(e.x,e.y+(box.base+box.height*.5)*sc,e.z);target.set(p.x,p.y,p.z);
     return !query.blocked(eyes,target,boxes);
   }
   function overlapsEntity(entity,position){
-    return entities.some(other=>other!==entity&&(other.definition.entityCollision||entity.definition.entityCollision)&&
-      Math.abs(other.y-(position.y-.64))<1.6&&distance(other,position)<Math.min(.68,distance(other,entity)));
+    const mySc=entityScale(entity);
+    return entities.some(other=>{
+      if(other===entity||!(other.definition.entityCollision||entity.definition.entityCollision))return false;
+      const avgSc=(mySc+entityScale(other))*.5;
+      return Math.abs(other.y-(position.y-.64*mySc))<1.6*avgSc&&distance(other,position)<Math.min(.68*avgSc,distance(other,entity));
+    });
   }
   function routeGoal(e,goal,boxes){
     if(e.definition.flying||distance(e,goal)<.35)return goal;
@@ -331,7 +341,7 @@ export function createEntitySimulation(onCapture=()=>{}){
         }else{
           matches=reactionInZone(rule,e,player);
           if(matches&&rule.type==='proximity'){
-            eyes.set(e.x,e.y+.75,e.z);target.set(player.x,player.y,player.z);
+            eyes.set(e.x,e.y+.75*entityScale(e),e.z);target.set(player.x,player.y,player.z);
             matches=!query.blocked(eyes,target,boxes);
           }
         }
@@ -402,7 +412,7 @@ export function createEntitySimulation(onCapture=()=>{}){
     if(e.contactRig&&!d.sculpt?.reactions?.length){
       updateContactPose(e);
       for(const player of targets){
-        if(!reachable(player)||(protectedPlayers.get(player.id)??0)>time||distance(e,player)>12)continue;
+        if(!reachable(player)||(protectedPlayers.get(player.id)??0)>time||distance(e,player)>12*entityScale(e))continue;
         if(contactVolume(e,player,boxes)>=0){react(e,player,true);return;}
       }
     }

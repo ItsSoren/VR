@@ -43,6 +43,7 @@ export function normalizeEntities(input){
       ...(Number.isFinite(entry.hearing)?{hearing:finite(entry.hearing,0,20,4)}:{}),
       ...(Number.isFinite(entry.wanderRadius)&&entry.wanderRadius>0?{wanderRadius:finite(entry.wanderRadius,.5,100,5)}:{}),
       yaw:finite(entry.yaw,-360,360,0),
+      ...(Number.isFinite(entry.scale)&&finite(entry.scale,.1,10,1)!==1?{scale:Math.round(finite(entry.scale,.1,10,1)*1000)/1000}:{}),
       speed:finite(entry.speed,.5,4,1.65), sight:finite(entry.sight,2,20,10),
       ...(Number.isFinite(entry.sightVertical)?{sightVertical:finite(entry.sightVertical,.2,28,1.2)}:{}),
       ...(entry.blockedPolicy==='abandon'?{blockedPolicy:'abandon'}:{}),

@@ -262,3 +262,108 @@ export function readSculpts(storage){
     }):[];
   }catch{return [];}
 }
+
+export function sculptBounds(sculpt){
+  const verts=sculpt?.vertices;
+  if(!verts?.length||verts.length<3)return {min:[0,0,0],max:[0,0,0],size:[0,0,0]};
+  let minX=Infinity,minY=Infinity,minZ=Infinity,maxX=-Infinity,maxY=-Infinity,maxZ=-Infinity;
+  for(let i=0;i+2<verts.length;i+=3){
+    const x=verts[i]/1000,y=verts[i+1]/1000,z=verts[i+2]/1000;
+    if(x<minX)minX=x;if(x>maxX)maxX=x;
+    if(y<minY)minY=y;if(y>maxY)maxY=y;
+    if(z<minZ)minZ=z;if(z>maxZ)maxZ=z;
+  }
+  return {min:[minX,minY,minZ],max:[maxX,maxY,maxZ],size:[maxX-minX,maxY-minY,maxZ-minZ]};
+}
+
+export function scaleSculpt(raw,factor){
+  const f=Number(factor);
+  if(!raw||!Number.isFinite(f)||f<=0)return {sculpt:raw,factor:1,clamped:false,warnings:[]};
+  if(Math.abs(f-1)<1e-6)return {sculpt:raw,factor:1,clamped:false,warnings:[]};
+  const warnings=new Set();
+  const track=(value,low,high,label)=>{
+    if(value<low||value>high)warnings.add(label);
+    return Math.max(low,Math.min(high,value));
+  };
+  const round3=v=>Math.round(v*1000)/1000;
+  const scaleStamps=stamps=>Array.isArray(stamps)?stamps.map(stamp=>{
+    if(!Array.isArray(stamp))return stamp;
+    const next=stamp.slice();
+    for(let j=0;j<3;j++)if(Number.isFinite(next[j]))next[j]=round3(track(next[j]*f,-3,3,'stamps'));
+    if(Number.isFinite(next[6])){
+      const sign=Math.sign(next[6]||1);
+      const rad=track(Math.abs(next[6])*f,.015,.45,'stampRadius');
+      next[6]=round3(sign*rad);
+    }
+    return next;
+  }):stamps;
+  const scaleFrames=frames=>Array.isArray(frames)?frames.map(frame=>{
+    if(!frame||typeof frame!=='object')return frame;
+    const next={...frame};
+    if(Array.isArray(frame.offsets)){
+      next.offsets=frame.offsets.map(vec=>Array.isArray(vec)?vec.map(v=>track(v*f,-3,3,'offsets')):vec);
+    }
+    return next;
+  }):frames;
+
+  const out={...raw};
+  if(Array.isArray(raw.vertices)){
+    out.vertices=raw.vertices.map(v=>Math.round(track(v*f,-3000,3000,'vertices')));
+  }
+  if(Array.isArray(raw.pivots)){
+    out.pivots=raw.pivots.map(vec=>Array.isArray(vec)?vec.map(v=>round3(track(v*f,-3,3,'pivots'))):vec);
+  }
+  if(Array.isArray(raw.subparts)){
+    out.subparts=raw.subparts.map(part=>part?{
+      ...part,
+      pos:Array.isArray(part.pos)?part.pos.map(v=>round3(track(v*f,-4,4,'subparts'))):part.pos,
+      scale:Array.isArray(part.scale)?part.scale.map(v=>round3(track(v*f,.01,4,'subpartScale'))):part.scale,
+    }:part);
+  }
+  if(raw.hitbox){
+    out.hitbox={
+      radius:round3(track(raw.hitbox.radius*f,.1,4,'hitbox')),
+      height:round3(track(raw.hitbox.height*f,.15,6,'hitbox')),
+      base:round3(track((raw.hitbox.base??0)*f,-3,3,'hitbox')),
+    };
+  }
+  if(Array.isArray(raw.contacts)){
+    out.contacts=raw.contacts.map(vol=>vol?{
+      ...vol,
+      radius:round3(track(vol.radius*f,.03,3,'contacts')),
+      length:round3(track((vol.length??0)*f,0,6,'contacts')),
+      offset:Array.isArray(vol.offset)?vol.offset.map(v=>round3(track(v*f,-3,3,'contacts'))):vol.offset,
+    }:vol);
+  }
+  if(Array.isArray(raw.reactions)){
+    out.reactions=raw.reactions.map(rule=>rule?{
+      ...rule,
+      radius:round3(track(rule.radius*f,.05,30,'reactions')),
+      height:round3(track(rule.height*f,.1,20,'reactions')),
+      center:Array.isArray(rule.center)?rule.center.map(v=>round3(track(v*f,-20,20,'reactions'))):rule.center,
+    }:rule);
+  }
+  if(Array.isArray(raw.clips)){
+    out.clips=raw.clips.map(scaleFrames);
+  }
+  if(raw.variantClips&&typeof raw.variantClips==='object'){
+    const next={};
+    for(const [k,frames] of Object.entries(raw.variantClips))next[k]=scaleFrames(frames);
+    out.variantClips=next;
+  }
+  if(Array.isArray(raw.paintZones)){
+    out.paintZones=raw.paintZones.map(zone=>zone?{...zone,stamps:scaleStamps(zone.stamps)}:zone);
+  }
+  if(Array.isArray(raw.surfaceStamps)){
+    out.surfaceStamps=scaleStamps(raw.surfaceStamps);
+  }
+  if(raw.avatarMeta&&typeof raw.avatarMeta==='object'){
+    out.avatarMeta={
+      ...raw.avatarMeta,
+      handGripOffset:Array.isArray(raw.avatarMeta.handGripOffset)
+        ?raw.avatarMeta.handGripOffset.map(v=>round3(track(v*f,-.5,.5,'avatarMeta')))
+        :raw.avatarMeta.handGripOffset,
+    };
+  }
+  return {sculpt:out,factor:f,clamped:warnings.size>0,warnings:[...warnings]};
+}

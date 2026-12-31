@@ -34,6 +34,7 @@ export function createSculptContactQueries(){
   const capsuleRotation=new Quaternion();
   function contact(volumes,bones,entity,point,visible=()=>true,selected=-1){
     const yaw=entityRotation.setFromAxisAngle(yawAxis,entity.yaw);
+    const scale=Number.isFinite(entity?.scale)?Math.max(.1,Math.min(10,entity.scale)):1;
     const {side}=reactionDirection(entity,point);
     for(let i=0;i<volumes.length;i++){
       const volume=volumes[i];
@@ -41,12 +42,14 @@ export function createSculptContactQueries(){
       const bone=bones[volume.bone];
       if(!bone)continue;
       transform(volume,bone,center,capsuleRotation);
-      center.applyQuaternion(yaw).add(entity);
+      center.multiplyScalar(scale).applyQuaternion(yaw).add(entity);
       axis.set(0,1,0).applyQuaternion(capsuleRotation).applyQuaternion(yaw);
       relative.subVectors(point,center);
-      const along=Math.min(volume.length*.5,Math.max(-volume.length*.5,relative.dot(axis)));
+      const halfLen=volume.length*scale*.5;
+      const along=Math.min(halfLen,Math.max(-halfLen,relative.dot(axis)));
       nearest.copy(center).addScaledVector(axis,along);
-      if(nearest.distanceToSquared(point)<=volume.radius**2&&visible(nearest,point))return i;
+      const radius=volume.radius*scale;
+      if(nearest.distanceToSquared(point)<=radius*radius&&visible(nearest,point))return i;
     }
     return -1;
   }
