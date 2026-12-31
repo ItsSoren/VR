@@ -2258,19 +2258,23 @@ function character(frame,space,pose,dt,inputDt=dt,strokeDt=dt){
   grounded=false;
   walkingSupport.normal.set(0,0,0);walkingSupport.surface=null;
   if(settings.collisions&&!riddenVehicle){
-    // Le solveur conserve trois sphères, avec un décalage horizontal piloté par le torse.
-    bodyCollisionBack.set(0,-1,0).applyQuaternion(monkey.quaternion);
-    bodyCollisionBack.y=0;
-    bodyCollisionBack.addScaledVector(bodyBack.set(0,0,1).applyAxisAngle(up,bodyYaw),.12);
+    // Garde les sphères pieds/torse centrées verticalement sous la tête (découplées du pitch).
+    bodyCollisionBack.set(0,0,0);
     const proxyScale=inVR?bodyProportions.proxyScale:1;
     for(let i=0;i<3;i++){
       const radius=bodyProxyRadius(i,inVR,proxyScale),height=bodyProxyHeight(i,head.y,inVR,proxyScale);
       bodyProxies[i].radius=radius;
       point.set(worldHead.x,rig.position.y+height,worldHead.z);
-      if(i<2)point.add(bodyProxyOffset(inVR,bodyCollisionBack,Math.min(.30*proxyScale,Math.max(0,head.y-height)),scratch));
+      if(i<2)point.add(bodyProxyOffset(inVR,bodyCollisionBack,0,scratch));
       prior.copy(point);
       const proxyDrag=i===0?(inVR&&settings.vrTravel===1&&swimming?0:3+settings.grip):0;
-      const supported=solve(point,radius,arena.boxes,velocity,0,proxyDrag,dt,i===0?walkingSupport:null);
+      let solveDrag=proxyDrag;
+      if(i===0&&solveDrag>0&&inVR&&settings.vrTravel===1){
+        let launching=velocity.y>.15;
+        if(!launching)for(let k=0;k<locomotion.hands.length;k++)if(locomotion.hands[k].releaseTime>0){launching=true;break;}
+        if(launching)solveDrag=0;
+      }
+      const supported=solve(point,radius,arena.boxes,velocity,0,solveDrag,dt,i===0?walkingSupport:null);
       grounded=grounded||i===0&&supported;
       let hitObject=false;
       if(settings.objects)for(const object of blockers){
@@ -2337,10 +2341,43 @@ function character(frame,space,pose,dt,inputDt=dt,strokeDt=dt){
   previousHead.copy(worldHead);hasPreviousHead=true;
   rig.rotation.y=yaw;
   if(inVR)camera.position.set(0,0,0);
-  for(const h of hands){
+  for(let hi=0;hi<hands.length;hi++){
+    const h=hands[hi];
     if(inVR&&h.valid){
       const onSurface=h.surface||h.groundContact;
+      const freeVisual=!onSurface&&!h.held&&!h.remoteHeld;
       h.mesh.position.copy(onSurface?h.anchor:h.held||h.remoteHeld?h.target:h.locomotionTarget).addScaledVector(appliedMove,onSurface?0:1);
+      if(freeVisual&&settings.collisions){
+        scratch.copy(palmCenter).applyQuaternion(h.mesh.quaternion);
+        point.copy(h.mesh.position).add(scratch);
+        let clamped=false;
+        const state=locomotion.hands[hi];
+        if(state&&state.releaseTime>0&&state.releaseSurface&&activeBoxes.includes(state.releaseSurface)){
+          const surf=state.releaseSurface;
+          if(surf.heightfield){
+            if(point.x>=surf.xMin&&point.x<=surf.xMax&&point.z>=surf.zMin&&point.z<=surf.zMax){
+              if(surf.normalAt)surf.normalAt(point.x,point.z,playerNormal);else playerNormal.set(0,1,0);
+              const top=surf.height(point.x,point.z)+.036/Math.max(.5,Math.abs(playerNormal.y));
+              if(worldHead.y>=top-.036&&point.y<top&&point.y>=top-Math.max(.40,(surf.thickness||0)+.1)){point.y=top;clamped=true;}
+            }
+          }else{
+            locomotion.supportBoxes[0]=surf;
+            candidate.copy(point).addScaledVector(state.normal,.40);
+            if(handContact(candidate,point,.036,locomotion.supportBoxes,prior,playerNormal)&&playerNormal.dot(state.normal)>.5){
+              point.copy(prior);clamped=true;
+            }
+          }
+        }
+        for(const field of activeBoxes){
+          if(!field.heightfield||point.x<field.xMin||point.x>field.xMax||point.z<field.zMin||point.z>field.zMax)continue;
+          if(field.normalAt)field.normalAt(point.x,point.z,playerNormal);else playerNormal.set(0,1,0);
+          const top=field.height(point.x,point.z)+.036/Math.max(.5,Math.abs(playerNormal.y));
+          if(worldHead.y>=top-.036&&point.y<top&&point.y>=top-Math.max(.40,(field.thickness||0)+.1)){point.y=top;clamped=true;}
+        }
+        prior.copy(point);
+        solve(point,.036,activeBoxes,null);
+        if(clamped||point.distanceToSquared(prior)>1e-12)h.mesh.position.copy(point).sub(scratch);
+      }
       h.gripPosition.add(appliedMove);
     }
     if(!inVR)h.mesh.visible=false;

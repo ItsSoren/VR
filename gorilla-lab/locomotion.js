@@ -20,7 +20,7 @@ const FAST_SLAP_SECONDS = .013;
 const MIN_SPEED_DURATION = .002;
 const RELEASE_SECONDS = .08;
 export const TRACKING_GAP_SECONDS = .12;
-const STICK_DISTANCE = .035;
+const STICK_DISTANCE = .040;
 const UNSTICK_DISTANCE = .55;
 const REACH_STICK_MARGIN = .12;
 const CONTACT_SKIN = .003;
@@ -48,7 +48,7 @@ export class GorillaLocomotion {
         inverseRotation: hand.mesh.quaternion.clone(),
         previousRotation: hand.mesh.quaternion.clone(), supportShape: null, supportId: null,
         released: null, releaseSurface: null, releaseTime: 0,
-        reachAssist: 0, previousReachAssist: 0,
+        reachAssist: 0, previousReachAssist: 0, contactReachAssistBase: 0,
         contactFraction: 1, contactWeight: 0, activeSpeed: 0,
         tracked: false, eligible: false, hadContact: false,
       };
@@ -82,7 +82,7 @@ export class GorillaLocomotion {
       state.hand.surface = null;
       state.released = state.releaseSurface = null;
       state.releaseTime = 0;
-      state.reachAssist = state.previousReachAssist = 0;
+      state.reachAssist = state.previousReachAssist = state.contactReachAssistBase = 0;
       state.tracked = state.eligible = state.hadContact = false;
     }
     this.dt = this.contacts = 0;
@@ -143,7 +143,7 @@ export class GorillaLocomotion {
         state.tracked = state.hadContact = false;
         state.releaseSurface = hand.surface = null;
         state.releaseTime = 0;
-        state.reachAssist = state.previousReachAssist = 0;
+        state.reachAssist = state.previousReachAssist = state.contactReachAssistBase = 0;
         state.supportShape = shape;
         state.supportId = id;
       }
@@ -255,7 +255,11 @@ export class GorillaLocomotion {
       // sliding occurs on low-friction/ice surfaces or when slideSetting > 3.
       const wall = Math.max(0, 1 - Math.abs(normal.y) / .28);
       const slip = Math.min(.97, Math.max(0, 1 - grip + (slideSetting - 3) * .035));
+      const contactReachAssist = priorActive && state.tracked
+        ? Math.max(0, reachAssist - state.contactReachAssistBase)
+        : 0;
       const correction = this.correction.subVectors(hand.anchor, target);
+      if (contactReachAssist > 0 && correction.y > 0) correction.y = Math.max(0, correction.y - contactReachAssist);
       correction.addScaledVector(normal, -correction.dot(normal));
       const reachAssistDelta = state.tracked ? Math.max(0, reachAssist - state.previousReachAssist) : 0;
       const motionTarget = state.supportShape ? target : palmTarget;
@@ -283,7 +287,7 @@ export class GorillaLocomotion {
       if (priorActive && !this.inWater) {
         this.downhill.set(0, -1, 0).addScaledVector(normal, normal.y);
         // Resting idly on a vertical wall drifts gently downward; active wall-runs/climbs grip cleanly.
-        const idleWallDrift = pushSpeed < .15 ? wall * .18 : 0;
+        const idleWallDrift = pushSpeed < .12 ? wall * .15 : 0;
         const slideFactor = Math.max(slip * Math.max(wall, Math.max(0, 1 - 2 * grip)), idleWallDrift);
         if (slideFactor > 0) {
           this.slideTarget.addScaledVector(this.downhill, gravity * dt * .11 * slideFactor);
@@ -310,9 +314,11 @@ export class GorillaLocomotion {
         }
       }
       correction.subVectors(hand.anchor, target);
+      if (contactReachAssist > 0 && correction.y > 0) correction.y = Math.max(0, correction.y - contactReachAssist);
       // Existing anchors support the palm when pressed, but lifting off does not pull the body toward the surface.
       if (priorActive && correction.dot(normal) < 0) correction.addScaledVector(normal, -correction.dot(normal));
       state.correction.copy(correction);
+      if (!priorActive) state.contactReachAssistBase = reachAssist;
       const body = surface.objectBody;
       if (body) {
         const inverse = state.inverseRotation.copy(body.mesh.quaternion).invert();
@@ -483,13 +489,13 @@ export class GorillaLocomotion {
     const jump = this.settings.jump ?? 5;
     const weight = this.settings.weight ?? 5;
     const speed = this.average.length();
-    const releaseMinSpeed = 1.0 + .03 * weight;
+    const releaseMinSpeed = 1.15 + .03 * weight;
     const breakawaySpeed = 2.2 + .04 * weight;
     const wallBreakawaySpeed = 3.2 + .04 * weight;
     const fastSlapSpeed = 4.2 + .06 * weight;
     const minOutwardBreakaway = 1.0 + .04 * weight;
     const horizontalFloorStroke = !hasWallContact &&
-      currentTangentialSpeed > currentOutwardSpeed * 1.15 && currentOutwardSpeed < 2.4;
+      currentTangentialSpeed > currentOutwardSpeed * 2.4 && currentOutwardSpeed < 2.0;
     const isWallRunLaunch = hasWallContact && wallOutwardOk && !isPinching && (
       (this.pushDuration >= FAST_SLAP_SECONDS && speed >= fastSlapSpeed && currentSpeed >= fastSlapSpeed * .75) ||
       (this.pushDuration >= BREAKAWAY_SECONDS && speed >= wallBreakawaySpeed && currentSpeed >= wallBreakawaySpeed * .75)
