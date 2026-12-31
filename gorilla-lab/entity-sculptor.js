@@ -531,7 +531,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   const ghostMaterial=new T.MeshBasicMaterial({color:'#8ddcff',transparent:true,opacity:.25,wireframe:true,depthWrite:false});
   const ray=new T.Raycaster(),pointer=new T.Vector2(),plane=new T.Plane(),axis=new T.Vector3();
   const undo=[],redo=[],undoOrder=[],redoOrder=[],textureUndo=[],textureRedo=[];
-  let activeBrush='hook',adaptiveMesh=false;
+  let activeBrush='snakeHook',adaptiveMesh=false;
   let id,mesh,rig,data,pose,offsets,dirty=false,stroke,pivotDrag,poseDrag,frame=0,started=null,raf=0,adjacency=[];
   const option=(value,label)=>new Option(label,value);
   const paintIndex=()=>/^zone-\d+$/.test($('texture-zone').value)?Number($('texture-zone').value.slice(5)):-1;
@@ -844,9 +844,10 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   let estimateTimer=0,estimateHit=null,guardIndex,guardThickness;
   const topologyBrush=key=>key==='refine'||key==='simplify';
   const selectBrush=key=>{
+    const info=brushes.find(([name])=>name===key)??brushes[0];
+    key=info[0];
     activeBrush=key;
     for(const button of rail.querySelectorAll('[data-brush]'))button.setAttribute('aria-pressed',String(button.dataset.brush===key));
-    const info=brushes.find(([name])=>name===key);
     const topology=topologyBrush(key);
     $('spacing-label').hidden=key!=='refine';$('strength-label').hidden=topology;
     $('thickness-options').hidden=key!=='carve'&&key!=='draw';

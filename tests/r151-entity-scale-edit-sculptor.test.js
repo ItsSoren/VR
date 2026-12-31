@@ -283,4 +283,15 @@ test('R153.1 startup guards: editor attachGizmo safe before init, sculptor mater
   assert.doesNotMatch(sculptorSrc, /toolbar\.querySelector\('\.es-sculpt-view-settings-slot'\)/);
   assert.match(sculptorSrc, /<button data-view="fit">Tout voir<\/button><span class="es-sculpt-view-settings-slot"><\/span>/);
   assert.match(sculptorSrc, /data-subtab="objects"[^>]*>Objets \/ Kit<\/button>/);
+
+  // R153.1 review fix: initial activeBrush must exist in brushes (was stale 'hook' -> undefined[3] crash).
+  const brushMatch = sculptorSrc.match(/let activeBrush='([^']+)'/);
+  assert.ok(brushMatch, 'activeBrush declaration missing');
+  const brushesBlock = sculptorSrc.match(/const brushes=\[([\s\S]*?)\];/);
+  assert.ok(brushesBlock, 'brushes array missing');
+  assert.ok(
+    new RegExp(`\\['${brushMatch[1]}',`).test(brushesBlock[1]),
+    `initial activeBrush '${brushMatch[1]}' must be declared in brushes`
+  );
+  assert.match(sculptorSrc, /const info=brushes\.find\(\(\[name\]\)=>name===key\)\?\?brushes\[0\];/);
 });
