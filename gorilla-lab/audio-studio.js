@@ -99,6 +99,7 @@ export function openAudioStudio({ initialName = 'Nouveau son', initialDataUrl = 
           <button type="button" data-cut>Couper la sélection</button>
           <button type="button" data-undo>Annuler</button>
           <button type="button" data-play class="primary">▶ Écouter (traité)</button>
+          <label class="audio-studio-loop" style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;font-size:12px;user-select:none;"><input type="checkbox" data-loop checked> Boucle</label>
           <button type="button" data-stop>■ Stop</button>
         </div>
 
@@ -516,14 +517,22 @@ export function openAudioStudio({ initialName = 'Nouveau son', initialDataUrl = 
       processed.channels.forEach((ch, c) => buf.copyToChannel(ch, c));
       const src = ctx.createBufferSource();
       src.buffer = buf;
+      const loopEl = $('[data-loop]');
+      src.loop = Boolean(loopEl?.checked);
       src.connect(ctx.destination);
       src.onended = () => { if (activeSource === src) activeSource = null; };
       src.start();
       activeSource = src;
-      statusEl.textContent = `Lecture du rendu traité (${processed.sampleRate} Hz · ${fx.bitDepth}-bit · ${processed.channels.length === 1 ? 'mono' : 'stéréo'}).`;
+      statusEl.textContent = `Lecture du rendu traité${src.loop ? ' · en boucle' : ''} (${processed.sampleRate} Hz · ${fx.bitDepth}-bit · ${processed.channels.length === 1 ? 'mono' : 'stéréo'}).`;
     } catch (err) {
       statusEl.textContent = `Erreur lecture : ${err.message}`;
     }
+  };
+
+  $('[data-loop]').onchange = () => {
+    const loop = Boolean($('[data-loop]').checked);
+    if (activeSource) activeSource.loop = loop;
+    statusEl.textContent = loop ? 'Lecture en boucle activée.' : 'Lecture simple (sans boucle).';
   };
 
   $('[data-stop]').onclick = () => {
