@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Atelier Gorilla Lab R129</title>
+<title>Atelier Gorilla Lab R130</title>
 <style>
   :root{color-scheme:dark;--page:#101b22;--panel:#192932;--border:#334b58;--text:#f5efdf;--muted:#b4cbd1;--accent:#ffda90;--field:#12232c}
   *{box-sizing:border-box}
@@ -259,7 +259,15 @@
   .terrain-rules td button{justify-self:end}
   .add-terrain-rule{width:100%;min-height:43px;margin-top:8px;border-style:dashed}
   .add-terrain-rule span{font-size:20px;vertical-align:middle;margin-right:4px}
-  #scene-sidebar #scene-options,#collision-options,#light-options,#behavior-options,#audio-options,#traffic-options,#entity-options,#water-options,#publish-options{display:none}
+  .quick-create-bar{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:6px;border-bottom:1px solid #343942;background:#1d2127}
+  .quick-create-btn{min-height:26px;padding:3px 4px;font-size:10.5px;font-weight:600;border-radius:4px;border:1px solid #495261;background:#292f38;color:#e6ebf2;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .quick-create-btn:hover{background:#343c48;border-color:#d9a05f}
+  .quick-create-btn:last-child{background:#4f6b56;border-color:#74a17e;color:#effaf1}
+  .quick-create-btn:last-child:hover{background:#5c7c64}
+  #texture-options .fields>.file,#texture-options .fields>button,#uv-options .fields>button{grid-column:1/-1;width:100%;box-sizing:border-box}
+  #scene-sidebar #scene-options,#collision-options,#light-options,#behavior-options,#audio-options,#traffic-options,#entity-options,#water-options,#publish-options,#texture-options,#uv-options{display:none}
+  #scene-sidebar[data-tab="textures"] #texture-options,
+  #scene-sidebar[data-tab="uv"] #uv-options,
   #scene-sidebar[data-tab="collision"] #collision-options,
   #scene-sidebar[data-tab="behavior"] #behavior-options,
   #scene-sidebar[data-tab="audio"] #audio-options,
@@ -268,7 +276,7 @@
   #scene-sidebar[data-tab="water"] #water-options,
   #scene-sidebar[data-tab="lights"] #light-options,
   #scene-sidebar[data-tab="publish"] #publish-options{display:block}
-  #scene-sidebar:is([data-tab="collision"],[data-tab="behavior"],[data-tab="audio"],[data-tab="traffic"],[data-tab="entities"],[data-tab="water"],[data-tab="lights"],[data-tab="publish"]) #object-section{display:none}
+  #scene-sidebar:is([data-tab="textures"],[data-tab="uv"],[data-tab="collision"],[data-tab="behavior"],[data-tab="audio"],[data-tab="traffic"],[data-tab="entities"],[data-tab="water"],[data-tab="lights"],[data-tab="publish"]) #object-section{display:none}
   #audio-options section+section{border-top:1px solid var(--border);margin-top:12px;padding-top:8px}
   #audio-options section>label{margin-bottom:7px}
   #audio-options p,#traffic-options p,#entity-options p{color:var(--muted)}
@@ -583,7 +591,7 @@
 <style>#stage label{display:flex;justify-content:space-between;align-items:center;margin:.45rem 0;gap:.45rem}#stage input[type=number]{width:6rem}#stage input[type=text]{min-width:0;width:70%}#stage p{color:#a5c6cf;font-size:.86rem}</style></head>
 <body>
   <header class="header">
-    <h1>Atelier des cartes <small style="font-size:11px;color:var(--muted)">Gorilla Lab R129</small></h1>
+    <h1>Atelier des cartes <small style="font-size:11px;color:var(--muted)">Gorilla Lab R130</small></h1>
     <a href="./">Retour au jeu</a>
     <a href="./model-editor.html" id="open-model-editor" title="Ouvrir GORILLA / FOUNDRY pour créer et modifier les modèles">✎ Atelier modèles</a>
     <div class="header-actions">
@@ -1216,7 +1224,7 @@
     <button data-context-action="focus">Cadrer</button>
     <button data-context-action="delete">Supprimer</button>
   </div>
-  <script defer src="./gorilla-editor-r39.js?v=R129"></script>
+  <script defer src="./gorilla-editor-r39.js?v=R130"></script>
 </body>
 </html>
 
