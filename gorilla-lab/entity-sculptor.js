@@ -607,6 +607,12 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   let toolMode='brush';
   let gizmoTarget='body';
   let bodyDragStart=null;
+  let shiftHeld=false;
+  const onShiftKey=e=>{if(e.key==='Shift')shiftHeld=e.type==='keydown';};
+  const onWindowBlur=()=>{shiftHeld=false;};
+  window.addEventListener('keydown',onShiftKey);
+  window.addEventListener('keyup',onShiftKey);
+  window.addEventListener('blur',onWindowBlur);
   const bodyGizmoProxy=new T.Object3D();
   bodyGizmoProxy.name='sculpt-body-gizmo-proxy';
   scene.add(bodyGizmoProxy);
@@ -724,20 +730,33 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     bodyGizmoProxy.quaternion.identity();
     bodyGizmoProxy.scale.set(1,1,1);
   }
-  function bakeBodyTransform(pivot,deltaPos,deltaQuat,uniformScale,prior){
+  function resolveBodyScale(obj){
+    const rawX=T.MathUtils.clamp(obj.scale.x,.1,10);
+    const rawY=T.MathUtils.clamp(obj.scale.y,.1,10);
+    const rawZ=T.MathUtils.clamp(obj.scale.z,.1,10);
+    const uniform=shiftHeld||subGizmo.axis==='XYZ';
+    if(!uniform)return new T.Vector3(rawX,rawY,rawZ);
+    const ax=subGizmo.axis;
+    const s=ax==='X'?rawX:ax==='Y'?rawY:ax==='Z'?rawZ:(rawX+rawY+rawZ)/3;
+    return new T.Vector3(s,s,s);
+  }
+  function bakeBodyTransform(pivot,deltaPos,deltaQuat,scaleVec,prior){
+    const sx=scaleVec.x,sy=scaleVec.y,sz=scaleVec.z;
     const hasMove=deltaPos.lengthSq()>1e-8;
     const hasRot=Math.abs(deltaQuat.w)<0.999999;
-    const hasScale=Math.abs(uniformScale-1)>1e-4;
+    const hasScale=Math.abs(sx-1)>1e-4||Math.abs(sy-1)>1e-4||Math.abs(sz-1)>1e-4;
+    const isUniformScale=hasScale&&Math.abs(sx-sy)<1e-4&&Math.abs(sx-sz)<1e-4;
     if(!hasMove&&!hasRot&&!hasScale)return;
     const currentSculpt={...data,...prior};
     let nextSculpt=currentSculpt;
-    if(hasScale){
-      const scaledRes=scaleSculpt(nextSculpt,uniformScale);
+    if(isUniformScale){
+      const scaledRes=scaleSculpt(nextSculpt,sx);
       nextSculpt=scaledRes.sculpt;
     }
     const tmp=new T.Vector3();
     const xformPt=(x,y,z)=>{
       tmp.set(x,y,z).sub(pivot);
+      if(hasScale&&!isUniformScale)tmp.set(tmp.x*sx,tmp.y*sy,tmp.z*sz);
       if(hasRot)tmp.applyQuaternion(deltaQuat);
       tmp.add(pivot).add(deltaPos);
       return [
@@ -766,21 +785,49 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
         rot=[T.MathUtils.radToDeg(ePart.x),T.MathUtils.radToDeg(ePart.y),T.MathUtils.radToDeg(ePart.z)]
           .map(v=>Math.round(T.MathUtils.clamp(v,-360,360)*10)/10);
       }
-      return {...sp,pos:[Math.round(nx*1000)/1000,Math.round(ny*1000)/1000,Math.round(nz*1000)/1000],rot};
+      const nextScale=hasScale&&!isUniformScale&&Array.isArray(sp.scale)
+        ?[
+          Math.round(T.MathUtils.clamp(sp.scale[0]*sx,.01,4)*1000)/1000,
+          Math.round(T.MathUtils.clamp(sp.scale[1]*sy,.01,4)*1000)/1000,
+          Math.round(T.MathUtils.clamp(sp.scale[2]*sz,.01,4)*1000)/1000,
+        ]
+        :sp.scale;
+      return {...sp,pos:[Math.round(nx*1000)/1000,Math.round(ny*1000)/1000,Math.round(nz*1000)/1000],rot,scale:nextScale};
     }):undefined;
     const xformStamps=list=>Array.isArray(list)?list.map(st=>{
       if(!Array.isArray(st)||st.length<3)return st;
       const [nx,ny,nz]=xformPt(st[0],st[1],st[2]);
-      const copy=st.slice();copy[0]=nx;copy[1]=ny;copy[2]=nz;return copy;
+      const copy=st.slice();copy[0]=nx;copy[1]=ny;copy[2]=nz;
+      if(hasScale&&!isUniformScale&&copy.length>6&&Number.isFinite(copy[6])){
+        const maxS=Math.max(sx,sy,sz);
+        copy[6]=Math.sign(copy[6]||1)*T.MathUtils.clamp(Math.abs(copy[6])*maxS,.015,.45);
+      }
+      return copy;
     }):list;
     const nextPaintZones=Array.isArray(nextSculpt.paintZones)?nextSculpt.paintZones.map(z=>({...z,stamps:xformStamps(z.stamps)})):undefined;
     const nextSurfaceStamps=xformStamps(nextSculpt.surfaceStamps);
-    const nextContacts=Array.isArray(nextSculpt.contacts)?nextSculpt.contacts.map(c=>c.offset?{...c,offset:xformPt(c.offset[0],c.offset[1],c.offset[2])}:c):undefined;
+    const nextContacts=Array.isArray(nextSculpt.contacts)?nextSculpt.contacts.map(c=>{
+      let next=c.offset?{...c,offset:xformPt(c.offset[0],c.offset[1],c.offset[2])}:c;
+      if(hasScale&&!isUniformScale){
+        const rScale=Math.max(sx,sz);
+        if(Number.isFinite(next.radius))next={...next,radius:Math.round(T.MathUtils.clamp(next.radius*rScale,.03,3)*1000)/1000};
+        if(Number.isFinite(next.length))next={...next,length:Math.round(T.MathUtils.clamp(next.length*sy,0,6)*1000)/1000};
+      }
+      return next;
+    }):undefined;
     const nextReactions=Array.isArray(nextSculpt.reactions)?nextSculpt.reactions.map(r=>r.center?{...r,center:xformPt(r.center[0],r.center[1],r.center[2])}:r):undefined;
     let nextHitbox=nextSculpt.hitbox;
-    if(nextHitbox&&Number.isFinite(nextHitbox.base)){
-      const [,ny]=xformPt(0,nextHitbox.base,0);
-      nextHitbox={...nextHitbox,base:Math.round(ny*1000)/1000};
+    if(nextHitbox){
+      const updated={...nextHitbox};
+      if(Number.isFinite(updated.base)){
+        const [,ny]=xformPt(0,updated.base,0);
+        updated.base=Math.round(ny*1000)/1000;
+      }
+      if(hasScale&&!isUniformScale){
+        if(Number.isFinite(updated.radius))updated.radius=Math.round(T.MathUtils.clamp(updated.radius*Math.max(sx,sz),.1,4)*1000)/1000;
+        if(Number.isFinite(updated.height))updated.height=Math.round(T.MathUtils.clamp(updated.height*sy,.15,6)*1000)/1000;
+      }
+      nextHitbox=updated;
     }
     remember(prior);
     mesh.geometry.dispose();
@@ -792,16 +839,16 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     if(nextReactions!==undefined)data.reactions=nextReactions;
     if(nextPaintZones!==undefined)data.paintZones=nextPaintZones;
     if(nextSurfaceStamps!==undefined)data.surfaceStamps=nextSurfaceStamps;
-    if(hasScale&&nextSculpt.clips)data.clips=nextSculpt.clips;
-    if(hasScale&&nextSculpt.variantClips!==undefined)data.variantClips=nextSculpt.variantClips;
-    if(hasScale&&nextSculpt.avatarMeta!==undefined)data.avatarMeta=nextSculpt.avatarMeta;
+    if(isUniformScale&&nextSculpt.clips)data.clips=nextSculpt.clips;
+    if(isUniformScale&&nextSculpt.variantClips!==undefined)data.variantClips=nextSculpt.variantClips;
+    if(isUniformScale&&nextSculpt.avatarMeta!==undefined)data.avatarMeta=nextSculpt.avatarMeta;
     if(data.skinTexture==='larry')applyLarryTexture(mesh);
     adaptiveMesh=Boolean(nextSculpt.indices);
     adjacency=sculptNeighbors(mesh.geometry);
     clearSculptPreview();sculptPreviewDirty=true;
     updateCount();syncSubUI?.();updateHitbox?.();updateControls?.();
     edit();
-    status('Entité entière transformée.');
+    status(isUniformScale?'Entité entière redimensionnée (symétrique).':'Entité entière transformée.');
   }
   subGizmo.addEventListener('dragging-changed',e=>{
     subGizmoDragging=Boolean(e.value);
@@ -820,9 +867,9 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
       const start=bodyDragStart;bodyDragStart=null;
       const deltaPos=bodyGizmoProxy.position.clone().sub(start.pos);
       const deltaQuat=bodyGizmoProxy.quaternion.clone().multiply(start.quat.clone().invert());
-      const s=T.MathUtils.clamp((bodyGizmoProxy.scale.x+bodyGizmoProxy.scale.y+bodyGizmoProxy.scale.z)/3,.1,10);
+      const scaleVec=resolveBodyScale(bodyGizmoProxy);
       resetBodyVisualOffset();
-      bakeBodyTransform(start.pivot,deltaPos,deltaQuat,s,start.prior);
+      bakeBodyTransform(start.pivot,deltaPos,deltaQuat,scaleVec,start.prior);
       syncBodyGizmoProxy();
       attachActiveSubGizmo();
       requestRender();
@@ -833,17 +880,15 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     if(obj===bodyGizmoProxy&&bodyDragStart){
       const dp=obj.position.clone().sub(bodyDragStart.pos);
       const dq=obj.quaternion.clone().multiply(bodyDragStart.quat.clone().invert());
-      const s=T.MathUtils.clamp((obj.scale.x+obj.scale.y+obj.scale.z)/3,.1,10);
+      const scaleVec=resolveBodyScale(obj);
       const piv=bodyDragStart.pivot;
-      const shifted=piv.clone().multiplyScalar(1-s).applyQuaternion(dq).add(dp);
-      // Preview pivot-centered transform live on both mesh and subparts.
+      // Preview pivot-centered per-axis (or Shift-uniform) transform live on mesh and subparts.
       mesh.quaternion.copy(dq);
-      mesh.scale.setScalar(s);
-      mesh.position.copy(piv).sub(piv.clone().multiplyScalar(s).applyQuaternion(dq)).add(dp);
+      mesh.scale.copy(scaleVec);
+      mesh.position.copy(piv).sub(piv.clone().multiply(scaleVec).applyQuaternion(dq)).add(dp);
       subPreviewGroup.quaternion.copy(dq);
-      subPreviewGroup.scale.setScalar(s);
+      subPreviewGroup.scale.copy(scaleVec);
       subPreviewGroup.position.copy(mesh.position);
-      void shifted;
       requestRender();
       return;
     }
@@ -2448,7 +2493,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     return found&&(!faceOnly||found.face.normal.dot(ray.ray.direction)<-1e-5)?found:null;
   }
   function cursor(found,radius){
-    const sculpting=Boolean(found&&radius===undefined&&mesh.visible);
+    const sculpting=Boolean(found&&radius===undefined&&mesh.visible&&toolMode==='brush'&&!subGizmoDragging);
     brushMesh.visible=Boolean(found&&radius!==undefined);
     brushRingLine.visible=sculpting;
     mirrorBrushRingLine.visible=false;
@@ -2856,7 +2901,10 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     }
     if(!mesh.visible)return;
     setRay(event.clientX,event.clientY);
-    if(!stroke){const found=sculptHit(activeBrush,event);cursor(found);queueEstimate(found);return;}
+    if(!stroke){
+      if(toolMode!=='brush'||subGizmoDragging){cursor(null);return;}
+      const found=sculptHit(activeBrush,event);cursor(found);queueEstimate(found);return;
+    }
     if(stroke.id!==event.pointerId)return;
     const intensity=Number($('strength').value);
     if(stroke.tool==='grab'||stroke.tool==='hook'||stroke.tool==='snakeHook'){
@@ -2934,12 +2982,15 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
       if(deltaHistory.record(stroke.beforePos,buffer().array))historyPush('delta');
     }
     stroke=null;controls.enabled=true;
-    setRay(event.clientX,event.clientY);cursor(hit());
+    setRay(event.clientX,event.clientY);cursor(toolMode==='brush'?hit():null);
   });
   listen(canvas,'pointerleave',()=>{cancelEstimate(false);cursor(null);});
   function close(){
     if(!canLeave())return;
     viewSettings?.destroy?.();
+    window.removeEventListener('keydown',onShiftKey);
+    window.removeEventListener('keyup',onShiftKey);
+    window.removeEventListener('blur',onWindowBlur);
     cancelEstimate(false);stopReactionPreview();stopAllTrackSounds();if(clipAudioCtx?.close)void clipAudioCtx.close().catch(()=>{});void audition?.close();
     light.shadow.map?.dispose();renderer.shadowMap.enabled=previousShadows;
     events.abort();observer.disconnect();cancelAnimationFrame(raf);controls.dispose();subGizmo.detach();subGizmoHelper.removeFromParent();subGizmo.dispose();for(const t of subTexCache.values())t.dispose();subTexCache.clear();rig?.dispose();
