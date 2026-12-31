@@ -525,6 +525,12 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
                 </div>
                 <input type="file" id="part-texture-file" accept="image/png,image/webp,image/jpeg" hidden>
                 <p class="hint" id="part-texture-status"></p>
+                <div class="inline-actions" style="margin-top:6px">
+                  <button type="button" id="part-normal-generate">Générer relief (Normal Map)</button>
+                  <button type="button" id="part-normal-clear">Retirer relief</button>
+                </div>
+                <label style="display:flex;align-items:center;gap:6px;margin-top:4px;font-size:11px"><input type="checkbox" id="part-normal-invert" style="width:auto;min-height:0"><span>Inverser creux / bosses</span></label>
+                <label style="display:block;margin-top:4px;font-size:11px">Intensité relief <input type="range" id="part-normal-strength" min="0" max="4" step=".05" value="1"></label>
                 <label>Projection<select id="part-projection">
                   <option value="native">UV de la forme</option><option value="metric">Par face, en mètres</option>
                 </select></label>

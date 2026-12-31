@@ -30,8 +30,10 @@ test('map-format preserves normalMap and normalStrength on both standard pieces 
   const tinyNormal = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
   const model = normalizeModelPack({
     version: 1,
-    models: [{id: 'custom-model-r122-arch-test', name: 'Arche test', kind: 'structure', parts: [{shape: 'box', name: 'Bloc', position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1], color: '#cccccc'}]}],
+    models: [{id: 'custom-model-r122-arch-test', name: 'Arche test', kind: 'structure', parts: [{shape: 'box', name: 'Bloc', position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1], color: '#cccccc', normalMap: tinyNormal, normalStrength: 1.5}]}],
   }).models[0];
+  assert.equal(model.parts[0].normalMap, tinyNormal);
+  assert.equal(model.parts[0].normalStrength, 1.5);
   const map = parseMap(JSON.stringify({
     format: 'gorilla-lab-map',
     version: 1,

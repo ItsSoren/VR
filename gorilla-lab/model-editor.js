@@ -1,4 +1,5 @@
 import {createGhostPreview,toggleGhostTargets} from './ghost-preview.js';
+import {normalMapFromSource} from './surface-normal-map.js';
 import {connectSectionView} from './section-view.js';
 import {openEntitySculptor} from './entity-sculptor.js';
 import {actionSounds,normalizePartReaction} from './model-pack.js';
@@ -552,7 +553,11 @@ function updateInspector(){
   $('part-paint').disabled=!part;
   $('part-texture-clear').disabled=!part?.texture;
   $('part-texture-import').disabled=!part;
-  $('part-texture-status').textContent=part?.texture?'Texture personnalisée appliquée.':'Motif du matériau.';
+  $('part-normal-generate').disabled=!part?.texture;
+  $('part-normal-clear').disabled=!part?.normalMap;
+  $('part-normal-strength').disabled=!part?.normalMap;
+  $('part-normal-strength').value=part?.normalStrength??1;
+  $('part-texture-status').textContent=part?.texture?(part.normalMap?'Texture + relief (Normal Map) appliqués.':'Texture personnalisée appliquée.'):'Motif du matériau.';
   $('center-part').disabled=!part;
   $('delete-part').disabled=!part;
   $('viewport-title').textContent=model
@@ -2216,7 +2221,51 @@ $('part-paint').onclick=()=>{
       markDirty();updateInspector();updatePreview();
       status('Texture peinte appliquée à '+part.name+'. Enregistre pour la retrouver en jeu.');
     },
+    onApplyNormal:async ({texture,normalMap,normalStrength})=>{
+      if(!currentModel()?.parts.includes(part))throw Error('La pièce modifiée n’existe plus dans ce modèle.');
+      remember();
+      if(!part.texture)part.color='#ffffff';
+      part.texture=texture;part.normalMap=normalMap;part.normalStrength=normalStrength;
+      normalizeModelPack(pack);
+      markDirty();updateInspector();updatePreview();
+      status('Texture + Normal Map appliquées à '+part.name+'.');
+    },
   });
+};
+$('part-normal-generate').onclick=async()=>{
+  const part=currentPart();
+  if(!part?.texture)return;
+  const btn=$('part-normal-generate');
+  btn.disabled=true;
+  try{
+    const invert=Boolean($('part-normal-invert')?.checked);
+    const normalMap=await normalMapFromSource(part.texture,{invert,maxBytes:modelLimits.textureBytes-2000});
+    if(JSON.stringify(pack).length+normalMap.length-(part.normalMap?.length??0)>modelLimits.fileBytes)
+      throw Error('La limite de taille du projet est atteinte.');
+    remember();
+    part.normalMap=normalMap;
+    part.normalStrength??=1;
+    markDirty();updateInspector();updatePreview();
+    status('Carte de normales générée pour '+part.name+'.');
+  }catch(error){status(error.message||'Impossible de générer le relief.',true);}
+  finally{btn.disabled=!currentPart()?.texture;}
+};
+$('part-normal-strength').oninput=()=>{
+  const part=currentPart();
+  if(!part?.normalMap)return;
+  part.normalStrength=$('part-normal-strength').valueAsNumber;
+  updatePreview();
+};
+$('part-normal-strength').onchange=()=>{
+  const part=currentPart();
+  if(!part?.normalMap)return;
+  remember();
+  part.normalStrength=$('part-normal-strength').valueAsNumber;
+  markDirty();updatePreview();
+};
+$('part-normal-clear').onclick=()=>{
+  const part=currentPart();if(!part?.normalMap)return;
+  remember();delete part.normalMap;delete part.normalStrength;markDirty();updateInspector();updatePreview();
 };
 $('part-texture-clear').onclick=()=>{
   const part=currentPart();if(!part?.texture)return;

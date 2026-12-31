@@ -213,6 +213,8 @@ export function normalizeModelPack(input) {
         surface: Object.hasOwn(modelSurfaces, part?.surface) ? part.surface : 'plain',
         texture:typeof part?.texture==='string'&&part.texture.length<=modelLimits.textureBytes&&texturePattern.test(part.texture)
           ?part.texture:null,
+        ...(typeof part?.normalMap==='string'&&part.normalMap.length<=modelLimits.textureBytes&&texturePattern.test(part.normalMap)
+          ?{normalMap:part.normalMap,normalStrength:Math.min(4,Math.max(0,Number.isFinite(part.normalStrength)?part.normalStrength:1))}:{}),
         };
       }),
     };
@@ -349,7 +351,7 @@ function repeatedSurface(surface){
   return texture;
 }
 export function modelPartOwnMaterial(part){
-  return Boolean(part?.paint||part?.stickers?.length||part?.surfaceMaterial||part?.effect||part?.texture||part?.uv||part?.surface==='windows'||part?.shape==='asset'||part?.finish&&part.finish!=='original');
+  return Boolean(part?.paint||part?.stickers?.length||part?.surfaceMaterial||part?.effect||part?.texture||part?.normalMap||part?.uv||part?.surface==='windows'||part?.shape==='asset'||part?.finish&&part.finish!=='original');
 }
 
 function projectModelUv(geometry,part,metricScale,metricTransform){
@@ -482,6 +484,35 @@ function acquirePartTexture(source,material){
   }
   return entry.texture;
 }
+const partNormalCache=new Map();
+function acquirePartNormalMap(source,material,strength=1){
+  let entry=partNormalCache.get(source);
+  if(!entry){
+    const texture=new T.Texture();
+    texture.colorSpace=T.NoColorSpace;
+    texture.wrapS=texture.wrapT=T.RepeatWrapping;
+    texture.userData.sharedModelSurface=true;
+    entry={texture,ready:null};
+    entry.ready=new Promise(resolve=>{
+      new T.ImageLoader().load(source,image=>{
+        texture.image=image;
+        texture.needsUpdate=true;
+        resolve(entry);
+      },undefined,()=>resolve(entry));
+    });
+    if(partNormalCache.size>=64){
+      partNormalCache.delete(partNormalCache.keys().next().value);
+    }
+    partNormalCache.set(source,entry);
+  }
+  material.normalMap=entry.texture;
+  if(material.normalScale)material.normalScale.setScalar(strength);
+  if(!entry.texture.image){
+    const prev=material.userData.textureReady;
+    material.userData.textureReady=prev?Promise.all([prev,entry.ready]):entry.ready;
+  }
+  return entry.texture;
+}
 function createBasePartMaterial(part){
   const asset=part?.shape==='asset'?getBuiltinAsset(part.assetId):null;
   const finish=modelFinishes[part?.finish];
@@ -497,21 +528,28 @@ function createBasePartMaterial(part){
       material.map?.dispose();
       acquirePartTexture(part.texture,material);
     }
+    if(part.normalMap)acquirePartNormalMap(part.normalMap,material,part.normalStrength??1);
     if(part.uv&&material.map){material.map.wrapS=material.map.wrapT=T.RepeatWrapping;}
     if(part.color&&part.color!=='#ffffff')material.color?.multiply(new T.Color(part.color));
     material.needsUpdate=true;
     return material;
   }
   const {roughness,metalness}=finish??modelFinishes.original;
-  if(part?.surface==='windows'&&!part.texture)
-    return new T.MeshStandardMaterial({vertexColors:true,map:repeatedSurface('windows'),
+  if(part?.surface==='windows'&&!part.texture){
+    const mat=new T.MeshStandardMaterial({vertexColors:true,map:repeatedSurface('windows'),
       emissive:'#ffffff',emissiveMap:facadeLights(),emissiveIntensity:1.3,roughness,metalness});
+    if(part.normalMap)acquirePartNormalMap(part.normalMap,mat,part.normalStrength??1);
+    return mat;
+  }
   if(!part?.texture){
     const map=part?.surfaceMaterial&&part.surface==='plain'?null:part?.uv?repeatedSurface(part.surface):surfaceAtlas();
-    return new Material({vertexColors:true,map,roughness,metalness});
+    const mat=new Material({vertexColors:true,map,roughness,metalness});
+    if(part.normalMap)acquirePartNormalMap(part.normalMap,mat,part.normalStrength??1);
+    return mat;
   }
   const material=new Material({vertexColors:true,map:null,roughness,metalness});
   acquirePartTexture(part.texture,material);
+  if(part.normalMap)acquirePartNormalMap(part.normalMap,material,part.normalStrength??1);
   return material;
 }
 export function modelPartForTextureScale(part,mode){
