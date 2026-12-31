@@ -22,8 +22,8 @@ function nearBox(point,radius,box){
   const b=boundsFor(box);
   return !b||(point.x+radius>=b.minX&&point.x-radius<=b.maxX&&point.y+radius>=b.minY&&point.y-radius<=b.maxY&&point.z+radius>=b.minZ&&point.z-radius<=b.maxZ);
 }
-export function penetration(position,radius,box,normal) {
-  if(box.heightfield)return heightContact(position,radius,box,normal);
+export function penetration(position,radius,box,normal,allowUnderside=false) {
+  if(box.heightfield)return heightContact(position,radius,box,normal,allowUnderside);
   if(box.objectBody)return objectPenetration(position,radius,box.objectBody,normal);
   if(!nearBox(position,radius,box))return 0;
   qInv.copy(box.quaternion).invert();
@@ -328,10 +328,10 @@ export function distanceToObject(point,body){
   }
   return Math.sqrt(distance);
 }
-function vertexContact(body,box,outNormal,outPoint) {
+function vertexContact(body,box,outNormal,outPoint,allowUnderside=false) {
   const {mesh,shape}=body;
   if(shape.sphereRadius){
-    const amount=penetration(mesh.position,shape.sphereRadius,box,outNormal);
+    const amount=penetration(mesh.position,shape.sphereRadius,box,outNormal,allowUnderside);
     outPoint.copy(mesh.position).addScaledVector(outNormal,-shape.sphereRadius);
     return amount;
   }
@@ -354,7 +354,7 @@ function vertexContact(body,box,outNormal,outPoint) {
   let deepest=0, matches=0;
   for(const vertex of shape.vertices){
     probePoint.copy(vertex).applyQuaternion(mesh.quaternion).add(mesh.position);
-    const depth=penetration(probePoint,.007,box,supportAxis);
+    const depth=penetration(probePoint,.007,box,supportAxis,allowUnderside);
     if(depth<=0)continue;
     if(depth>deepest+.003 || !matches){
       deepest=depth;matches=1;
@@ -500,8 +500,8 @@ function singleFaceContact(body,box,outNormal){
   return Math.max(0,Math.min(positive,negative));
 }
 
-function shapeContact(body,box,outNormal,outPoint) {
-  if(body.shape.sphereRadius||box.heightfield||!box.shape)return vertexContact(body,box,outNormal,outPoint??contact);
+function shapeContact(body,box,outNormal,outPoint,allowUnderside=false) {
+  if(body.shape.sphereRadius||box.heightfield||!box.shape)return vertexContact(body,box,outNormal,outPoint??contact,allowUnderside);
   // A hull within two of the box slabs can only contact the third slab's faces.
   // Static colliders own a world pose. Some have no render mesh, and hinged
   // colliders may be offset from the mesh origin.
@@ -668,7 +668,8 @@ export function palmContact(from,to,rotation,boxes,out,hitNormal,shape=palmHull,
           }
         }
       }
-      const depth=object?sat(palmBody,object,candNormal):shapeContact(palmBody,box,candNormal);
+      const allowUnderside=Boolean(box.heightfield&&!(box.thickness>0)&&hasMotion&&sweepDir.y>0&&from.y<box.height(from.x,from.z));
+      const depth=object?sat(palmBody,object,candNormal):shapeContact(palmBody,box,candNormal,undefined,allowUnderside);
       if(depth<=0)continue;
       const unoccluded=object?true:!isContactFaceOccluded(center,candNormal,box,sweepCandidates);
       const notBackface=!hasMotion||candNormal.dot(sweepDir)<.35;
@@ -1090,7 +1091,7 @@ export function solveObjects(objects,boxes,dt,gravity,rebound,surfaceAt,onImpact
   }
 }
 
-function heightContact(p,radius,field,out) {
+function heightContact(p,radius,field,out,allowUnderside=false) {
   if(field.thickness>0)return volumeHeightContact(p,radius,field,out);
   if(p.x<field.xMin||p.x>field.xMax||p.z<field.zMin||p.z>field.zMax)return 0;
   const h=field.height(p.x,p.z);
@@ -1098,8 +1099,13 @@ function heightContact(p,radius,field,out) {
   // A palm can touch a steep face while sitting well above its height at the same X/Z.
   floorNormal(field,p.x,p.z,out);
   const distance=(p.y-h)*out.y;
-  if(distance<0)out.negate();
-  return Math.max(0,radius-Math.abs(distance));
+  if(allowUnderside){
+    if(distance<0)out.negate();
+    return Math.max(0,radius-Math.abs(distance));
+  }
+  // Single-sided heightfield (thickness === 0): always keep normal pointing upward
+  // so hands, feet, and dynamic props cannot be pulled beneath the floor.
+  return distance<radius?radius-distance:0;
 }
 
 function floorNormal(field,x,z,out){

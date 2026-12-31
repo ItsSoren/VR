@@ -2245,7 +2245,8 @@ function character(frame,space,pose,dt,inputDt=dt,strokeDt=dt){
     for(const field of activeBoxes){
       if(!field.heightfield||x<field.xMin||x>field.xMax||z<field.zMin||z>field.zMax)continue;
       const top=field.height(x,z),feet=rig.position.y;
-      if(feet>=top-.015&&feet+delta.y<top-.08)delta.y=top-.004-feet;
+      const thin=!(field.thickness>0);
+      if((thin||feet>=top-.015)&&feet+delta.y<top-(thin?0:.08))delta.y=thin?top-feet:top-.004-feet;
     }
   }
   rig.position.add(delta);
