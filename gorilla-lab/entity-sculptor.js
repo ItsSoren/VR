@@ -264,8 +264,10 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
             <label>Clip joué à « Lire » / en jeu <select data-ui="clip-sound"></select></label>
             <label>Volume <input data-ui="clip-sound-volume" type="range" min="0" max="1" step=".05" value=".85"></label>
             <div class="entity-actions">
-              <button type="button" data-ui="clip-sound-studio">🎙 Studio audio</button>
-              <button type="button" data-ui="clip-sound-test">▶ Tester le son</button>
+              <button type="button" data-ui="clip-sound-studio">🎙 Nouveau son</button>
+              <button type="button" data-ui="clip-sound-edit" title="Réouvrir ce son dans le Studio audio pour le modifier / effets / re-compresser" disabled>✎ Modifier</button>
+              <button type="button" data-ui="clip-sound-test">▶ Tester</button>
+              <button type="button" data-ui="clip-sound-delete" title="Supprimer ce son intégré de l’entité" disabled>⌫</button>
             </div>
           </fieldset>
           <label>Nom de la variante <input data-ui="variant-name" maxlength="40"></label>
@@ -836,18 +838,52 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     sel.replaceChildren(...items.map(([id,label])=>option(id,label)));
     sel.value=opts.sound??'';
     vol.value=String(opts.soundVolume??.85);
+    const isEmbedded=Boolean(embedded.some(a=>a.id===sel.value));
+    if($('clip-sound-edit'))$('clip-sound-edit').disabled=!isEmbedded;
+    if($('clip-sound-delete'))$('clip-sound-delete').disabled=!isEmbedded;
   }
   if($('clip-sound'))$('clip-sound').onchange=()=>{
     const slot=clipIndex(),val=$('clip-sound').value;
     if(!val){if(data.clipOptions?.[slot]){delete data.clipOptions[slot].sound;delete data.clipOptions[slot].soundVolume;}}
     else{const o=((data.clipOptions??={})[slot]??={});o.sound=val;o.soundVolume=Number($('clip-sound-volume').value);}
-    edit();
+    syncClipSoundUI();edit();
   };
   if($('clip-sound-volume'))$('clip-sound-volume').oninput=()=>{
     const slot=clipIndex();
     if(data.clipOptions?.[slot]?.sound){data.clipOptions[slot].soundVolume=Number($('clip-sound-volume').value);edit();}
   };
   if($('clip-sound-test'))$('clip-sound-test').onclick=()=>void playClipSound(clipIndex());
+  if($('clip-sound-edit'))$('clip-sound-edit').onclick=()=>{
+    const clipId=$('clip-sound')?.value;
+    const existing=(data.embeddedSounds??[]).find(a=>a.id===clipId);
+    if(!existing){status('Sélectionne d’abord un son créé avec le Studio audio (🎙).');return;}
+    stopClipSound();
+    openAudioStudio({
+      initialName:existing.name,
+      initialDataUrl:existing.data,
+      onSave:({name,dataUrl})=>{
+        const updated={id:existing.id,name,data:dataUrl};
+        const next=normalizeSoundAssets((data.embeddedSounds??[]).map(a=>a.id===existing.id?updated:a)).slice(0,6);
+        if(!next.some(a=>a.id===existing.id)){status('Son refusé (taille > 450 ko).');return;}
+        data.embeddedSounds=next;
+        syncClipSoundUI();edit();
+        status(`Son « ${name} » mis à jour !`);
+      },
+    });
+  };
+  if($('clip-sound-delete'))$('clip-sound-delete').onclick=()=>{
+    const clipId=$('clip-sound')?.value;
+    const existing=(data.embeddedSounds??[]).find(a=>a.id===clipId);
+    if(!existing)return;
+    stopClipSound();
+    const rest=(data.embeddedSounds??[]).filter(a=>a.id!==clipId);
+    if(rest.length)data.embeddedSounds=rest;else delete data.embeddedSounds;
+    for(const opt of Object.values(data.clipOptions??{})){
+      if(opt?.sound===clipId){delete opt.sound;delete opt.soundVolume;}
+    }
+    syncClipSoundUI();edit();
+    status(`Son « ${existing.name} » supprimé de l’entité.`);
+  };
   if($('clip-sound-studio'))$('clip-sound-studio').onclick=()=>{
     openAudioStudio({onSave:({name,dataUrl})=>{
       const asset={id:`audio-${crypto.randomUUID()}`,name,data:dataUrl};
