@@ -853,9 +853,12 @@
               <label>Densité après échelle UV <output id="terrain-texture-effective">–</output></label>
               <div id="terrain-regolith-fields" class="wide fields" hidden>
                 <label>Échelle 2e couche<input id="regolith-scale2" type="number" min=".05" max="2" step=".02" value=".39"></label>
+                <label>Échelle 3e couche<input id="regolith-scale3" type="number" min=".02" max="1" step=".02" value=".14"></label>
                 <label>Mélange (0–1)<input id="regolith-blend" type="number" min="0" max="1" step=".05" value=".26"></label>
                 <label>Contraste zones<input id="regolith-contrast" type="number" min="0" max="1" step=".05" value=".43"></label>
                 <label>Fréquence zones<input id="regolith-veinScale" type="number" min=".01" max=".5" step=".01" value=".073"></label>
+                <label>Bruit de teinte<input id="regolith-tintNoise" type="number" min="0" max="1" step=".05" value=".28"></label>
+                <label class="wide">Couleur variation<input id="regolith-tintColor" type="color" value="#8f8048"></label>
               </div>
             </div>
             <label id="texture-scale-label">Échelle de la texture<input id="p-uvScale" type="number" min=".05" max="100" step=".05" title="1 = densité standard ; 2 = motifs deux fois plus grands"></label>
