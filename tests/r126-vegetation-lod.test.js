@@ -36,5 +36,17 @@ test('viewDistance=0 automatically follows fogFar + 1m and applies progressive c
   assert.ok(thinned > 0, 'mid/far visible chunks should use reduced LOD count');
   assert.ok(full > 0, 'near chunks should keep full density');
 
+  // R127: VR mode caps auto grass distance at 28m and scales density with lodScale.
+  updateVegetationVisibility(group, new T.Vector3(-55, 2, -55), null, 60, null, 1, false);
+  const farFogGrass = group.children.filter(c => c.visible).length;
+  updateVegetationVisibility(group, new T.Vector3(-55, 2, -55), null, 60, null, 1, true);
+  const vrGrassVisible = group.children.filter(c => c.visible).length;
+  assert.ok(vrGrassVisible < farFogGrass, 'inVR should cap auto grass cutoff to 28m even with 60m fog');
+
+  const vrBaseTotal = group.children.reduce((sum, c) => sum + (c.visible ? c.count : 0), 0);
+  updateVegetationVisibility(group, new T.Vector3(-55, 2, -55), null, 60, null, 0.5, true);
+  const vrScaledTotal = group.children.reduce((sum, c) => sum + (c.visible ? c.count : 0), 0);
+  assert.ok(vrScaledTotal < vrBaseTotal, 'lodScale < 1 should reduce visible instance count further');
+
   disposeVegetation(group);
 });

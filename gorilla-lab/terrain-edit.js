@@ -799,7 +799,7 @@ export function resolveVegetationChunks(rule, count) {
 }
 
 const _cullLocal = new T.Vector3();
-export function updateVegetationVisibility(group, cameraWorldPos, terrainObject, fogFar = 0, stats = null) {
+export function updateVegetationVisibility(group, cameraWorldPos, terrainObject, fogFar = 0, stats = null, lodScale = 1, inVR = false) {
   if (!group || !cameraWorldPos) return;
   const target = terrainObject ?? group.parent;
   if (target) {
@@ -809,6 +809,7 @@ export function updateVegetationVisibility(group, cameraWorldPos, terrainObject,
     _cullLocal.copy(cameraWorldPos);
   }
   const hasFogLimit = Number.isFinite(fogFar) && fogFar > 0;
+  const densityMult = Number.isFinite(lodScale) ? Math.max(0.25, Math.min(1, lodScale)) : 1;
   for (const child of group.children) {
     const fullCount = child.userData.fullCount ?? child.count;
     if (stats) {
@@ -816,8 +817,13 @@ export function updateVegetationVisibility(group, cameraWorldPos, terrainObject,
       stats.instancesTotal += fullCount;
     }
     const ruleDist = child.userData.viewDistance ?? 0;
-    const maxDist = ruleDist > 0 ? ruleDist : (hasFogLimit ? fogFar + 1 : 0);
-    if (maxDist <= 0) {
+    let maxDist = ruleDist > 0 ? ruleDist : (hasFogLimit ? fogFar + 1 : 0);
+    // In VR, tiny grass blades past 28m vanish into sub-pixel shimmer while wasting Adreno fillrate;
+    // the 3-layer regolith ground texture carries distant grass cleanly.
+    if (inVR && child.name === 'grass' && ruleDist <= 0) {
+      maxDist = maxDist > 0 ? Math.min(maxDist, 28) : 28;
+    }
+    if (maxDist <= 0 && densityMult >= 1) {
       if (!child.visible) child.visible = true;
       if (child.count !== fullCount) child.count = fullCount;
       if (stats) {
@@ -826,18 +832,21 @@ export function updateVegetationVisibility(group, cameraWorldPos, terrainObject,
       }
       continue;
     }
-    const center = child.userData.chunkCenter;
-    const radius = child.userData.chunkRadius ?? 0;
-    const dx = _cullLocal.x - center.x;
-    const dz = _cullLocal.z - center.z;
-    const dist = Math.max(0, Math.hypot(dx, dz) - radius);
-    if (dist > maxDist) {
-      if (child.visible) child.visible = false;
-      continue;
+    let ratio = densityMult;
+    if (maxDist > 0) {
+      const center = child.userData.chunkCenter;
+      const radius = child.userData.chunkRadius ?? 0;
+      const dx = _cullLocal.x - center.x;
+      const dz = _cullLocal.z - center.z;
+      const dist = Math.max(0, Math.hypot(dx, dz) - radius);
+      if (dist > maxDist) {
+        if (child.visible) child.visible = false;
+        continue;
+      }
+      // Uniform density LOD: 100% near -> 40% mid -> 12% far (scaled further by VR adaptive lodScale).
+      ratio *= dist <= maxDist * 0.36 ? 1 : dist <= maxDist * 0.68 ? 0.40 : 0.12;
     }
     if (!child.visible) child.visible = true;
-    // Uniform density LOD: 100% near -> 45% mid -> 15% far (zero allocation, keeps colliders active).
-    const ratio = dist <= maxDist * 0.40 ? 1 : dist <= maxDist * 0.72 ? 0.45 : 0.15;
     const minCount = child.userData.collisionCount ?? 0;
     const nextCount = ratio >= 1 ? fullCount : Math.max(minCount, Math.max(1, Math.round(fullCount * ratio)));
     if (child.count !== nextCount) child.count = nextCount;

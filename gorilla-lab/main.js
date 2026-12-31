@@ -2356,9 +2356,12 @@ function updateAdvancedDebugHud(time,inVR){
   const mode=inVR?'VR '+(renderer.xr.getSession()?.frameRate??refreshRate)+'Hz':'PC';
   const cpuMs=physicsCpuMs+renderSubmissionCpuMs+mirrorCpuMs;
   const estCpuFps=Math.min(999,Math.round(1000/Math.max(1,cpuMs)));
-  // Indicative Quest 3 estimate (XR2 Gen 2 stereo CPU + instanced draw-call/vertex cost; real headset test is authoritative).
+  // Indicative Quest 3 estimate: includes XR resolution scale, foveation savings, stereo CPU, calls & triangles.
+  const xrRes=settings.auto?autoQuality.resolution:settings.resolution;
+  const xrFov=settings.auto?autoQuality.foveation:0;
+  const resFactor=Math.pow((.45+xrRes*.055)/.78,1.55)*Math.max(.68,1-xrFov*.032);
   const q3CpuMs=cpuMs*2.0+1.2;
-  const q3GpuMs=1.8+r.calls*.04+(r.triangles/1000)*.016;
+  const q3GpuMs=(1.6+r.calls*.038+(r.triangles/1000)*.015)*resFactor;
   const q3Ms=Math.max(q3CpuMs,q3GpuMs);
   const estQ3Fps=Math.min(120,Math.max(5,Math.round(1000/Math.max(1,q3Ms))));
   const q3Tag=estQ3Fps>=80?'OK':estQ3Fps>=65?'LIM':'LOURD';
@@ -2862,7 +2865,8 @@ function runGameFrame(time,frame){
   animateProps(time*.001);
   setModelEffectTime(time*.001);
   maps.updateFlights(time*.001,simDt,Boolean(spectator.role));
-  maps.updateVegetation?.(worldHead,scene.fog?.far??0);
+  const vegLodScale=inVR&&settings.auto?Math.min(1,Math.max(.35,autoQuality.detail*.12)):1;
+  maps.updateVegetation?.(worldHead,scene.fog?.far??0,vegLodScale,inVR);
   const support=walkingSupport.surface;
   if(grounded&&support?.travel&&walkingSupport.normal.y>.62&&settings.collisions&&!riddenVehicle&&
     spectator.role!=='pc'&&arena.boxes.includes(support))carry(support,rig,previousHead,locomotion.hands);
