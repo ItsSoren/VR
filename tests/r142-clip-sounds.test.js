@@ -32,7 +32,7 @@ test('clipOptions.sound, soundVolume, and embeddedSounds persist cleanly in norm
   assert.equal(sculpt.clipOptions[2], undefined);
 });
 
-test('larry-audio plays per-state clipOptions.sound on animation state change', () => {
+test('larry-audio maps entityState.chase (1) to sculptStates Poursuite (2) and triggers sound', () => {
   const played = [];
   const engine = createLarryAudio({ playSurface: profile => played.push([profile.clip, profile.volume]) });
   const def = {
@@ -40,7 +40,7 @@ test('larry-audio plays per-state clipOptions.sound on animation state change', 
     look: 'sentinelle',
     sculpt: {
       clipOptions: {
-        1: { sound: 'audio-roar-1', soundVolume: 0.7 },
+        2: { duration: 0.5, sound: 'audio-roar-1', soundVolume: 0.7 },
       },
     },
   };
@@ -54,7 +54,7 @@ test('R143 multi-track soundTracks persist and trigger multiple sounds on the sa
     vertices: new Array(2562 * 3).fill(0),
     clips: [[], [], [], []],
     clipOptions: {
-      1: {
+      2: {
         soundTracks: [
           { clip: 'audio-breath-1', volume: 0.5, mode: 'loop', delay: 0 },
           { clip: 'audio-step-1', volume: 0.9, mode: 'animation', delay: 0.25 },
@@ -63,12 +63,13 @@ test('R143 multi-track soundTracks persist and trigger multiple sounds on the sa
       },
     },
   });
-  assert.equal(sculpt.clipOptions[1].soundTracks.length, 2);
-  assert.equal(sculpt.clipOptions[1].soundTracks[0].mode, 'loop');
-  assert.equal(sculpt.clipOptions[1].soundTracks[1].delay, 0.25);
+  assert.equal(sculpt.clipOptions[2].soundTracks.length, 2);
+  assert.equal(sculpt.clipOptions[2].soundTracks[0].mode, 'loop');
+  assert.equal(sculpt.clipOptions[2].soundTracks[1].delay, 0.25);
 
   const played = [];
   const engine = createLarryAudio({ playSurface: profile => played.push(profile.clip) });
+  // pose.state = 1 (chase) maps to sculpt clip index 2 (Poursuite)!
   engine.update([{ id: 2, x: 0, z: 0, state: 1 }], [{ id: 2, look: 'sentinelle', sculpt }], 0);
   assert.deepEqual(played, ['audio-breath-1']);
   engine.update([{ id: 2, x: 0, z: 0, state: 1 }], [{ id: 2, look: 'sentinelle', sculpt }], 300);

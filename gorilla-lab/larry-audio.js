@@ -34,6 +34,15 @@ export function createLarryAudio(audio){
     ...def?.sculpt?.audioSlots,
     ...def?.audioSlots,
   });
+  // Map entityState (0=patrol, 1=chase, 2=search, 3=caught) -> sculptStates clip index
+  // (0=Repos, 1=Patrouille, 2=Poursuite, 3=Contact, 12=Recherche, 14=Alerte sonore).
+  const sculptSlotForPose=(pose,isMoving)=>{
+    if(Number.isInteger(pose.slot))return pose.slot;
+    if(pose.state===3)return 3;
+    if(pose.state===1)return 2;
+    if(pose.state===2)return 12;
+    return isMoving?1:0;
+  };
   return {
     reset(){voices.clear();},
     scream(position,volume,definition){
@@ -53,19 +62,22 @@ export function createLarryAudio(audio){
         if(!def)continue;
         const slots=slotsFor(def);
         const isLarry=def.look==='larry';
-        const clipOpt=def.sculpt?.clipOptions?.[pose.state];
-        const tracks=Array.isArray(clipOpt?.soundTracks)&&clipOpt.soundTracks.length
-          ?clipOpt.soundTracks
-          :(clipOpt?.sound?[{clip:clipOpt.sound,volume:clipOpt.soundVolume??.85,mode:'animation',delay:0}]:[]);
-        if(!isLarry&&!slots.idle&&!slots.alert&&!slots.step&&!tracks.length)continue;
         let state=voices.get(pose.id);
         if(!state){
-          state={x:pose.x,z:pose.z,travel:0,nextBreath:time+900,state:-1,nextLoop:0,nextAnim:0,animDuration:1200,firedOnce:false,pending:[]};
+          state={x:pose.x,z:pose.z,travel:0,nextBreath:time+900,state:-1,clipSlot:-1,nextLoop:0,nextAnim:0,animDuration:1200,firedOnce:false,pending:[]};
           voices.set(pose.id,state);
         }
         const moved=Math.hypot(pose.x-state.x,pose.z-state.z);
         state.x=pose.x;state.z=pose.z;
         if(moved<1)state.travel+=moved;
+        const clipSlot=sculptSlotForPose(pose,moved>0.002);
+        const clipOpt=def.sculpt?.clipOptions?.[clipSlot]??(pose.state===1?def.sculpt?.clipOptions?.[2]:undefined);
+        const tracks=Array.isArray(clipOpt?.soundTracks)&&clipOpt.soundTracks.length
+          ?clipOpt.soundTracks
+          :(clipOpt?.sound?[{clip:clipOpt.sound,volume:clipOpt.soundVolume??.85,mode:'animation',delay:0}]:[]);
+        if(!isLarry&&!slots.idle&&!slots.alert&&!slots.step&&!tracks.length){
+          state.state=pose.state;state.clipSlot=clipSlot;continue;
+        }
         const trackProfile=t=>({
           ...profile(t.clip,t.volume??.85,28),
           rate:t.rate??1,
@@ -89,7 +101,7 @@ export function createLarryAudio(audio){
           else state.pending.push({at:baseTime+delayMs,track});
         };
         const animDurationMs=Math.max(250,((clipOpt?.duration??0)>0?clipOpt.duration:1.2)*1000);
-        if(pose.state!==state.state){
+        if(pose.state!==state.state||clipSlot!==state.clipSlot){
           state.pending=[];
           state.firedOnce=false;
           state.animDuration=animDurationMs;
@@ -118,6 +130,7 @@ export function createLarryAudio(audio){
           }
         }
         state.state=pose.state;
+        state.clipSlot=clipSlot;
         if(pose.state===3)continue;
         const spacing=pose.state===1?.78:1.15;
         if(state.travel>=spacing){
