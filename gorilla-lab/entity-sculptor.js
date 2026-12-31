@@ -2309,9 +2309,9 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     return {direct:direct.filter(([id,w])=>w>=(mirrored.get(id)??0)),
       other:other.filter(([id,w])=>w>(strongest.get(id)??0))};
   }
-  function apply(center,weights,tool,delta,power,original=buffer().array.slice(),protect=false,radius=0){
+  function apply(center,weights,tool,delta,power,original=buffer().array.slice(),protect=false,radius=0,tangent=null){
     const pos=buffer().array,normals=mesh.geometry.attributes.normal.array;
-    const opts={maxExtent:3,snapSeam:true,radius};
+    const opts={maxExtent:3,snapSeam:true,radius,...(tangent?{tangent}:{})};
     shapeSculpt(pos,original,normals,adjacency,weights.direct,center,tool,delta,power,false,opts);
     shapeSculpt(pos,original,normals,adjacency,weights.other,reflected(center),tool,delta,power,true,opts);
     if(!protect)return 0;
@@ -2322,7 +2322,9 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
       {origin:camera.position,mirrored:reflected(camera.position),splitAt:weights.direct.length});
   }
   function remember(prior=snapshot()){
-    undo.push(prior);if(undo.length>16)undo.shift();redo.length=0;
+    undo.push(prior);
+    while(undo.length>40)undo.shift();
+    redo.length=0;
     historyPush('snapshot');
   }
   $('simplify-all').onclick=()=>{
@@ -2402,7 +2404,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
       status(message);
     }
   }
-  function stamp(found,event,power){
+  function stamp(found,event,power,tangent=null){
     const {point}=found,rad=radiusAt(point);
     if(topologyBrush(stroke.tool)){topologyStamp(found,rad);return;}
     const tool=event.shiftKey?'smooth':stroke.tool;
@@ -2416,7 +2418,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     const intensity=Number($('strength').value);
     const sign=(tool==='carve'?-1:1)*(event.ctrlKey||event.metaKey?-1:1);
     const strength=tool==='smooth'?.55:tool==='pinch'?.16:sign*rad*.19;
-    const stopped=apply(found.point,weights,tool,axis,power*intensity*strength,undefined,protect,rad);
+    const stopped=apply(found.point,weights,tool,axis,power*intensity*strength,undefined,protect,rad,tangent);
     const dirtyIds=[];
     for(let i=0;i<weights.direct.length;i++)dirtyIds.push(weights.direct[i][0]);
     for(let i=0;i<weights.other.length;i++)dirtyIds.push(weights.other[i][0]);
@@ -2515,8 +2517,9 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
         const beforeIdxCount=mesh.geometry.index?.count??0;
         const protect=inward(tool,event)&&$('protect-shell').checked;
         let topologyChanged=false;
+        const beforeTopology=snapshot();
         if(addDetail(center,radius,mirror,4,protect?found.face.normal:undefined)){
-          remember(snapshot());
+          remember(beforeTopology);
           topologyChanged=true;
           found=sculptHit(tool,event)??found;edit();
         }
@@ -2532,6 +2535,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
           original:tool==='grab'?buffer().array.slice():null,
           beforePos:topologyChanged?null:beforePos,
           beforeVertCount,beforeIdxCount,topologyChanged,
+          lastPoint:found.point.clone(),tangent:null,
           projected:found.point.clone(),x:event.clientX,y:event.clientY,detailAt:found.point.clone()};
         if(tool!=='snakeHook'&&tool!=='hook'&&tool!=='grab')stamp(found,event,1);
       }
@@ -2622,14 +2626,35 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
       }
       changed();return;
     }
-    const distance=Math.hypot(event.clientX-stroke.x,event.clientY-stroke.y);
-    const spacing=Math.max(2,Number($('radius').value)*.17);
-    if(distance<spacing)return;
-    const steps=Math.min(topologyBrush(stroke.tool)?3:12,Math.floor(distance/spacing));
-    for(let i=1;i<=steps;i++){
-      setRay(T.MathUtils.lerp(stroke.x,event.clientX,i/steps),T.MathUtils.lerp(stroke.y,event.clientY,i/steps));
-      const found=sculptHit(stroke.tool,event);
-      if(found)stamp(found,event,.75);
+    if(topologyBrush(stroke.tool)){
+      const distance=Math.hypot(event.clientX-stroke.x,event.clientY-stroke.y);
+      const stepPx=Math.max(2,Number($('radius').value)*.17);
+      if(distance<stepPx)return;
+      const steps=Math.min(3,Math.floor(distance/stepPx));
+      for(let i=1;i<=steps;i++){
+        setRay(T.MathUtils.lerp(stroke.x,event.clientX,i/steps),T.MathUtils.lerp(stroke.y,event.clientY,i/steps));
+        const found=sculptHit(stroke.tool,event);
+        if(found)stamp(found,event,.75);
+      }
+      stroke.x=event.clientX;stroke.y=event.clientY;
+      return;
+    }
+    const currentHit=sculptHit(stroke.tool,event);
+    if(!currentHit)return;
+    const samples=strokeSampler.sample(currentHit.point);
+    if(!samples.length)return;
+    const capped=samples.length>12?samples.slice(-12):samples;
+    for(const samplePt of capped){
+      if(stroke.lastPoint){
+        delta.subVectors(samplePt,stroke.lastPoint);
+        if(delta.lengthSq()>1e-8){
+          stroke.tangent=(stroke.tangent??new T.Vector3()).copy(delta).normalize();
+        }
+        stroke.lastPoint.copy(samplePt);
+      }else{
+        stroke.lastPoint=samplePt.clone();
+      }
+      stamp({point:samplePt,face:currentHit.face},event,.75,stroke.tangent);
     }
     stroke.x=event.clientX;stroke.y=event.clientY;
   });
@@ -2800,7 +2825,10 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   if(['motion','animation'].includes(params.get('mode'))){$('mode').value=params.get('mode');updateMode();}
   if(editingMapEntity){
     void readLocalMap(entityEditKey).then(raw=>{
-      if(!raw)return;
+      if(!raw){
+        status('Aucune entité de carte en attente d’édition.');
+        return;
+      }
       try{
         const staged=JSON.parse(raw);
         const sculpt=normalizeSculpt(staged?.sculpt);

@@ -16,6 +16,7 @@ import { reactionInZone } from '../gorilla-lab/sculpt-reactions.js';
 import { createEntityVisuals } from '../gorilla-lab/creature-visuals.js';
 import { createEntitySimulation } from '../gorilla-lab/creature-runtime.js';
 import { entityEditKey, safeUuid } from '../gorilla-lab/editor-entities.js';
+import { createStrokeSampler } from '../gorilla-lab/sculpt-brush.js';
 
 function makeSphereSculpt(radiusMm = 500) {
   const count = sculptVertexCounts.sphere;
@@ -243,4 +244,21 @@ test('entity-sculptor wires R151 sub-tabs, view settings popover, R152/R153 engi
   assert.match(sculptorSrc, /apply-map/);
   assert.match(sculptorSrc, /scaleSculpt/);
   assert.match(sculptorSrc, /entityEditKey/);
+  // R151 review fixes: lazy-mouse sampler actually consumed in pointermove,
+  // tangent passed to shapeSculpt for clayStrips, and beforeTopology captured before addDetail.
+  assert.match(sculptorSrc, /strokeSampler\.sample\(/);
+  assert.match(sculptorSrc, /\.\.\.\(tangent\?\{tangent\}:\{\}\)/);
+  assert.match(sculptorSrc, /const beforeTopology=snapshot\(\);/);
+});
+
+test('createStrokeSampler enforces lazy-mouse deadzone and world-space spacing', () => {
+  const sampler = createStrokeSampler({ spacing: 0.05, lazyRadius: 0.1 });
+  sampler.reset(new T.Vector3(0, 0, 0));
+  // Inside deadzone (0.08 < 0.1): no stamps emitted
+  assert.deepEqual(sampler.sample(new T.Vector3(0.08, 0, 0)), []);
+  // Pull past deadzone to 0.22: anchor moves to 0.12 -> emits stamps at 0.05 and 0.10
+  const emitted = sampler.sample(new T.Vector3(0.22, 0, 0));
+  assert.equal(emitted.length, 2);
+  assert.ok(Math.abs(emitted[0].x - 0.05) < 1e-6);
+  assert.ok(Math.abs(emitted[1].x - 0.10) < 1e-6);
 });
