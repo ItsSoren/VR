@@ -78,9 +78,25 @@ test('R145 mining assets batch into <= 2 draw calls with distinct visual materia
     assert.ok(shape.edges.length<=12,`${model.assetId} hull edges too high: ${shape.edges.length}`);
     assert.ok(shape.faces.length<=20,`${model.assetId} hull faces too high: ${shape.faces.length}`);
     assert.ok(shape.normals.length<=12,`${model.assetId} hull normals too high: ${shape.normals.length}`);
+    if(model.assetId.startsWith('ore-')||model.assetId.startsWith('vein-')){
+      const uv=geo.attributes.uv;
+      for(let i=0;i<uv.count;i++){
+        const u=uv.getX(i),v=uv.getY(i);
+        assert.ok(u>=0&&u<=1&&v>=0&&v<=1,`${model.assetId} UV out of [0,1] atlas range: (${u},${v})`);
+      }
+    }
     geo.dispose();
     mats.forEach(m=>m.dispose());
   }
+
+  // Non-uniformly scaled sphere hitboxes must not fall back to an oversized max-axis sphere.
+  const ellipsoid={
+    id:'custom-model-ellipsoid',name:'Ellipsoid',kind:'prop',inGame:true,
+    hitbox:{mode:'auto',shape:'sphere',precision:12},
+    parts:[{name:'Disc',shape:'sphere',position:[0,0,0],scale:[1,.2,1],rotation:[0,0,0],color:'#ffffff',surface:'plain'}],
+  };
+  const [ellipsoidSpec]=createModelPropDefinitions({models:[ellipsoid]});
+  assert.equal(ellipsoidSpec.sphere??0,0);
 
   // Spherical built-ins expose true sphereRadius (0 edges) instead of polyhedral hulls.
   const sphereModels=createBuiltinModelTemplates()
@@ -169,13 +185,18 @@ test('R145 fast thin pickaxe scopes high substeps to its own cluster instead of 
   }
   const pickaxe=makeBody(byId.get('spawn-pickaxe'),
     new T.Vector3(8,.6,0),new T.Vector3(0,-15,0),new T.Vector3(10,0,0));
-  bodies.push(pickaxe);
+  const slow=makeBody(byId.get('ore-copper'),new T.Vector3(-12,.08,0),new T.Vector3(0,-.5,0));
+  const slowSolo=makeBody(byId.get('ore-copper'),new T.Vector3(-12,.08,0),new T.Vector3(0,-.5,0));
+  bodies.push(pickaxe,slow);
 
   const t0=performance.now();
   solveObjects(bodies,[floor],1/72,9.81,.35);
   const elapsed=performance.now()-t0;
-  assert.ok(objectPhysicsStats.substeps>3,'fast thin pickaxe should still take high substeps itself');
+  const pickStats={...objectPhysicsStats};
+  solveObjects([slowSolo],[floor],1/72,9.81,.35);
+  assert.ok(pickStats.substeps>3,'fast thin pickaxe should still take high substeps itself');
   assert.ok(pickaxe.mesh.position.y>0,'fast thin pickaxe must not tunnel through floor');
+  assert.equal(slow.mesh.position.distanceTo(slowSolo.mesh.position),0,'unrelated slow body must not inherit fast cluster substeps');
   assert.ok(elapsed<15,`cluster-scoped substepping should be fast, took ${elapsed.toFixed(2)} ms`);
 });
 

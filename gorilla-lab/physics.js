@@ -291,9 +291,10 @@ export function colliderFor(geometry,sphereRadius=0) {
     for(const direction of list)if(direction.lengthSq()>.5&&!result.some(n=>Math.abs(n.dot(direction))>.9999))result.push(direction);
     return result;
   };
+  const fmt=n=>(Math.abs(n)<5e-5?'0.0000':n.toFixed(4));
   const edgeNormals=new Map();
   const edgeKey=(p,q)=>{
-    const a=p.toArray().map(n=>n.toFixed(4)).join(','),b=q.toArray().map(n=>n.toFixed(4)).join(',');
+    const a=p.toArray().map(fmt).join(','),b=q.toArray().map(fmt).join(',');
     return a<b?a+'|'+b:b+'|'+a;
   };
   for(const f of faces){
@@ -668,7 +669,8 @@ export function palmContact(from,to,rotation,boxes,out,hitNormal,shape=palmHull,
           }
         }
       }
-      const allowUnderside=Boolean(box.heightfield&&!(box.thickness>0)&&hasMotion&&sweepDir.y>0&&from.y<box.height(from.x,from.z));
+      const allowUnderside=Boolean(box.heightfield&&!(box.thickness>0)&&hasMotion&&sweepDir.y>0
+        &&from.y<box.height(T.MathUtils.clamp(from.x,box.xMin,box.xMax),T.MathUtils.clamp(from.z,box.zMin,box.zMax)));
       const depth=object?sat(palmBody,object,candNormal):shapeContact(palmBody,box,candNormal,undefined,allowUnderside);
       if(depth<=0)continue;
       const unoccluded=object?true:!isContactFaceOccluded(center,candNormal,box,sweepCandidates);
@@ -1111,8 +1113,10 @@ function heightContact(p,radius,field,out,allowUnderside=false) {
 function floorNormal(field,x,z,out){
   if(field.normalAt){field.normalAt(x,z,out);return out;}
   const eps=.045;
-  const dx=(field.height(x+eps,z)-field.height(x-eps,z))/(2*eps);
-  const dz=(field.height(x,z+eps)-field.height(x,z-eps))/(2*eps);
+  const x0=T.MathUtils.clamp(x-eps,field.xMin,field.xMax),x1=T.MathUtils.clamp(x+eps,field.xMin,field.xMax);
+  const z0=T.MathUtils.clamp(z-eps,field.zMin,field.zMax),z1=T.MathUtils.clamp(z+eps,field.zMin,field.zMax);
+  const dx=x1>x0?(field.height(x1,z)-field.height(x0,z))/(x1-x0):0;
+  const dz=z1>z0?(field.height(x,z1)-field.height(x,z0))/(z1-z0):0;
   return out.set(-dx,1,-dz).normalize();
 }
 

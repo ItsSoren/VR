@@ -140,3 +140,28 @@ test('R146 dynamic object dropped onto 256x256 single-sided terrain settles on t
   assert.ok(body.mesh.position.y>=field.height(body.mesh.position.x,body.mesh.position.z)-.02,
     `dynamic object fell beneath terrain: y=${body.mesh.position.y}`);
 });
+
+test('R146 palmContact clamps height queries inside thin heightfield bounds and keeps stationary/horizontal palms upward',()=>{
+  const {field}=make256Terrain(0);
+  const rot=new T.Quaternion(),out=new T.Vector3(),hitNormal=new T.Vector3();
+  for(const [x,z] of [[0,0],[24.5,-17.2],[-63.8,44.1]]){
+    const h=field.height(x,z);
+    // Stationary or horizontal palm sitting slightly beneath surface always resolves upward.
+    const hit=palmContact(new T.Vector3(x,h-.05,z),new T.Vector3(x+.08,h-.05,z),rot,[field],out,hitNormal);
+    assert.equal(hit,field,`horizontal under-surface palm missed at (${x},${z})`);
+    assert.ok(hitNormal.y>.25,`horizontal under-surface normal flipped downward: ${hitNormal.toArray()}`);
+    assert.ok(out.y>field.height(out.x,out.z),`horizontal under-surface resolved beneath terrain: y=${out.y}`);
+  }
+  const guarded={
+    heightfield:true,thickness:0,xMin:-2,xMax:2,zMin:-2,zMax:2,
+    height(x,z){
+      if(x<-2||x>2||z<-2||z>2)throw new RangeError(`out-of-bounds height query (${x},${z})`);
+      return 0;
+    },
+  };
+  assert.equal(
+    palmContact(new T.Vector3(2.05,-.24,0),new T.Vector3(1.95,.24,0),rot,[guarded],out,hitNormal),
+    guarded,
+  );
+  assert.ok(hitNormal.y<-.99);
+});

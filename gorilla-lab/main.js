@@ -913,7 +913,8 @@ function spawnPlacedModels(){
       const geo=createModelUnitGeometry(piece.model,dimensions,piece.modelTextureScale);
       geo.scale(piece.w,piece.h,piece.d);
       const collisionGeo=modelCollisionGeometry(piece.model,dimensions);
-      const sphere=piece.model.hitbox?.mode==='auto'&&piece.model.hitbox?.shape==='sphere'?Math.max(piece.w,piece.h,piece.d)/2:0;
+      const maxAxis=Math.max(piece.w,piece.h,piece.d),minAxis=Math.min(piece.w,piece.h,piece.d);
+      const sphere=piece.model.hitbox?.mode==='auto'&&piece.model.hitbox?.shape==='sphere'&&maxAxis>0&&maxAxis-minAxis<=maxAxis*.05?maxAxis/2:0;
       const shape=colliderFor(collisionGeo,sphere);
       let lowShape=shape;
       if(!sphere&&shape.edges.length>6){

@@ -441,8 +441,12 @@ export function createModelPartGeometry(part,metricScale=new T.Vector3(...(part.
       colors[index*3+1]=sourceColors.getY(index)*tint.g;
       colors[index*3+2]=sourceColors.getZ(index)*tint.b;
     }else tint.toArray(colors,index*3);
-    if(remapAtlas)uv.setXY(index, (column + .05 + uv.getX(index) * .90) / atlasColumns,
-      (row + .05 + uv.getY(index) * .90) / atlasRows);
+    if(remapAtlas){
+      const u=bakeAsset&&part.shape==='asset'?T.MathUtils.clamp(uv.getX(index),0,1):uv.getX(index);
+      const v=bakeAsset&&part.shape==='asset'?T.MathUtils.clamp(uv.getY(index),0,1):uv.getY(index);
+      uv.setXY(index, (column + .05 + u * .90) / atlasColumns,
+        (row + .05 + v * .90) / atlasRows);
+    }
   }
   geometry.setAttribute('color', new T.BufferAttribute(colors, 3));
   return geometry;
@@ -565,7 +569,7 @@ function canBatchPart(part){
   if(part.shape==='asset'){
     const asset=getBuiltinAsset(part.assetId);
     const mat=asset?.material;
-    if(!mat||Array.isArray(mat)||mat.map||mat.normalMap||mat.emissiveMap||mat.transparent||mat.alphaTest>0||mat.emissive?.getHex()>0)return false;
+    if(!mat||Array.isArray(mat)||mat.side!==T.FrontSide||mat.map||mat.normalMap||mat.emissiveMap||mat.transparent||mat.alphaTest>0||mat.emissive?.getHex()>0)return false;
   }
   return true;
 }
@@ -850,7 +854,8 @@ export function createModelPropDefinitions(pack) {
   return pack.models.filter(model => model.kind!=='avatar'&&model.inGame&&model.parts.length).map(model => {
     const geo = centeredGeometry(model.parts);
     const size = geo.boundingBox.getSize(new T.Vector3());
-    const sphere = model.hitbox?.mode==='auto'&&model.hitbox?.shape==='sphere'?Math.max(size.x,size.y,size.z)/2:0;
+    const maxAxis=Math.max(size.x,size.y,size.z),minAxis=Math.min(size.x,size.y,size.z);
+    const sphere = model.hitbox?.mode==='auto'&&model.hitbox?.shape==='sphere'&&maxAxis>0&&maxAxis-minAxis<=maxAxis*.05?maxAxis/2:0;
     return {
       id: model.id, assetId:model.assetId, name: model.name, properties: model.properties, physics:modelPhysics(model), geo,
       material: createModelMaterial(model),
