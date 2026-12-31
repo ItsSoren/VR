@@ -2393,6 +2393,62 @@ if(fromCards&&editorParams.get('instance')==='1'){
   }catch(error){status(error.message,true);}
 }else if(requestedAsset)contextModel=importBuiltinAsset(requestedAsset,true)?.id;
 refreshModel();
+if($('part-uv-metric'))$('part-uv-metric').onclick=()=>{
+  const targets=selectedIndices().map(i=>currentModel()?.parts?.[i]).filter(Boolean);if(!targets.length)return;
+  remember();
+  for(const part of targets)part.uv={projection:'metric',repeat:1,angle:0,offset:[0,0]};
+  markDirty();refreshModel();status('UV métrique 1 m appliqué.');
+};
+if($('part-uv-fit'))$('part-uv-fit').onclick=()=>{
+  const targets=selectedIndices().map(i=>currentModel()?.parts?.[i]).filter(Boolean);if(!targets.length)return;
+  remember();
+  for(const part of targets)part.uv={projection:'native',repeat:1,angle:0,offset:[0,0]};
+  markDirty();refreshModel();status('UV ajusté 1× sur la sélection.');
+};
+// Quick command palette (Space) for instant tool & action switching without hunting buttons.
+{
+  const palette=document.createElement('div');
+  palette.className='foundry-palette';palette.hidden=true;
+  palette.innerHTML='<div class="foundry-palette-card" role="dialog" aria-label="Palette rapide"><input type="search" placeholder="Chercher un outil ou une action… (Entrée)" autocomplete="off"><div class="foundry-palette-list"></div></div>';
+  document.body.append(palette);
+  const input=palette.querySelector('input'),list=palette.querySelector('.foundry-palette-list');
+  const cmds=()=>[
+    ...[...document.querySelectorAll('.tool-rail:not(.sculpt-rail) [data-direct-tool]')].map(b=>({label:'Outil · '+b.textContent.trim().replace(/\s+/g,' '),hint:b.title.split('·')[1]?.trim()??'',run:()=>b.click()})),
+    ...[...document.querySelectorAll('.tool-rail:not(.sculpt-rail) [data-tool]')].map(b=>({label:'Mode · '+b.textContent.trim().replace(/\s+/g,' '),hint:b.title.split('·')[1]?.trim()??'',run:()=>b.click()})),
+    {label:'Miroir X',hint:'M',run:()=>$('mirror')?.click()},
+    {label:'Poser sur la grille',hint:'',run:()=>$('drop-to-grid')?.click()},
+    {label:'Cadrer la pièce',hint:'F',run:()=>$('focus-part')?.click()},
+    {label:'UV métrique 1 m',hint:'',run:()=>$('part-uv-metric')?.click()},
+    {label:'UV ajuster 1×',hint:'',run:()=>$('part-uv-fit')?.click()},
+    {label:'Entités & Avatars',hint:'',run:()=>$('entity-sculptor')?.click()},
+    {label:'Enregistrer le modèle',hint:'Ctrl S',run:()=>$('save')?.click()},
+    {label:'Placer sur une carte',hint:'↗',run:()=>$('quick-send-to-map')?.click()},
+  ];
+  const closePalette=()=>{palette.hidden=true;input.value='';};
+  const renderPalette=()=>{
+    const term=input.value.trim().toLowerCase();
+    const matches=cmds().filter(c=>!term||c.label.toLowerCase().includes(term));
+    list.replaceChildren(...matches.map(c=>{
+      const btn=document.createElement('button');btn.type='button';
+      btn.innerHTML=`<span>${c.label}</span><small style="opacity:.6">${c.hint}</small>`;
+      btn.onclick=()=>{closePalette();c.run();};
+      return btn;
+    }));
+  };
+  input.oninput=renderPalette;
+  input.onkeydown=e=>{
+    if(e.key==='Escape'){e.preventDefault();closePalette();}
+    if(e.key==='Enter'){e.preventDefault();list.querySelector('button')?.click();}
+  };
+  palette.addEventListener('click',e=>{if(e.target===palette)closePalette();});
+  window.addEventListener('keydown',e=>{
+    if(e.code!=='Space'||e.ctrlKey||e.metaKey||e.altKey)return;
+    if(e.target.closest?.('input,select,textarea,button,[contenteditable]'))return;
+    e.preventDefault();
+    if(palette.hidden){palette.hidden=false;renderPalette();input.focus();}
+    else closePalette();
+  });
+}
 if(editorParams.get('tab')==='avatar'||editorParams.get('avatar')==='1'){
   const avatar=pack.models.find(model=>model.kind==='avatar');
   if(avatar){modelId=avatar.id;partIndex=0;multi.clear();refreshModel();}

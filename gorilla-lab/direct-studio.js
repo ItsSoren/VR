@@ -1,8 +1,8 @@
 import * as T from 'three';
-import {addDirectFace,arcDirectPoints,createDirectGeometry,eraseDirectFace,extrudeDirectFace,faceBasis,insetDirectFace,scaleDirectFace,splitDirectFace,revolveDirectFace,sweepDirectFace,insertDirectEdgePoint} from './direct-mesh.js';
+import {addDirectFace,arcDirectPoints,arrayDirectMesh,bevelDirectFace,createDirectGeometry,eraseDirectFace,extrudeDirectFace,faceBasis,flipDirectFace,insetDirectFace,mirrorDirectMesh,moveDirectVertex,scaleDirectFace,splitDirectFace,revolveDirectFace,sweepDirectFace,insertDirectEdgePoint,weldDirectVertices} from './direct-mesh.js';
 
 const tools=[
-  ['select','⌖','Face','V'],['line','╱','Ligne','L'],['rectangle','▭','Rectangle','R'],['circle','○','Cercle','C'],['arc','⌒','Arc 3 points','A'],['curve','∿','Courbe Bézier','B'],['freehand','✎','Main levée','D'],['edge','⊕','Point sur arête','I'],['revolve','⟳','Révolution','T'],['sweep','↝','Suivre trajet','F'],
+  ['select','⌖','Face','V'],['line','╱','Ligne','L'],['rectangle','▭','Rectangle','R'],['circle','○','Cercle','C'],['arc','⌒','Arc 3 points','A'],['curve','∿','Courbe Bézier','B'],['freehand','✎','Main levée','D'],['edge','⊕','Point sur arête','I'],['vertex','◈','Déplacer sommet','M'],['revolve','⟳','Révolution','T'],['sweep','↝','Suivre trajet','F'],
   ['push','↕','Pousser / tirer','P'],['inset','▣','Décalage','O'],['scale','⤢','Échelle face','S'],['erase','⌫','Effacer face','E']
 ];
 const labels=Object.fromEntries(tools.map(([id,,label])=>[id,label]));
@@ -29,9 +29,24 @@ export function openDirectStudio({canvas,camera,scene,orbit,render,initial,part,
   const lineMaterial=new T.LineBasicMaterial({color:'#7be1dd',depthTest:false});
   const hintMaterial=new T.MeshBasicMaterial({color:'#e8aa66',transparent:true,opacity:.28,side:T.DoubleSide,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2});
   const dotMaterial=new T.PointsMaterial({color:'#ffce86',size:8,sizeAttenuation:false,depthTest:false});
+  const snapMaterials={
+    vertex:new T.PointsMaterial({color:'#6cf59b',size:11,sizeAttenuation:false,depthTest:false}),
+    midpoint:new T.PointsMaterial({color:'#58e7ff',size:10,sizeAttenuation:false,depthTest:false}),
+    edge:new T.PointsMaterial({color:'#7ca8ff',size:9,sizeAttenuation:false,depthTest:false}),
+  };
+  const axisMaterials={
+    x:new T.LineBasicMaterial({color:'#ff6868',depthTest:false}),
+    y:new T.LineBasicMaterial({color:'#68f08c',depthTest:false}),
+    z:new T.LineBasicMaterial({color:'#6aa8ff',depthTest:false}),
+  };
   let data=initial?copy(initial):{vertices:[],faces:[]},mesh=null,selected=-1,hover=-1,tool='line',draft=[],basis=null,parent=-1,arcMiddle=null,operation=null,closed=false,undo=[],redo=[],currentPoint=null,stroke=false,strokeScreen=null;
+  let lastSnapKind=null,axisLock=null,movingVertex=-1,pointerClient=[0,0];
+  const cursorHud=document.createElement('div');
+  cursorHud.className='direct-cursor-hud';
+  cursorHud.hidden=true;
+  (document.body??root).append(cursorHud);
   const panel=document.createElement('section');panel.className='direct-workspace';
-  panel.innerHTML='<div class="direct-settings"><label>Plan <select data-direct="plane"><option value="ground">Sol XZ</option><option value="front">Face XY</option><option value="side">Côté YZ</option></select></label><label>Aimant <select data-direct="snap"><option value="0">Libre</option><option value=".001">1 mm</option><option value=".01" selected>1 cm</option><option value=".05">5 cm</option><option value=".1">10 cm</option></select></label><label>Cote <input data-direct="measure" placeholder="12 cm" autocomplete="off"></label><button data-direct="apply">↵ Appliquer</button><button data-direct="close-loop">Fermer contour</button><button data-direct="cancel" title="Annuler uniquement le tracé en cours">Échap</button><output data-direct="count"></output></div><div class="direct-hint" role="status" aria-live="polite"></div>';
+  panel.innerHTML='<div class="direct-settings"><label>Plan <select data-direct="plane"><option value="ground">Sol XZ</option><option value="front">Face XY</option><option value="side">Côté YZ</option></select></label><label>Aimant <select data-direct="snap"><option value="0">Libre</option><option value=".001">1 mm</option><option value=".01" selected>1 cm</option><option value=".05">5 cm</option><option value=".1">10 cm</option></select></label><label>Cote <input data-direct="measure" placeholder="12 cm · 40;20" autocomplete="off"></label><button data-direct="apply">↵</button><button data-direct="close-loop">Fermer</button><button data-direct="vertex-tool" title="Déplacer un sommet (M)">Sommet ±</button><button data-direct="bevel" title="Chanfreiner la face sélectionnée">Chanfrein</button><button data-direct="flip" title="Inverser la normale de la face sélectionnée">Inverser</button><button data-direct="weld" title="Souder les sommets proches">Souder</button><button data-direct="mirror-x" title="Dupliquer en miroir sur X">Miroir X</button><button data-direct="mirror-z" title="Dupliquer en miroir sur Z">Miroir Z</button><button data-direct="array" title="Répéter ×3">×3</button><button data-direct="cancel" title="Annuler uniquement le tracé en cours">Échap</button><output data-direct="count"></output></div><div class="direct-hint" role="status" aria-live="polite"></div>';
 
   root.append(panel);root.classList.add('direct-active');
   const q=id=>panel.querySelector('[data-direct="'+id+'"]'),hint=panel.querySelector('.direct-hint'),toolbar=document.querySelector('.tool-rail:not(.sculpt-rail)');
@@ -44,7 +59,44 @@ export function openDirectStudio({canvas,camera,scene,orbit,render,initial,part,
     q('close-loop').textContent=tool==='sweep'?'Terminer le trajet':'Fermer contour';q('close-loop').disabled=draft.length<(tool==='sweep'?2:3);
     q('count').textContent=data.faces.length+' faces · '+(mesh?.geometry.attributes.position.count??0)/3+' triangles';
   }
+  function updateCursorHud(){
+    const tags=[];
+    if(axisLock)tags.push('Axe '+axisLock.toUpperCase());
+    if(lastSnapKind==='vertex')tags.push('● Sommet');
+    else if(lastSnapKind==='midpoint')tags.push('▲ Milieu');
+    else if(lastSnapKind==='edge')tags.push('○ Arête');
+    if(operation&&['push','inset','scale'].includes(tool)){
+      tags.push(labels[tool]+' '+fmt(operation.value)+(tool==='scale'?'×':' m'));
+    }else if(draft.length&&currentPoint&&basis){
+      if(tool==='rectangle'&&draft.length===1){
+        const a=basis.project(draft[0]),b=basis.project(currentPoint);
+        tags.push(fmt(Math.abs(b[0]-a[0]))+' × '+fmt(Math.abs(b[1]-a[1]))+' m');
+      }else if(tool==='circle'&&draft.length===1){
+        tags.push('R '+fmt(vec(currentPoint).distanceTo(vec(draft[0])))+' m');
+      }else{
+        tags.push(fmt(vec(currentPoint).distanceTo(vec(draft.at(-1))))+' m');
+      }
+    }else if(tool==='vertex'&&movingVertex>=0){
+      tags.push('Sommet #'+(movingVertex+1));
+    }
+    if(!tags.length){cursorHud.hidden=true;return;}
+    cursorHud.hidden=false;
+    if(cursorHud.style){
+      cursorHud.style.left=(pointerClient[0]+14)+'px';
+      cursorHud.style.top=(pointerClient[1]+14)+'px';
+    }
+    cursorHud.textContent=tags.join(' · ');
+  }
   function clear(g){for(const obj of [...g.children]){g.remove(obj);obj.geometry?.dispose();}}
+  function rebuildPreview(){
+    // Lightweight drag preview: swap mesh geometry only without rebuilding edge/guide overlays every frame.
+    if(!mesh){rebuild();return;}
+    const nextGeo=createDirectGeometry(data);
+    mesh.geometry.dispose();
+    mesh.geometry=nextGeo;
+    updateCursorHud();
+    render();
+  }
   function rebuild(){
     clear(visual);mesh=new T.Mesh(createDirectGeometry(data),meshMaterial);visual.add(mesh);
     const edges=[];
@@ -70,20 +122,30 @@ export function openDirectStudio({canvas,camera,scene,orbit,render,initial,part,
       const g=new T.BufferGeometry().setFromPoints(points.map(vec));const line=new T.Line(g,lineMaterial);line.renderOrder=10;guides.add(line);
       const dots=new T.Points(new T.BufferGeometry().setFromPoints(draft.map(vec)),dotMaterial);dots.renderOrder=11;guides.add(dots);
     }
-    if(currentPoint){const dot=new T.Points(new T.BufferGeometry().setFromPoints([vec(currentPoint)]),dotMaterial);dot.renderOrder=12;guides.add(dot);}
+    if(axisLock&&(draft.length||movingVertex>=0)&&currentPoint){
+      const origin=movingVertex>=0?vec(data.vertices[movingVertex]):vec(draft.at(-1));
+      const dir=new T.Vector3(axisLock==='x'?1:0,axisLock==='y'?1:0,axisLock==='z'?1:0);
+      const ag=new T.BufferGeometry().setFromPoints([origin.clone().addScaledVector(dir,-6),origin.clone().addScaledVector(dir,6)]);
+      const al=new T.Line(ag,axisMaterials[axisLock]);al.renderOrder=9;guides.add(al);
+    }
+    if(currentPoint){
+      const mat=snapMaterials[lastSnapKind]??dotMaterial;
+      const dot=new T.Points(new T.BufferGeometry().setFromPoints([vec(currentPoint)]),mat);dot.renderOrder=12;guides.add(dot);
+    }
+    updateCursorHud();
     render();
   }
   function remember(){undo.push(copy(data));if(undo.length>32)undo.shift();redo=[];}
   function commit(next,index=-1){const prev=copy(data);onApply(copy(next));if(!onHistory){undo.push(prev);if(undo.length>32)undo.shift();redo=[];}data=next;selected=index;hover=-1;draft=[];basis=null;parent=-1;arcMiddle=null;operation=null;currentPoint=null;q('measure').value='';rebuild();}
   function restore(stack,other,isRedo){if(!stack.length){message(isRedo?'Rien à rétablir.':'Rien à annuler.');return;}other.push(copy(data));const next=stack.pop();onApply?.(copy(next));data=next;reset();rebuild();message(isRedo?'Rétabli · Ctrl Y':'Annulé · Ctrl Z');}
-  function reset(){stroke=false;draft=[];basis=null;parent=-1;arcMiddle=null;operation=null;selected=-1;hover=-1;currentPoint=null;q('measure').value='';drawGuides();updateUI();}
+  function reset(){stroke=false;draft=[];basis=null;parent=-1;arcMiddle=null;operation=null;selected=-1;hover=-1;currentPoint=null;lastSnapKind=null;axisLock=null;movingVertex=-1;q('measure').value='';drawGuides();updateUI();}
   function switchTool(next){
     if(!labels[next])return;
     if(operation){data=operation.source;operation=null;rebuild();}
     if(!(['line','arc','curve','freehand'].includes(next)&&['line','arc','curve','freehand'].includes(tool)&&draft.length)){reset();}
     else arcMiddle=null;
     tool=next;currentPoint=null;updateUI();drawGuides();
-    message(({select:'Clique sur une face pour la sélectionner.',line:'Clique pour tracer des arêtes. Reviens au premier point pour former une surface.',rectangle:'Deux clics : coin de départ puis coin opposé.',circle:'Deux clics : centre puis rayon.',arc:'Clique le départ, un point intermédiaire, puis la fin. Termine le contour avec Ligne.',curve:'Clique départ, point de contrôle et fin de courbe.',freehand:'Maintiens le clic et dessine. Ferme le contour quand il est prêt.',edge:'Clique une arête ou son milieu pour y insérer un sommet partagé.',revolve:'Clique une surface indépendante, puis deux points pour définir son axe.',sweep:'Clique une surface indépendante, puis trace le trajet sur le plan choisi. Termine le trajet pour créer le volume.',push:'Clique une face, déplace la souris le long de sa normale puis clique pour valider. Ou saisis la distance.',inset:'Clique une face, déplace la souris ou entre la distance de décalage.',scale:'Clique une face, glisse pour changer son échelle, puis valide.',erase:'Clique une face pour la retirer (peut ouvrir le solide).'})[next]);
+    message(({select:'Clique sur une face pour la sélectionner.',line:'Clique pour tracer des arêtes (←/↑/→ verrouille X/Y/Z, tape une cote directement).',rectangle:'Deux clics ou tape largeur;hauteur (ex. 40cm;20cm).',circle:'Deux clics ou tape le rayon.',arc:'Clique départ, point intermédiaire, puis fin.',curve:'Clique départ, point de contrôle et fin de courbe.',freehand:'Maintiens le clic et dessine.',edge:'Clique une arête ou son milieu pour insérer un sommet.',vertex:'Clique un sommet pour le déplacer (←/↑/→ verrouille X/Y/Z), puis reclique pour poser.',revolve:'Clique une surface indépendante, puis deux points d’axe.',sweep:'Clique une surface indépendante, puis trace le trajet.',push:'Clique une face, glisse ou tape la distance signée.',inset:'Clique une face, glisse ou tape la distance.',scale:'Clique une face, glisse ou tape le facteur.',erase:'Clique une face pour la retirer.'})[next]);
   }
   function setupRay(event){
     const r=canvas.getBoundingClientRect();ndc.set(2*(event.clientX-r.left)/r.width-1,1-2*(event.clientY-r.top)/r.height);
@@ -128,13 +190,33 @@ export function openDirectStudio({canvas,camera,scene,orbit,render,initial,part,
     }
     return best;
   }
+  function pickVertexIndex(event,maxDist=12){
+    let best=-1,bestDist=maxDist;
+    for(let i=0;i<data.vertices.length;i++){
+      const xy=screen(data.vertices[i]);
+      const d=Math.hypot(event.clientX-xy[0],event.clientY-xy[1]);
+      if(d<bestDist){bestDist=d;best=i;}
+    }
+    return best;
+  }
+  function applyAxisLock(point,originPt){
+    if(!axisLock||!originPt)return point;
+    const out=originPt.slice();
+    const idx=axisLock==='x'?0:axisLock==='y'?1:2;
+    out[idx]=point[idx];
+    return out;
+  }
   function pointOnPlane(event,b,snapFace=parent){
+    lastSnapKind=null;
     const inverse=group.matrixWorld.clone().invert(),ray=raycaster.ray.clone().applyMatrix4(inverse);
     const p=ray.intersectPlane(new T.Plane().setFromNormalAndCoplanarPoint(b.normal,b.origin),new T.Vector3());
     if(!p)return null;
     for(const pt of [...draft.slice(0,1),...data.vertices]){
       if(Math.abs(vec(pt).sub(b.origin).dot(b.normal))>1e-4)continue;
-      const xy=screen(pt);if(Math.hypot(event.clientX-xy[0],event.clientY-xy[1])<9)return pt.slice();
+      const xy=screen(pt);if(Math.hypot(event.clientX-xy[0],event.clientY-xy[1])<10){
+        lastSnapKind='vertex';
+        return draft.length?applyAxisLock(pt.slice(),draft.at(-1)):pt.slice();
+      }
     }
     const candidateFaces=[];
     if(snapFace>=0&&data.faces[snapFace])candidateFaces.push(snapFace);
@@ -147,10 +229,14 @@ export function openDirectStudio({canvas,camera,scene,orbit,render,initial,part,
       const found=snapEdgeOnFace(event,fi,p,false);
       if(found&&(!bestSnap||(found.kind==='midpoint'&&bestSnap.kind!=='midpoint')||(found.kind===bestSnap.kind&&found.dist<bestSnap.dist)))bestSnap=found;
     }
-    if(bestSnap)return bestSnap.point;
+    if(bestSnap){
+      lastSnapKind=bestSnap.kind;
+      return draft.length?applyAxisLock(bestSnap.point,draft.at(-1)):bestSnap.point;
+    }
     const s=Number(q('snap').value),xy=b.project(p.toArray()).map(n=>snapValue(n,s));
     if(event.shiftKey&&draft.length){const a=b.project(draft.at(-1));if(Math.abs(xy[0]-a[0])>Math.abs(xy[1]-a[1]))xy[1]=a[1];else xy[0]=a[0];}
-    return b.unproject(xy);
+    const worldPt=b.unproject(xy);
+    return draft.length?applyAxisLock(worldPt,draft.at(-1)):worldPt;
   }
   function shapePoints(kind,a,b){
     const [x,y]=basis.project(a),[u,w]=basis.project(b);
@@ -205,19 +291,34 @@ export function openDirectStudio({canvas,camera,scene,orbit,render,initial,part,
   }
   function pointerMove(event){
     if(closed||event.buttons&6)return;
+    pointerClient=[event.clientX,event.clientY];
     setupRay(event);
     if(operation&&['push','inset','scale'].includes(tool)){
       const op=operation,px=event.clientX-op.x,py=event.clientY-op.y,snapStep=Number(q('snap').value);
       const distance=tool==='scale'?Math.max(.05,Math.min(20,Math.round((1+(px-py)/120)*100)/100)):tool==='inset'?Math.max(.001,snapValue(Math.hypot(px,py)/op.planeScale,snapStep||.001)):snapValue((px*op.dx+py*op.dy)/(op.dx*op.dx+op.dy*op.dy),snapStep);
       if(distance===op.value)return;op.value=distance;
       if(document.activeElement!==q('measure'))q('measure').value=fmt(distance);
-      try{data=nextOperation(distance);op.preview=data;rebuild();message(labels[tool]+' : '+fmt(distance)+(tool==='scale'?' ×':' m')+' · clique ou Entrée pour valider.');}
-      catch{data=op.source;op.preview=null;rebuild();}return;
+      try{data=nextOperation(distance);op.preview=data;rebuildPreview();message(labels[tool]+' : '+fmt(distance)+(tool==='scale'?' ×':' m')+' · clique ou Entrée pour valider.');}
+      catch{data=op.source;op.preview=null;rebuildPreview();}return;
     }
     hover=hit();
+    if(tool==='vertex'){
+      if(movingVertex>=0){
+        const b=planeBasis();
+        const originPt=data.vertices[movingVertex];
+        const nextPt=pointOnPlane(event,{...b,origin:vec(originPt)});
+        if(nextPt)currentPoint=applyAxisLock(nextPt,originPt);
+      }else{
+        const vi=pickVertexIndex(event);
+        currentPoint=vi>=0?data.vertices[vi].slice():null;
+        lastSnapKind=vi>=0?'vertex':null;
+      }
+      drawGuides();return;
+    }
     if(tool==='edge'){
       const edgeSnap=pickEdgeTarget(event,hover);
       currentPoint=edgeSnap?edgeSnap.point:null;
+      lastSnapKind=edgeSnap?edgeSnap.kind:null;
       drawGuides();return;
     }
     currentPoint=['line','rectangle','circle','arc','curve','freehand','sweep','revolve'].includes(tool)?pointOnPlane(event,basis??(hover>=0?faceBasis(data,data.faces[hover]):planeBasis()),parent>=0?parent:hover):null;
@@ -256,6 +357,17 @@ export function openDirectStudio({canvas,camera,scene,orbit,render,initial,part,
         if(draft.length<32&&(!draft.length||vec(p).distanceTo(vec(draft.at(-1)))>.001))draft.push(p);
         drawGuides();updateUI();return;
       }
+      if(tool==='vertex'){
+        if(movingVertex<0){
+          const vi=pickVertexIndex(event);
+          if(vi<0)throw Error('Vise un sommet existant.');
+          movingVertex=vi;currentPoint=data.vertices[vi].slice();
+          message('Déplace le sommet (←/↑/→ verrouille X/Y/Z), puis clique pour valider.');drawGuides();return;
+        }
+        if(!currentPoint)throw Error('Déplace la souris vers la nouvelle position.');
+        const next=moveDirectVertex(data,movingVertex,currentPoint);
+        movingVertex=-1;commit(next);message('Sommet déplacé.');return;
+      }
       if(tool==='edge'){
         const target=pickEdgeTarget(event,index);
         if(!target)throw Error('Vise une arête visible ou son milieu.');
@@ -292,6 +404,14 @@ export function openDirectStudio({canvas,camera,scene,orbit,render,initial,part,
       if(draft.length>=(tool==='sweep'?2:3)){event.preventDefault();event.stopImmediatePropagation();closeLoop();return;}
     }
     if(edit)return;
+    // Axis lock shortcuts (SketchUp-style): Left=X, Up=Y, Right=Z.
+    if(event.key==='ArrowLeft'){event.preventDefault();axisLock=axisLock==='x'?null:'x';drawGuides();message(axisLock?'Axe X verrouillé.':'Verrou d’axe retiré.');return;}
+    if(event.key==='ArrowUp'){event.preventDefault();axisLock=axisLock==='y'?null:'y';drawGuides();message(axisLock?'Axe Y verrouillé.':'Verrou d’axe retiré.');return;}
+    if(event.key==='ArrowRight'){event.preventDefault();axisLock=axisLock==='z'?null:'z';drawGuides();message(axisLock?'Axe Z verrouillé.':'Verrou d’axe retiré.');return;}
+    // Live VCB typing: start typing a dimension directly without clicking the Cote input.
+    if(!event.ctrlKey&&!event.metaKey&&!event.altKey&&/^[0-9.,;\-]$/.test(event.key)&&(operation||draft.length)){
+      event.preventDefault();const inp=q('measure');inp.value+=event.key;inp.focus();return;
+    }
     if(event.key==='Delete'&&tool==='select'&&selected>=0&&!operation&&!draft.length){event.preventDefault();event.stopImmediatePropagation();try{commit(eraseDirectFace(data,selected));message('Face effacée.');}catch(e){message(e.message,true);}return;}
     if(event.key==='Backspace'&&draft.length){event.preventDefault();event.stopImmediatePropagation();draft.pop();if(!draft.length){basis=null;parent=-1;}arcMiddle=null;currentPoint=null;drawGuides();updateUI();return;}
     if((event.ctrlKey||event.metaKey)&&['z','y'].includes(event.key.toLowerCase())){
@@ -313,8 +433,17 @@ export function openDirectStudio({canvas,camera,scene,orbit,render,initial,part,
   }
   function close(applied){
     if(closed)return;closed=true;canvas.removeEventListener('pointerdown',pointerDown,true);canvas.removeEventListener('pointerup',pointerUp,true);canvas.removeEventListener('pointermove',pointerMove);canvas.removeEventListener('pointercancel',cancelStroke);window.removeEventListener('keydown',key,true);
-    orbit.mouseButtons.LEFT=oldMouse;scene.remove(group);clear(visual);clear(guides);for(const m of [meshMaterial,edgeMaterial,lineMaterial,hintMaterial,dotMaterial])m.dispose();panel.remove();root.classList.remove('direct-active');for(const button of toolbar?.querySelectorAll('[data-direct-tool]')??[])button.setAttribute('aria-pressed','false');onClose?.(applied);render();
+    orbit.mouseButtons.LEFT=oldMouse;scene.remove(group);clear(visual);clear(guides);for(const m of [meshMaterial,edgeMaterial,lineMaterial,hintMaterial,dotMaterial,...Object.values(snapMaterials),...Object.values(axisMaterials)])m.dispose();cursorHud.remove();panel.remove();root.classList.remove('direct-active');for(const button of toolbar?.querySelectorAll('[data-direct-tool]')??[])button.setAttribute('aria-pressed','false');onClose?.(applied);render();
   }
+  const runQuick=(fn,okMsg)=>{try{const next=fn();commit(next,Math.min(selected,next.faces.length-1));message(okMsg);}catch(e){message(e.message,true);}};
+  const bindQuick=(id,fn)=>{const el=q(id);if(el)el.onclick=fn;};
+  bindQuick('vertex-tool',()=>switchTool('vertex'));
+  bindQuick('bevel',()=>runQuick(()=>bevelDirectFace(data,selected,.04),'Chanfrein appliqué sur la face sélectionnée.'));
+  bindQuick('flip',()=>runQuick(()=>flipDirectFace(data,selected),'Normale de la face inversée.'));
+  bindQuick('weld',()=>runQuick(()=>weldDirectVertices(data,.004),'Sommets proches soudés.'));
+  bindQuick('mirror-x',()=>runQuick(()=>mirrorDirectMesh(data,'x'),'Miroir X appliqué.'));
+  bindQuick('mirror-z',()=>runQuick(()=>mirrorDirectMesh(data,'z'),'Miroir Z appliqué.'));
+  bindQuick('array',()=>runQuick(()=>arrayDirectMesh(data,3,[.6,0,0]),'Répétition ×3 créée.'));
   q('apply').onclick=applyOperation;q('close-loop').onclick=closeLoop;
   q('cancel').onclick=()=>{if(operation)data=operation.source;reset();rebuild();message('Tracé annulé. Les opérations terminées restent enregistrées.');};
   q('plane').onchange=()=>{if(operation)data=operation.source;reset();rebuild();message('Plan libre changé.');};

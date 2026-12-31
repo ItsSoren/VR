@@ -263,3 +263,100 @@ export function insertDirectEdgePoint(source,faceIndex,point){
   }
   throw Error('Vise un point intérieur sur une arête.');
 }
+
+export function flipDirectFace(source,index){
+  const data=copy(source),f=data.faces[index];
+  if(!f)throw Error('Sélectionne une face à inverser.');
+  f.outer.reverse();
+  for(const h of f.holes)h.reverse();
+  return checked(data);
+}
+
+export function moveDirectVertex(source,vertexIndex,nextPoint){
+  const data=copy(source);
+  if(!Number.isInteger(vertexIndex)||!data.vertices[vertexIndex])throw Error('Sommet invalide.');
+  if(!Array.isArray(nextPoint)||nextPoint.length!==3||!nextPoint.every(n=>Number.isFinite(n)&&Math.abs(n)<=directLimits.extent))
+    throw Error('Position hors limites.');
+  data.vertices[vertexIndex]=nextPoint.slice();
+  return checked(data);
+}
+
+export function weldDirectVertices(source,tolerance=.004){
+  const data=copy(source),tol=Math.max(1e-5,Math.min(.25,Number(tolerance)||.004));
+  const map=new Array(data.vertices.length).fill(-1);
+  const verts=[];
+  for(let i=0;i<data.vertices.length;i++){
+    const p=v(data.vertices[i]);
+    let found=-1;
+    for(let j=0;j<verts.length;j++){
+      if(v(verts[j]).distanceTo(p)<=tol){found=j;break;}
+    }
+    if(found>=0)map[i]=found;
+    else map[i]=verts.push(data.vertices[i].slice())-1;
+  }
+  const cleanLoop=loop=>{
+    const out=[];
+    for(const id of loop){
+      const m=map[id];
+      if(!out.length||out.at(-1)!==m)out.push(m);
+    }
+    if(out.length>1&&out[0]===out.at(-1))out.pop();
+    return new Set(out).size===out.length&&out.length>=3?out:null;
+  };
+  const faces=[];
+  for(const f of data.faces){
+    const outer=cleanLoop(f.outer);
+    if(!outer)continue;
+    const holes=f.holes.map(cleanLoop).filter(Boolean);
+    faces.push({outer,holes});
+  }
+  return checked(compact({vertices:verts,faces}));
+}
+
+export function bevelDirectFace(source,index,amount=.04){
+  const dist=Math.max(.005,Math.min(1,Number(amount)||.04));
+  const inMesh=insetDirectFace(source,index,dist);
+  return extrudeDirectFace(inMesh,inMesh.faces.length-1,dist*.8);
+}
+
+export function arrayDirectMesh(source,count=3,step=[.6,0,0]){
+  const data=copy(source);
+  const n=Math.max(2,Math.min(12,Math.round(Number(count)||3)));
+  const dx=Number(step?.[0])||0,dy=Number(step?.[1])||0,dz=Number(step?.[2])||0;
+  if(Math.hypot(dx,dy,dz)<1e-4)throw Error('Décalage de répétition nul.');
+  const baseVerts=data.vertices.slice();
+  const baseFaces=data.faces.slice();
+  if(baseVerts.length*n>directLimits.vertices||baseFaces.length*n>directLimits.faces)
+    throw Error('Limite de sommets ou de faces atteinte.');
+  for(let k=1;k<n;k++){
+    const offset=data.vertices.length;
+    for(const p of baseVerts)data.vertices.push([p[0]+dx*k,p[1]+dy*k,p[2]+dz*k]);
+    for(const f of baseFaces)data.faces.push({
+      outer:f.outer.map(id=>id+offset),
+      holes:f.holes.map(h=>h.map(id=>id+offset)),
+    });
+  }
+  return checked(data);
+}
+
+export function mirrorDirectMesh(source,axis='x'){
+  const data=copy(source);
+  const ax=axis==='z'?2:axis==='y'?1:0;
+  const baseVerts=data.vertices.slice();
+  const baseFaces=data.faces.slice();
+  if(baseVerts.length*2>directLimits.vertices||baseFaces.length*2>directLimits.faces)
+    throw Error('Limite de sommets ou de faces atteinte.');
+  const offset=data.vertices.length;
+  for(const p of baseVerts){
+    const copyPt=p.slice();
+    copyPt[ax]=-copyPt[ax];
+    data.vertices.push(copyPt);
+  }
+  for(const f of baseFaces){
+    data.faces.push({
+      outer:f.outer.map(id=>id+offset).reverse(),
+      holes:f.holes.map(h=>h.map(id=>id+offset).reverse()),
+    });
+  }
+  return checked(weldDirectVertices(data,.002));
+}
