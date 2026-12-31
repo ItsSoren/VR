@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#191d23">
-<title>GORILLA / FOUNDRY · Atelier de modèles R144</title>
+<title>GORILLA / FOUNDRY · Atelier de modèles R144.1</title>
 <style>
 :root{color-scheme:dark;--ink:#e4e8eb;--soft:#a4adb5;--muted:#798790;--line:#39424a;
 --panel:#232a30;--panel-2:#1d252c;--bg:#151b20;--accent:#edac67;--blue:#77c7cc;
@@ -298,6 +298,12 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
 .foundry-palette-list{max-height:260px;overflow-y:auto;display:grid}
 .foundry-palette-list button{text-align:left;border:0;border-bottom:1px solid #2b333d;border-radius:0;background:transparent;color:#d9e2ec;padding:8px 12px;font-size:12px;cursor:pointer;display:flex;justify-content:space-between}
 .foundry-palette-list button:hover,.foundry-palette-list button:focus{background:#344352;color:#ffd099}
+.sound-track-card{border:1px solid #3c4d5b;border-radius:5px;padding:6px;display:grid;gap:5px;background:#1d252d;min-width:0;box-sizing:border-box}
+.sound-track-card select,.sound-track-card input{width:100%;min-width:0;box-sizing:border-box;min-height:24px;padding:2px 5px;font-size:11px}
+.sound-track-row{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,.8fr) minmax(0,.8fr);gap:4px;align-items:end}
+.sound-track-row label,.sound-track-vars label{display:grid;gap:2px;margin:0!important;font-size:10px;color:#a9bccb;min-width:0}
+.sound-track-vars{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-top:4px}
+.sound-track-card details summary{font-size:10.5px;color:#b8c9d6;cursor:pointer}
 @media(max-width:750px){.direct-workspace{padding:6px;bottom:4px;left:4px;right:4px}.direct-tools button{min-height:30px;padding:2px 5px}.direct-tools kbd{display:none}.direct-head small{display:none}}
 </style>
 </head>
@@ -782,6 +788,6 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
   <button data-action="mirror">⥊ Miroir X</button><button data-action="ground">⤓ Poser sur la grille</button>
   <button data-action="focus">⊡ Cadrer</button><button data-action="delete">✕ Supprimer</button>
 </div>
-<script defer src="./gorilla-model-editor-r39.js?v=R144"></script>
+<script defer src="./gorilla-model-editor-r39.js?v=R144.1"></script>
 </body>
 </html>
