@@ -463,7 +463,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
         material=base.clone();material.onBeforeCompile=base.onBeforeCompile;
         material.customProgramCacheKey=base.customProgramCacheKey;custom=true;
       }
-      material.side=T.DoubleSide;
+      material.side=(piece.terrain.thickness>0||piece.terrain.singleSided||(piece.terrain.projection==='regolith'&&Math.min(piece.w,piece.d)>=128))?T.FrontSide:T.DoubleSide;
       if(piece.terrain.projection==='regolith')material.flatShading=false;
       applyTerrainProjection(material,piece);
     }

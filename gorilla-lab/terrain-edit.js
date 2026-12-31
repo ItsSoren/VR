@@ -444,13 +444,14 @@ export function sculptTerrain(piece, x, z, { mode, radius, strength, target, reu
   return changed;
 }
 
-export function applyTerrainProjection(material,piece){
+export function applyTerrainProjection(material,piece,options={}){
   const regolith=piece.terrain?.projection==='regolith';
   if(!regolith&&piece.terrain?.projection!=='triplanar')return;
   const transform=material.onBeforeCompile,previousKey=material.customProgramCacheKey();
   const angle=T.MathUtils.degToRad(piece.uvRotation??0);
   const repeats=Math.sqrt(piece.terrain.textureDensity??defaultTerrainTextureDensity)/(piece.uvScale??1);
   const reg=piece.terrain?.regolith??{};
+  const fastRegolith=regolith&&(options?.fast===true||reg.quality==='fast');
   const regScale2=bounded(reg.scale2,.05,2,.39);
   const regScale3=bounded(reg.scale3,.02,1,.14);
   const regBlend=bounded(reg.blend,0,1,.26);
@@ -477,18 +478,20 @@ export function applyTerrainProjection(material,piece){
       '#include <begin_vertex>\nterrainPoint=position; terrainNormal=normal;');
     const normalChunk=T.ShaderChunk.normal_fragment_maps.replace(
       'vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;',
-      `vec3 nWeight=pow(abs(normalize(terrainNormal)),vec3(4.0));
+      fastRegolith
+        ? `vec3 mapN=texture2D(normalMap,terrainUv(vec2(terrainPoint.x+terrainHalfSize.x,terrainHalfSize.y-terrainPoint.z))).xyz*2.0-1.0;`
+        : `vec3 nWeight=pow(abs(normalize(terrainNormal)),vec3(4.0));
       nWeight/=max(.0001,nWeight.x+nWeight.y+nWeight.z);
       vec3 nPos=terrainPoint;
-      vec3 nX=texture2D(normalMap,terrainUv(vec2(nPos.z+terrainHalfSize.y,nPos.y))).xyz*2.0-1.0;
       vec3 nY=texture2D(normalMap,terrainUv(vec2(nPos.x+terrainHalfSize.x,terrainHalfSize.y-nPos.z))).xyz*2.0-1.0;
-      vec3 nZ=texture2D(normalMap,terrainUv(vec2(nPos.x+terrainHalfSize.x,nPos.y))).xyz*2.0-1.0;
+      vec3 nX=nWeight.x>0.02?texture2D(normalMap,terrainUv(vec2(nPos.z+terrainHalfSize.y,nPos.y))).xyz*2.0-1.0:nY;
+      vec3 nZ=nWeight.z>0.02?texture2D(normalMap,terrainUv(vec2(nPos.x+terrainHalfSize.x,nPos.y))).xyz*2.0-1.0:nY;
       ${regolith?`
       vec2 nMacro=nPos.xz;
       vec2 nAlt=mat2(.79,.61,-.61,.79)*nMacro*regolithScale2;
       vec2 nAlt3=mat2(.34,-.94,.94,.34)*nMacro*regolithScale3;
-      float nVeins=smoothstep(-.85,.85,sin(nMacro.x*regolithVeinScale+sin(nMacro.y*regolithVeinScale*.78))+sin(nMacro.y*regolithVeinScale*1.25-nMacro.x*regolithVeinScale*.29)*.68);
-      float nVeins3=smoothstep(-.75,.75,sin(nMacro.x*regolithVeinScale*.43-nMacro.y*regolithVeinScale*.31)+cos(nMacro.y*regolithVeinScale*.59+nMacro.x*regolithVeinScale*.22)*.6);
+      float nVeins=regolithVeins(nMacro);
+      float nVeins3=regolithVeins3(nMacro);
       vec3 nMixed=mix(nY,texture2D(normalMap,terrainUv(nAlt)+.371).xyz*2.0-1.0,clamp(regolithBlend+nVeins*.29,0.,1.));
       nMixed=mix(nMixed,texture2D(normalMap,terrainUv(nAlt3)+.193).xyz*2.0-1.0,clamp(regolithBlend*.65*nVeins3,0.,.65));
       vec3 mapN=nX*nWeight.x+nMixed*nWeight.y+nZ*nWeight.z;
@@ -502,20 +505,39 @@ export function applyTerrainProjection(material,piece){
         vec2 r=terrainUvBasis;
         return mat2(r.x,r.y,-r.y,r.x)*value*terrainRepeat+terrainUvOffset;
       }
+      float regolithVeins(vec2 macro){
+        return smoothstep(-.85,.85,sin(macro.x*regolithVeinScale+sin(macro.y*regolithVeinScale*.78))+sin(macro.y*regolithVeinScale*1.25-macro.x*regolithVeinScale*.29)*.68);
+      }
+      float regolithVeins3(vec2 macro){
+        return smoothstep(-.75,.75,sin(macro.x*regolithVeinScale*.43-macro.y*regolithVeinScale*.31)+cos(macro.y*regolithVeinScale*.59+macro.x*regolithVeinScale*.22)*.6);
+      }
     `+shader.fragmentShader.replace('#include <map_fragment>',`
       #ifdef USE_MAP
+        vec3 p=terrainPoint;
+        vec4 ySample=texture2D(map,terrainUv(vec2(p.x+terrainHalfSize.x,terrainHalfSize.y-p.z)));
+        ${fastRegolith?`
+        vec2 macro=p.xz;
+        vec2 alt=mat2(.79,.61,-.61,.79)*macro*regolithScale2;
+        float veins=regolithVeins(macro);
+        vec4 mixedDust=mix(ySample,texture2D(map,terrainUv(alt)+.371),clamp(regolithBlend+veins*.29,0.,1.));
+        mixedDust.rgb*=mix(1.,.74+veins*.43,clamp(regolithContrast,0.,1.));
+        float tintMask=smoothstep(.08,.92,.5+.5*(sin(macro.x*regolithVeinScale+sin(macro.y*regolithVeinScale*.73))*.6+sin(macro.y*regolithVeinScale*1.31-macro.x*regolithVeinScale*.41)*.4));
+        float tintPeak=max(regolithTintColor.r,max(regolithTintColor.g,regolithTintColor.b));
+        vec3 safeTint=tintPeak>.08?clamp(regolithTintColor*min(2.6,max(1.,.85/tintPeak)),0.,1.):regolithTintColor;
+        vec3 tintFactor=mix(vec3(1.),safeTint,tintMask);
+        mixedDust.rgb*=mix(vec3(1.),tintFactor*mix(.92,1.06,tintMask),clamp(regolithTintNoise,0.,1.));
+        diffuseColor*=mixedDust;
+        `:`
         vec3 weight=pow(abs(normalize(terrainNormal)),vec3(4.0));
         weight/=max(.0001,weight.x+weight.y+weight.z);
-        vec3 p=terrainPoint;
-        vec4 xSample=texture2D(map,terrainUv(vec2(p.z+terrainHalfSize.y,p.y)));
-        vec4 ySample=texture2D(map,terrainUv(vec2(p.x+terrainHalfSize.x,terrainHalfSize.y-p.z)));
-        vec4 zSample=texture2D(map,terrainUv(vec2(p.x+terrainHalfSize.x,p.y)));
+        vec4 xSample=weight.x>0.02?texture2D(map,terrainUv(vec2(p.z+terrainHalfSize.y,p.y))):ySample;
+        vec4 zSample=weight.z>0.02?texture2D(map,terrainUv(vec2(p.x+terrainHalfSize.x,p.y))):ySample;
         ${regolith?`
         vec2 macro=p.xz;
         vec2 alt=mat2(.79,.61,-.61,.79)*macro*regolithScale2;
         vec2 alt3=mat2(.34,-.94,.94,.34)*macro*regolithScale3;
-        float veins=smoothstep(-.85,.85,sin(macro.x*regolithVeinScale+sin(macro.y*regolithVeinScale*.78))+sin(macro.y*regolithVeinScale*1.25-macro.x*regolithVeinScale*.29)*.68);
-        float veins3=smoothstep(-.75,.75,sin(macro.x*regolithVeinScale*.43-macro.y*regolithVeinScale*.31)+cos(macro.y*regolithVeinScale*.59+macro.x*regolithVeinScale*.22)*.6);
+        float veins=regolithVeins(macro);
+        float veins3=regolithVeins3(macro);
         vec4 mixedDust=mix(ySample,texture2D(map,terrainUv(alt)+.371),clamp(regolithBlend+veins*.29,0.,1.));
         mixedDust=mix(mixedDust,texture2D(map,terrainUv(alt3)+.193),clamp(regolithBlend*.65*veins3,0.,.65));
         mixedDust.rgb*=mix(1.,.74+veins*.43,clamp(regolithContrast,0.,1.));
@@ -528,12 +550,12 @@ export function applyTerrainProjection(material,piece){
         vec3 tintFactor=mix(vec3(1.),safeTint,tintMask);
         mixedDust.rgb*=mix(vec3(1.),tintFactor*mix(.92,1.06,tintMask),clamp(regolithTintNoise,0.,1.));
         diffuseColor*=xSample*weight.x+mixedDust*weight.y+zSample*weight.z;
-        `:'diffuseColor*=xSample*weight.x+ySample*weight.y+zSample*weight.z;'}
+        `:'diffuseColor*=xSample*weight.x+ySample*weight.y+zSample*weight.z;'}`}
       #endif
     `).replace('#include <normal_fragment_maps>',normalChunk);
     transform.call(this,shader,renderer);
   };
-  material.customProgramCacheKey=()=>previousKey+(regolith?'|terrain-regolith':'|terrain-triplanar');
+  material.customProgramCacheKey=()=>previousKey+(fastRegolith?'|terrain-regolith-fast':regolith?'|terrain-regolith':'|terrain-triplanar');
 }
 
 export function reducedTerrainGeometry(piece,detail){
@@ -796,16 +818,179 @@ function scatterPlan(piece,rule,grid,budget){
   return {requested,positions,area:area*eligible};
 }
 
-export function resolveVegetationChunks(rule, count) {
+const grassNamePattern=/grass|herbe|gazon|pelouse|touffe|brin|lawn|tuft|blade|weed|clover|trefle|fern|fougere/i;
+const defaultLazyVegetationThreshold=16000;
+const defaultVrGrassCullDistance=28;
+
+export function isGrassLikeRule(rule,scaledHeight=0){
+  if(rule?.kind==='grass')return true;
+  if(rule?.kind!=='model')return false;
+  if(rule.preset==='grass'||rule.tag==='grass')return true;
+  const modelName=`${rule.model?.name??''} ${rule.model?.id??''}`;
+  if(grassNamePattern.test(modelName))return true;
+  return !rule.collidable&&scaledHeight>0&&scaledHeight<=1.0;
+}
+
+function modelPartMaterialKey(part){
+  if(!part||part.shape==='asset')return null;
+  if(part.surface==='windows'&&!part.texture)return null;
+  return JSON.stringify([
+    part.surface??'plain',
+    part.finish??'original',
+    part.color??'#ffffff',
+    part.texture??null,
+    part.texture?1:Boolean(part.uv),
+    part.normalMap??null,
+    part.normalStrength??1,
+    part.surfaceMaterial??null,
+    part.effect??null,
+    part.paint??null,
+    part.stickers??null,
+  ]);
+}
+
+export function enforceCutoutFoliage(material,model){
+  const mats=Array.isArray(material)?material:[material];
+  const parts=model?.parts??[];
+  mats.forEach((mat,i)=>{
+    if(!mat||!mat.map)return;
+    const part=parts.length===mats.length?parts[i]:parts[0];
+    const explicitOpacity=typeof part?.surfaceMaterial?.opacity==='number'&&part.surfaceMaterial.opacity<1;
+    if(explicitOpacity)return;
+    const apply=()=>{
+      // Guard against detectImageAlpha() downsampling thin foliage blades to 64x64 and
+      // misclassifying cutout alpha textures as blended translucent (depthWrite:false),
+      // which causes grass draw-through sorting bugs and severe Quest 3 overdraw.
+      if(!mat.transparent&&mat.depthWrite!==false&&mat.alphaTest>=0.45)return;
+      if(!mat.transparent&&mat.alphaTest===0)return;
+      mat.alphaTest=0.45;
+      mat.transparent=false;
+      mat.depthWrite=true;
+      if((mat.roughness??0.7)>=0.6&&(mat.metalness??0)<0.1&&(mat.clearcoat??0)<0.1){
+        if('envMapIntensity' in mat&&mat.envMapIntensity!==0)mat.envMapIntensity=0;
+        if('specularIntensity' in mat&&mat.specularIntensity!==0.08)mat.specularIntensity=0.08;
+        if(mat.roughness<0.94)mat.roughness=0.94;
+      }
+      mat.needsUpdate=true;
+    };
+    apply();
+    if(mat.userData?.textureReady){
+      mat.userData.textureReady=mat.userData.textureReady.then(apply);
+    }
+  });
+}
+
+function collapseIdenticalModelMaterials(geometry,material,model){
+  if(!Array.isArray(material)||material.length<=1||!geometry?.groups?.length)return material;
+  const parts=model?.parts;
+  if(!parts||parts.length!==material.length)return material;
+  const firstKey=modelPartMaterialKey(parts[0]);
+  if(!firstKey)return material;
+  for(let i=1;i<parts.length;i++){
+    if(modelPartMaterialKey(parts[i])!==firstKey)return material;
+  }
+  const kept=material[0];
+  for(let i=1;i<material.length;i++){
+    const dup=material[i];
+    if(dup&&dup!==kept){
+      if(dup.map&&dup.map!==kept.map&&!dup.map.userData?.sharedModelSurface)dup.map.dispose();
+      dup.dispose();
+    }
+  }
+  geometry.clearGroups();
+  return kept;
+}
+
+function sortChunkIndices(indices,collisions,seed){
+  const n=indices.length;
+  if(n<=2)return indices instanceof Int32Array?indices:Int32Array.from(indices);
+  const keys=new Float64Array(n);
+  for(let i=0;i<n;i++){
+    const orig=indices[i];
+    keys[i]=(orig<collisions?0:2)+hash(orig,97,seed);
+  }
+  const order=new Int32Array(n);
+  for(let i=0;i<n;i++)order[i]=i;
+  order.sort((a,b)=>keys[a]-keys[b]);
+  const sorted=new Int32Array(n);
+  for(let i=0;i<n;i++)sorted[i]=indices[order[i]];
+  return sorted;
+}
+
+function populateChunkInstances(plants,piece,grid){
+  const {seed,variation,flatPositions,sourceIndices,scatter,colors,fullCount}=plants.userData;
+  const w=piece.w,d=piece.d;
+  const matArray=plants.instanceMatrix.array;
+  const colArray=plants.instanceColor?.array;
+  const tint=colArray&&colors?.length?new T.Color():null;
+  const minScale=Math.max(.05,1-variation);
+  const degToRad=Math.PI/180;
+  const yawBase=scatter?scatter.yaw:0;
+  const yawVar=scatter?scatter.yawVariation:0;
+  for(let i=0;i<fullCount;i++){
+    const orig=sourceIndices?sourceIndices[i]:i;
+    const x=flatPositions?flatPositions[i*2]:(hash(orig,27,seed)-.5)*.96*w;
+    const z=flatPositions?flatPositions[i*2+1]:(hash(orig,27,seed+1)-.5)*.96*d;
+    const y=localHeight(grid,x,z);
+    const angle=scatter?(yawBase+hash(orig,27,seed+2)*yawVar)*degToRad:hash(orig,27,seed+2)*Math.PI*2;
+    const scale=lerp(minScale,1+variation,hash(orig,27,seed+3));
+    const cos=Math.cos(angle)*scale,sin=Math.sin(angle)*scale;
+    const o=i*16;
+    matArray[o]=cos;matArray[o+1]=0;matArray[o+2]=-sin;matArray[o+3]=0;
+    matArray[o+4]=0;matArray[o+5]=scale;matArray[o+6]=0;matArray[o+7]=0;
+    matArray[o+8]=sin;matArray[o+9]=0;matArray[o+10]=cos;matArray[o+11]=0;
+    matArray[o+12]=x;matArray[o+13]=y;matArray[o+14]=z;matArray[o+15]=1;
+    if(tint){
+      const position=hash(orig,41,seed)*(colors.length-1),cIdx=Math.floor(position);
+      tint.copy(colors[cIdx]).lerp(colors[cIdx+1],position-cIdx);
+      const co=i*3;
+      colArray[co]=tint.r;colArray[co+1]=tint.g;colArray[co+2]=tint.b;
+    }
+  }
+  plants.instanceMatrix.needsUpdate=true;
+  if(plants.instanceColor)plants.instanceColor.needsUpdate=true;
+  plants.computeBoundingSphere();
+}
+
+function materializeVegetationChunk(plants,piece){
+  const data=plants.userData;
+  if(data.built||!piece)return;
+  const fullCount=data.fullCount;
+  const sorted=sortChunkIndices(data.sourceIndices,data.collisionCount,data.seed);
+  data.sourceIndices=sorted;
+  if(data.rawPositions){
+    const flat=new Float64Array(fullCount*2);
+    for(let k=0;k<fullCount;k++){
+      const pair=data.rawPositions[sorted[k]];
+      flat[k*2]=pair[0];flat[k*2+1]=pair[1];
+    }
+    data.flatPositions=flat;
+    data.rawPositions=null;
+  }
+  const matAttr=new T.InstancedBufferAttribute(new Float32Array(fullCount*16),16);
+  matAttr.setUsage(T.DynamicDrawUsage);
+  plants.instanceMatrix=matAttr;
+  plants.instanceColor=new T.InstancedBufferAttribute(new Float32Array(fullCount*3),3);
+  plants.count=fullCount;
+  data.built=true;
+  populateChunkInstances(plants,piece,gridFor(piece));
+}
+
+export function resolveVegetationChunks(rule, count, terrainSize = 0) {
   if (Number.isInteger(rule?.chunks) && rule.chunks >= 1) return Math.min(12, rule.chunks);
-  if (count >= 8000) return 6;
-  if (count >= 2000) return 4;
-  if (count >= 400) return 2;
-  return 1;
+  const auto = count >= 8000 ? 6 : count >= 2000 ? 4 : count >= 400 ? 2 : 1;
+  if (terrainSize >= 128 && count >= 400) {
+    if (terrainSize >= 200 && count >= 50000) return 16;
+    if (terrainSize >= 200 && count >= 2000) return 12;
+    if (count >= 8000) return Math.max(auto, 10);
+    if (count >= 2000) return Math.max(auto, 8);
+    return Math.max(auto, 4);
+  }
+  return auto;
 }
 
 const _cullLocal = new T.Vector3();
-export function updateVegetationVisibility(group, cameraWorldPos, terrainObject, fogFar = 0, stats = null, lodScale = 1, inVR = false) {
+export function updateVegetationVisibility(group, cameraWorldPos, terrainObject, fogFar = 0, stats = null, lodScale = 1, inVR = false, maxChunkBuilds = Infinity) {
   if (!group || !cameraWorldPos) return;
   const target = terrainObject ?? group.parent;
   if (target) {
@@ -815,21 +1000,34 @@ export function updateVegetationVisibility(group, cameraWorldPos, terrainObject,
     _cullLocal.copy(cameraWorldPos);
   }
   const hasFogLimit = Number.isFinite(fogFar) && fogFar > 0;
+  const fogCap = hasFogLimit ? (inVR ? fogFar : fogFar + 1) : 0;
   const densityMult = Number.isFinite(lodScale) ? Math.max(0.25, Math.min(1, lodScale)) : 1;
+  const piece = group.userData.piece;
+  let builtThisCall = 0;
   for (const child of group.children) {
-    const fullCount = child.userData.fullCount ?? child.count;
+    const data = child.userData;
+    const fullCount = data.fullCount ?? child.count;
     if (stats) {
       stats.chunksTotal++;
       stats.instancesTotal += fullCount;
     }
-    const ruleDist = child.userData.viewDistance ?? 0;
-    let maxDist = ruleDist > 0 ? ruleDist : (hasFogLimit ? fogFar + 1 : 0);
+    const ruleDist = data.viewDistance ?? 0;
+    const isGrass = data.isGrass ?? (child.name === 'grass');
+    let maxDist = ruleDist > 0 ? ruleDist : fogCap;
     // In VR, tiny grass blades past 28m vanish into sub-pixel shimmer while wasting Adreno fillrate;
     // the 3-layer regolith ground texture carries distant grass cleanly.
-    if (inVR && child.name === 'grass' && ruleDist <= 0) {
-      maxDist = maxDist > 0 ? Math.min(maxDist, 28) : 28;
+    if (inVR && isGrass && ruleDist <= 0) {
+      maxDist = maxDist > 0 ? Math.min(maxDist, defaultVrGrassCullDistance) : defaultVrGrassCullDistance;
     }
     if (maxDist <= 0 && densityMult >= 1) {
+      if (data.built === false) {
+        if (builtThisCall >= maxChunkBuilds) {
+          if (child.visible) child.visible = false;
+          continue;
+        }
+        materializeVegetationChunk(child, piece);
+        builtThisCall++;
+      }
       if (!child.visible) child.visible = true;
       if (child.count !== fullCount) child.count = fullCount;
       if (stats) {
@@ -840,20 +1038,39 @@ export function updateVegetationVisibility(group, cameraWorldPos, terrainObject,
     }
     let ratio = densityMult;
     if (maxDist > 0) {
-      const center = child.userData.chunkCenter;
-      const radius = child.userData.chunkRadius ?? 0;
-      const dx = _cullLocal.x - center.x;
-      const dz = _cullLocal.z - center.z;
-      const dist = Math.max(0, Math.hypot(dx, dz) - radius);
-      if (dist > maxDist) {
+      const center = data.chunkCenter;
+      const bounds = data.chunkBounds;
+      let edgeDist;
+      if (bounds) {
+        const cx = clamp(_cullLocal.x, bounds.minX, bounds.maxX);
+        const cz = clamp(_cullLocal.z, bounds.minZ, bounds.maxZ);
+        edgeDist = Math.hypot(_cullLocal.x - cx, _cullLocal.z - cz);
+      } else {
+        const radius = data.chunkRadius ?? 0;
+        edgeDist = Math.max(0, Math.hypot(_cullLocal.x - center.x, _cullLocal.z - center.z) - radius);
+      }
+      if (edgeDist > maxDist) {
         if (child.visible) child.visible = false;
         continue;
       }
-      // Uniform density LOD: 100% near -> 40% mid -> 12% far (scaled further by VR adaptive lodScale).
-      ratio *= dist <= maxDist * 0.36 ? 1 : dist <= maxDist * 0.68 ? 0.40 : 0.12;
+      // Keep the chunk the player stands in at 100%, then smoothly thin distant chunks by center
+      // distance so backing up across chunk boundaries does not pop or leave slabs at 100% density.
+      const lodDist = edgeDist <= 0 ? 0 : Math.hypot(_cullLocal.x - center.x, _cullLocal.z - center.z);
+      if (lodDist > maxDist * 0.40) {
+        const t = Math.min(1, (lodDist - maxDist * 0.40) / Math.max(0.001, maxDist * 0.60));
+        ratio *= lerp(1, 0.12, smooth(t));
+      }
+    }
+    if (data.built === false) {
+      if (builtThisCall >= maxChunkBuilds) {
+        if (child.visible) child.visible = false;
+        continue;
+      }
+      materializeVegetationChunk(child, piece);
+      builtThisCall++;
     }
     if (!child.visible) child.visible = true;
-    const minCount = child.userData.collisionCount ?? 0;
+    const minCount = data.collisionCount ?? 0;
     const nextCount = ratio >= 1 ? fullCount : Math.max(minCount, Math.max(1, Math.round(fullCount * ratio)));
     if (child.count !== nextCount) child.count = nextCount;
     if (stats) {
@@ -863,15 +1080,18 @@ export function updateVegetationVisibility(group, cameraWorldPos, terrainObject,
   }
 }
 
-export function terrainVegetation(piece) {
+export function terrainVegetation(piece,options={}) {
   const group=new T.Group(),grid=gridFor(piece);
   group.userData.distribution=[];
+  group.userData.piece=piece;
+  const terrainSize=Math.max(piece.w,piece.d);
+  const lazyThreshold=Number.isFinite(options.lazyThreshold)?options.lazyThreshold:defaultLazyVegetationThreshold;
   let remaining=maxTerrainRuleInstances,remainingColliders=maxTerrainColliders;
   for(const [index,rule] of (piece.terrain.rules??[]).entries()){
     const {requested,positions,area}=scatterPlan(piece,rule,grid,remaining);
     const count=positions?positions.length:Math.min(requested,remaining);
     const collisions=rule.collidable?Math.min(count,remainingColliders):0;
-    const gridN=resolveVegetationChunks(rule,count);
+    const gridN=resolveVegetationChunks(rule,count,terrainSize);
     remaining-=count;
     remainingColliders-=collisions;
     group.userData.distribution[index]={requested,count,area,collisions,chunks:gridN*gridN};
@@ -884,88 +1104,98 @@ export function terrainVegetation(piece) {
     geometry.computeBoundingBox();
     geometry.translate(0,-geometry.boundingBox.min.y+(rule.groundOffset??0),0);
     geometry.computeBoundingBox();
-    const material=rule.model?createModelMaterial(rule.model):
+    const scaledHeight=geometry.boundingBox.max.y-geometry.boundingBox.min.y;
+    const isGrass=isGrassLikeRule(rule,scaledHeight);
+    let material=rule.model?createModelMaterial(rule.model):
       new T.MeshLambertMaterial({color:'#ffffff',side:grass?T.DoubleSide:T.FrontSide,flatShading:true});
+    if(rule.model){
+      material=collapseIdenticalModelMaterials(geometry,material,rule.model);
+      enforceCutoutFoliage(material,rule.model);
+    }
     if(grass&&piece.terrain.grassTexture){
       const map=new T.TextureLoader().load(piece.terrain.grassTexture);
       map.colorSpace=T.SRGBColorSpace;material.map=map;material.userData.ownTexture=true;
     }
-    const colors=rule.colors.map(value=>new T.Color(value)),tint=new T.Color();
-    const chunkLists=new Map();
+    const colors=rule.colors.map(value=>new T.Color(value));
+    const useLazy=!rule.collidable&&count>lazyThreshold;
+    const chunkMap=new Map();
     const halfW=piece.w*.5,halfD=piece.d*.5;
     for(let i=0;i<count;i++){
-      const x=positions?.[i][0]??(hash(i,27,rule.seed)-.5)*.96*piece.w;
-      const z=positions?.[i][1]??(hash(i,27,rule.seed+1)-.5)*.96*piece.d;
+      const x=positions?positions[i][0]:(hash(i,27,rule.seed)-.5)*.96*piece.w;
+      const z=positions?positions[i][1]:(hash(i,27,rule.seed+1)-.5)*.96*piece.d;
       const col=gridN===1?0:Math.max(0,Math.min(gridN-1,Math.floor(((x+halfW)/Math.max(piece.w,1e-6))*gridN)));
       const row=gridN===1?0:Math.max(0,Math.min(gridN-1,Math.floor(((z+halfD)/Math.max(piece.d,1e-6))*gridN)));
       const key=row*gridN+col;
-      let list=chunkLists.get(key);
-      if(!list){list=[];chunkLists.set(key,list);}
-      list.push(i);
+      let entry=chunkMap.get(key);
+      if(!entry){
+        entry={list:[],minX:x,maxX:x,minZ:z,maxZ:z,collisions:0};
+        chunkMap.set(key,entry);
+      }else{
+        if(x<entry.minX)entry.minX=x;if(x>entry.maxX)entry.maxX=x;
+        if(z<entry.minZ)entry.minZ=z;if(z>entry.maxZ)entry.maxZ=z;
+      }
+      if(i<collisions)entry.collisions++;
+      entry.list.push(i);
     }
-    for(const indices of chunkLists.values()){
+    for(const entry of chunkMap.values()){
+      const chunkCount=entry.list.length;
+      const chunkCenter=new T.Vector3((entry.minX+entry.maxX)*.5,0,(entry.minZ+entry.maxZ)*.5);
+      const chunkRadius=Math.hypot((entry.maxX-entry.minX)*.5,(entry.maxZ-entry.minZ)*.5);
+      const chunkBounds={minX:entry.minX,maxX:entry.maxX,minZ:entry.minZ,maxZ:entry.maxZ};
+      if(useLazy){
+        const plants=new T.InstancedMesh(geometry,material,0);
+        plants.name=rule.kind;
+        plants.visible=false;
+        plants.receiveShadow=!isGrass;
+        plants.userData={
+          ruleIndex:index,seed:rule.seed,variation:rule.variation,
+          collidable:false,collisionCount:0,fullCount:chunkCount,
+          requestedCount:requested,built:false,isGrass,colors,
+          rawPositions:positions,flatPositions:null,
+          sourceIndices:Int32Array.from(entry.list),
+          scatter:rule.scatter,viewDistance:rule.viewDistance??0,
+          chunkCenter,chunkRadius,chunkBounds,
+        };
+        group.add(plants);
+        continue;
+      }
       // Deterministic spatial thinning: keep colliders first, shuffle remaining instances
       // so LOD count reductions thin uniformly across the whole chunk without edge popping.
-      if(indices.length>2){
-        indices.sort((a,b)=>{
-          const ca=a<collisions?0:1,cb=b<collisions?0:1;
-          if(ca!==cb)return ca-cb;
-          return hash(a,97,rule.seed)-hash(b,97,rule.seed);
-        });
-      }
-      const chunkCount=indices.length;
+      const indices=sortChunkIndices(entry.list,collisions,rule.seed);
       const plants=new T.InstancedMesh(geometry,material,chunkCount);
       plants.name=rule.kind;
-      let chunkCollisions=0;
-      const chunkPositions=new Array(chunkCount);
-      for(let k=0;k<chunkCount;k++){
-        const orig=indices[k];
-        if(orig<collisions)chunkCollisions++;
-        chunkPositions[k]=positions?.[orig]??[(hash(orig,27,rule.seed)-.5)*.96*piece.w,(hash(orig,27,rule.seed+1)-.5)*.96*piece.d];
+      let flatPositions=null;
+      if(positions){
+        flatPositions=new Float64Array(chunkCount*2);
+        for(let k=0;k<chunkCount;k++){
+          const pair=positions[indices[k]];
+          flatPositions[k*2]=pair[0];flatPositions[k*2+1]=pair[1];
+        }
       }
       plants.userData={
         ruleIndex:index,seed:rule.seed,variation:rule.variation,
-        collidable:rule.collidable,collisionCount:chunkCollisions,fullCount:chunkCount,
-        requestedCount:requested,positions:chunkPositions,sourceIndices:indices,
+        collidable:rule.collidable,collisionCount:entry.collisions,fullCount:chunkCount,
+        requestedCount:requested,built:true,isGrass,colors,
+        flatPositions,sourceIndices:indices,
         scatter:rule.scatter,viewDistance:rule.viewDistance??0,
-        chunkCenter:new T.Vector3(),chunkRadius:0,
+        chunkCenter,chunkRadius,chunkBounds,
       };
       plants.instanceMatrix.setUsage(T.DynamicDrawUsage);
-      plants.receiveShadow=true;
-      for(let k=0;k<chunkCount;k++){
-        const orig=indices[k];
-        const position=hash(orig,41,rule.seed)*(colors.length-1),cIdx=Math.floor(position);
-        plants.setColorAt(k,tint.copy(colors[cIdx]).lerp(colors[cIdx+1],position-cIdx));
-      }
+      plants.instanceColor=new T.InstancedBufferAttribute(new Float32Array(chunkCount*3),3);
+      plants.receiveShadow=!isGrass;
+      populateChunkInstances(plants,piece,grid);
       group.add(plants);
     }
   }
-  updateTerrainVegetation(group,piece);
   return group;
 }
 
 export function updateTerrainVegetation(group,piece){
-  const grid=gridFor(piece),plant=new T.Object3D();
+  group.userData.piece=piece;
+  const grid=gridFor(piece);
   for(const plants of group.children){
-    const {seed,variation,positions,sourceIndices,scatter}=plants.userData;
-    let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity;
-    for(let i=0;i<plants.count;i++){
-      const orig=sourceIndices?.[i]??i;
-      const x=positions?.[i][0]??(hash(orig,27,seed)-.5)*.96*piece.w;
-      const z=positions?.[i][1]??(hash(orig,27,seed+1)-.5)*.96*piece.d;
-      if(x<minX)minX=x;if(x>maxX)maxX=x;if(z<minZ)minZ=z;if(z>maxZ)maxZ=z;
-      plant.position.set(x,localHeight(grid,x,z),z);
-      plant.rotation.y=scatter?T.MathUtils.degToRad(scatter.yaw+hash(orig,27,seed+2)*scatter.yawVariation):hash(orig,27,seed+2)*Math.PI*2;
-      plant.scale.setScalar(lerp(Math.max(.05,1-variation),1+variation,hash(orig,27,seed+3)));
-      plant.updateMatrix();
-      plants.setMatrixAt(i,plant.matrix);
-    }
-    if(plants.count>0&&plants.userData.chunkCenter){
-      plants.userData.chunkCenter.set((minX+maxX)*.5,0,(minZ+maxZ)*.5);
-      plants.userData.chunkRadius=Math.hypot((maxX-minX)*.5,(maxZ-minZ)*.5);
-    }
-    plants.instanceMatrix.needsUpdate=true;
-    plants.computeBoundingSphere();
+    if(plants.userData.built===false)continue;
+    populateChunkInstances(plants,piece,grid);
   }
 }
 
