@@ -186,6 +186,19 @@ export function normalizeSculpt(raw){
       option.sound=value.sound;
       if(Number.isFinite(value.soundVolume))option.soundVolume=bounded(value.soundVolume,0,1,.85);
     }
+    if(Array.isArray(value?.soundTracks)){
+      const tracks=value.soundTracks.slice(0,6).flatMap(t=>{
+        if(!t||typeof t.clip!=='string'||!isSoundClip(t.clip))return [];
+        const mode=['loop','once','animation'].includes(t.mode)?t.mode:'animation';
+        return [{
+          clip:t.clip,
+          volume:bounded(t.volume,0,1,.85),
+          mode,
+          delay:bounded(t.delay,0,10,0),
+        }];
+      });
+      if(tracks.length)option.soundTracks=tracks;
+    }
     if(Object.keys(option).length)clipOptions[i]=option;
   }
   const embeddedSounds=normalizeSoundAssets(raw.embeddedSounds).slice(0,6);

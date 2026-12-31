@@ -260,14 +260,11 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
           <label>Animation <select data-ui="clip"></select></label>
           <button data-ui="default-motion">Charger le préréglage choisi</button>
           <fieldset style="margin:6px 0;padding:7px;border:1px solid #486270;border-radius:5px;display:grid;gap:5px">
-            <legend>Son de cette animation</legend>
-            <label>Clip joué à « Lire » / en jeu <select data-ui="clip-sound"></select></label>
-            <label>Volume <input data-ui="clip-sound-volume" type="range" min="0" max="1" step=".05" value=".85"></label>
+            <legend>Sons de cette animation (multi-pistes)</legend>
+            <div data-ui="clip-sound-tracks" style="display:grid;gap:6px"></div>
             <div class="entity-actions">
+              <button type="button" data-ui="clip-sound-add">+ Piste</button>
               <button type="button" data-ui="clip-sound-studio">🎙 Nouveau son</button>
-              <button type="button" data-ui="clip-sound-edit" title="Réouvrir ce son dans le Studio audio pour le modifier / effets / re-compresser" disabled>✎ Modifier</button>
-              <button type="button" data-ui="clip-sound-test">▶ Tester</button>
-              <button type="button" data-ui="clip-sound-delete" title="Supprimer ce son intégré de l’entité" disabled>⌫</button>
             </div>
           </fieldset>
           <label>Nom de la variante <input data-ui="variant-name" maxlength="40"></label>
@@ -791,98 +788,155 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
       ...models.filter(model=>model.id!==id).map(model=>option('model:'+model.id,model.name)));
     if(Array.from(part.options).some(option=>option.value===prior))part.value=prior;
   }
-  let clipAudioCtx=null,clipAudioSource=null,lastLoopCycle=-1;
-  function stopClipSound(){
-    if(clipAudioSource){try{clipAudioSource.stop();}catch{}clipAudioSource=null;}
-  }
-  async function playClipSound(slot=clipIndex()){
+  let clipAudioCtx=null,lastLoopCycle=-1;
+  const activeTrackNodes=new Set(),activeTrackTimers=new Set(),loopingTracks=new Map();
+  function getTracks(slot=clipIndex()){
     const opts=data?.clipOptions?.[slot];
-    const clipId=opts?.sound;
-    if(!clipId)return;
-    stopClipSound();
+    if(Array.isArray(opts?.soundTracks))return opts.soundTracks;
+    if(opts?.sound)return [{clip:opts.sound,volume:opts.soundVolume??.85,mode:'animation',delay:0}];
+    return [];
+  }
+  function setTracks(slot,tracks){
+    const o=((data.clipOptions??={})[slot]??={});
+    const clean=tracks.slice(0,6);
+    if(clean.length){
+      o.soundTracks=clean;
+      o.sound=clean[0].clip;o.soundVolume=clean[0].volume;
+    }else{
+      delete o.soundTracks;delete o.sound;delete o.soundVolume;
+    }
+    syncClipSoundUI();edit();
+  }
+  function stopAllTrackSounds(){
+    for(const t of activeTrackTimers)clearTimeout(t);
+    activeTrackTimers.clear();
+    for(const src of activeTrackNodes){try{src.stop();}catch{}}
+    activeTrackNodes.clear();
+    loopingTracks.clear();
+  }
+  async function decodeClipBuffer(clipId){
+    const Ctx=globalThis.AudioContext??globalThis.webkitAudioContext;
+    clipAudioCtx??=new Ctx();
+    await clipAudioCtx.resume();
+    const embedded=(data?.embeddedSounds??[]).find(a=>a.id===clipId);
+    if(embedded){
+      const b64=embedded.data.slice(embedded.data.indexOf(',')+1);
+      const bytes=Uint8Array.from(atob(b64),c=>c.charCodeAt(0));
+      return await clipAudioCtx.decodeAudioData(bytes.buffer);
+    }
+    return synthesizeMapSound(clipAudioCtx,clipId)?.[0]??null;
+  }
+  async function startTrack(track,trackKey=null){
+    if(!track?.clip)return;
     try{
-      const Ctx=globalThis.AudioContext??globalThis.webkitAudioContext;
-      clipAudioCtx??=new Ctx();
-      await clipAudioCtx.resume();
-      const embedded=(data?.embeddedSounds??[]).find(a=>a.id===clipId);
-      let buf=null;
-      if(embedded){
-        const b64=embedded.data.slice(embedded.data.indexOf(',')+1);
-        const bytes=Uint8Array.from(atob(b64),c=>c.charCodeAt(0));
-        buf=await clipAudioCtx.decodeAudioData(bytes.buffer);
-      }else{
-        const list=synthesizeMapSound(clipAudioCtx,clipId);
-        buf=list?.[0]??null;
-      }
+      const buf=await decodeClipBuffer(track.clip);
       if(!buf)return;
-      const src=clipAudioCtx.createBufferSource(),gain=clipAudioCtx.createGain();
-      src.buffer=buf;
-      gain.gain.value=opts?.soundVolume??.85;
-      src.connect(gain).connect(clipAudioCtx.destination);
-      src.onended=()=>{if(clipAudioSource===src)clipAudioSource=null;src.disconnect();gain.disconnect();};
-      src.start();clipAudioSource=src;
+      if(track.mode==='loop'&&trackKey!==null&&loopingTracks.has(trackKey))return;
+      const fire=()=>{
+        const src=clipAudioCtx.createBufferSource(),gain=clipAudioCtx.createGain();
+        src.buffer=buf;
+        src.loop=track.mode==='loop';
+        gain.gain.value=track.volume??.85;
+        src.connect(gain).connect(clipAudioCtx.destination);
+        activeTrackNodes.add(src);
+        if(track.mode==='loop'&&trackKey!==null)loopingTracks.set(trackKey,src);
+        src.onended=()=>{
+          activeTrackNodes.delete(src);
+          if(trackKey!==null&&loopingTracks.get(trackKey)===src)loopingTracks.delete(trackKey);
+          src.disconnect();gain.disconnect();
+        };
+        src.start();
+      };
+      if((track.delay??0)>0.01&&track.mode!=='loop'){
+        const id=setTimeout(()=>{activeTrackTimers.delete(id);fire();},track.delay*1000);
+        activeTrackTimers.add(id);
+      }else fire();
     }catch{status('Impossible de lire ce son.');}
   }
-  function syncClipSoundUI(){
-    const sel=$('clip-sound'),vol=$('clip-sound-volume');
-    if(!sel||!vol)return;
-    const opts=data?.clipOptions?.[clipIndex()]??{};
+  function triggerClipSounds(slot=clipIndex(),isLoopCycle=false){
+    const tracks=getTracks(slot);
+    tracks.forEach((track,idx)=>{
+      // 'loop' tracks start once and keep looping smoothly without cutting on animation restart.
+      if(track.mode==='loop'){if(!loopingTracks.has(idx))void startTrack(track,idx);return;}
+      // 'once' tracks play out fully without being cut on cycle rollover.
+      if(track.mode==='once'){if(!isLoopCycle)void startTrack(track);return;}
+      // 'animation' tracks re-trigger cleanly on each cycle.
+      void startTrack(track);
+    });
+  }
+  function clipSoundChoices(){
     const embedded=data?.embeddedSounds??[];
-    const items=[
-      ['','(Aucun son)'],
+    return [
+      ['','(Choisir un son)'],
       ...embedded.map(a=>[a.id,'🎙 '+a.name]),
       ...Object.keys(larryClips).map(id=>[id,'Entité · '+id.replace('larry-','')]),
       ...Object.entries(surfaceSounds).map(([id,label])=>[id,label]),
       ...Object.entries(ambientSounds).map(([id,label])=>[id,label]),
     ];
-    sel.replaceChildren(...items.map(([id,label])=>option(id,label)));
-    sel.value=opts.sound??'';
-    vol.value=String(opts.soundVolume??.85);
-    const isEmbedded=Boolean(embedded.some(a=>a.id===sel.value));
-    if($('clip-sound-edit'))$('clip-sound-edit').disabled=!isEmbedded;
-    if($('clip-sound-delete'))$('clip-sound-delete').disabled=!isEmbedded;
   }
-  if($('clip-sound'))$('clip-sound').onchange=()=>{
-    const slot=clipIndex(),val=$('clip-sound').value;
-    if(!val){if(data.clipOptions?.[slot]){delete data.clipOptions[slot].sound;delete data.clipOptions[slot].soundVolume;}}
-    else{const o=((data.clipOptions??={})[slot]??={});o.sound=val;o.soundVolume=Number($('clip-sound-volume').value);}
-    syncClipSoundUI();edit();
-  };
-  if($('clip-sound-volume'))$('clip-sound-volume').oninput=()=>{
-    const slot=clipIndex();
-    if(data.clipOptions?.[slot]?.sound){data.clipOptions[slot].soundVolume=Number($('clip-sound-volume').value);edit();}
-  };
-  if($('clip-sound-test'))$('clip-sound-test').onclick=()=>void playClipSound(clipIndex());
-  if($('clip-sound-edit'))$('clip-sound-edit').onclick=()=>{
-    const clipId=$('clip-sound')?.value;
-    const existing=(data.embeddedSounds??[]).find(a=>a.id===clipId);
-    if(!existing){status('Sélectionne d’abord un son créé avec le Studio audio (🎙).');return;}
-    stopClipSound();
-    openAudioStudio({
-      initialName:existing.name,
-      initialDataUrl:existing.data,
-      onSave:({name,dataUrl})=>{
-        const updated={id:existing.id,name,data:dataUrl};
-        const next=normalizeSoundAssets((data.embeddedSounds??[]).map(a=>a.id===existing.id?updated:a)).slice(0,6);
-        if(!next.some(a=>a.id===existing.id)){status('Son refusé (taille > 450 ko).');return;}
-        data.embeddedSounds=next;
-        syncClipSoundUI();edit();
-        status(`Son « ${name} » mis à jour !`);
-      },
-    });
-  };
-  if($('clip-sound-delete'))$('clip-sound-delete').onclick=()=>{
-    const clipId=$('clip-sound')?.value;
-    const existing=(data.embeddedSounds??[]).find(a=>a.id===clipId);
-    if(!existing)return;
-    stopClipSound();
-    const rest=(data.embeddedSounds??[]).filter(a=>a.id!==clipId);
-    if(rest.length)data.embeddedSounds=rest;else delete data.embeddedSounds;
-    for(const opt of Object.values(data.clipOptions??{})){
-      if(opt?.sound===clipId){delete opt.sound;delete opt.soundVolume;}
+  function syncClipSoundUI(){
+    const host=$('clip-sound-tracks');
+    if(!host)return;
+    const slot=clipIndex(),tracks=getTracks(slot),choices=clipSoundChoices();
+    const embeddedIds=new Set((data?.embeddedSounds??[]).map(a=>a.id));
+    host.replaceChildren();
+    if(!tracks.length){
+      const empty=document.createElement('p');
+      empty.className='hint';empty.style.margin='0';
+      empty.textContent='Aucune piste — clique « + Piste » ou « 🎙 Nouveau son ».';
+      host.append(empty);return;
     }
-    syncClipSoundUI();edit();
-    status(`Son « ${existing.name} » supprimé de l’entité.`);
+    tracks.forEach((track,idx)=>{
+      const card=document.createElement('div');
+      card.style.cssText='border:1px solid #3c4d5b;border-radius:4px;padding:5px;display:grid;gap:4px;background:#1d252d';
+      const sel=document.createElement('select');
+      for(const [id,label] of choices)sel.append(option(id,label));
+      sel.value=track.clip??'';
+      sel.onchange=()=>{
+        const next=tracks.map(t=>({...t}));
+        next[idx].clip=sel.value;
+        setTracks(slot,next.filter(t=>t.clip));
+      };
+      const row=document.createElement('div');
+      row.style.cssText='display:grid;grid-template-columns:1fr 56px 56px;gap:4px;align-items:center';
+      const mode=document.createElement('select');
+      mode.append(option('loop','Boucle libre'),option('once','Complet (sans cut)'),option('animation','Avec l’anim'));
+      mode.value=track.mode??'animation';
+      mode.onchange=()=>{const next=tracks.map(t=>({...t}));next[idx].mode=mode.value;setTracks(slot,next);};
+      const vol=document.createElement('input');
+      vol.type='number';vol.min='0';vol.max='100';vol.step='5';vol.title='Volume (%)';vol.value=String(Math.round((track.volume??.85)*100));
+      vol.onchange=()=>{const next=tracks.map(t=>({...t}));next[idx].volume=T.MathUtils.clamp((vol.valueAsNumber||0)/100,0,1);setTracks(slot,next);};
+      const del=document.createElement('input');
+      del.type='number';del.min='0';del.max='10';del.step='0.05';del.title='Décalage (s)';del.value=String(Number((track.delay??0).toFixed(2)));
+      del.onchange=()=>{const next=tracks.map(t=>({...t}));next[idx].delay=T.MathUtils.clamp(del.valueAsNumber||0,0,10);setTracks(slot,next);};
+      row.append(mode,vol,del);
+      const btns=document.createElement('div');btns.className='entity-actions';
+      const bPlay=document.createElement('button');bPlay.type='button';bPlay.textContent='▶';bPlay.title='Tester';
+      bPlay.onclick=()=>void startTrack({...track,mode:'once',delay:0});
+      const bEdit=document.createElement('button');bEdit.type='button';bEdit.textContent='✎';bEdit.title='Modifier dans Studio audio';
+      bEdit.disabled=!embeddedIds.has(track.clip);
+      bEdit.onclick=()=>{
+        const existing=(data.embeddedSounds??[]).find(a=>a.id===track.clip);if(!existing)return;
+        stopAllTrackSounds();
+        openAudioStudio({initialName:existing.name,initialDataUrl:existing.data,onSave:({name,dataUrl})=>{
+          const updated={id:existing.id,name,data:dataUrl};
+          const nextEmb=normalizeSoundAssets((data.embeddedSounds??[]).map(a=>a.id===existing.id?updated:a)).slice(0,6);
+          if(!nextEmb.some(a=>a.id===existing.id)){status('Son refusé (taille > 450 ko).');return;}
+          data.embeddedSounds=nextEmb;syncClipSoundUI();edit();status(`Son « ${name} » mis à jour !`);
+        }});
+      };
+      const bRm=document.createElement('button');bRm.type='button';bRm.textContent='⌫';bRm.title='Retirer cette piste';
+      bRm.onclick=()=>{stopAllTrackSounds();setTracks(slot,tracks.filter((_,i)=>i!==idx));};
+      btns.append(bPlay,bEdit,bRm);
+      card.append(sel,row,btns);
+      host.append(card);
+    });
+  }
+  if($('clip-sound-add'))$('clip-sound-add').onclick=()=>{
+    const slot=clipIndex(),tracks=getTracks(slot);
+    if(tracks.length>=6){status('Maximum 6 pistes audio par animation.');return;}
+    const fallback=data.embeddedSounds?.[0]?.id??'larry-step';
+    setTracks(slot,[...tracks,{clip:fallback,volume:.85,mode:'animation',delay:0}]);
   };
   if($('clip-sound-studio'))$('clip-sound-studio').onclick=()=>{
     openAudioStudio({onSave:({name,dataUrl})=>{
@@ -890,14 +944,13 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
       const next=normalizeSoundAssets([...(data.embeddedSounds??[]),asset]).slice(0,6);
       if(!next.some(a=>a.id===asset.id)){status('Limite atteinte (6 sons max par entité) ou taille > 450 ko.');return;}
       data.embeddedSounds=next;
-      const o=((data.clipOptions??={})[clipIndex()]??={});
-      o.sound=asset.id;o.soundVolume=Number($('clip-sound-volume')?.value??.85);
-      syncClipSoundUI();edit();
-      status(`Son « ${name} » attaché à cette animation — clique sur « Lire » !`);
+      const slot=clipIndex(),tracks=getTracks(slot);
+      setTracks(slot,[...tracks,{clip:asset.id,volume:.85,mode:'loop',delay:0}]);
+      status(`Son « ${name} » ajouté en nouvelle piste — choisis Boucle / Complet / Avec l’anim !`);
     }});
   };
   function stop(){
-    stopClipSound();lastLoopCycle=-1;
+    stopAllTrackSounds();lastLoopCycle=-1;
     started=null;$('play').textContent='Lire';
     if(rig)applySculptPose(rig,pose,$('mode').value==='animation'?offsets:undefined);
     requestRender();
@@ -1707,7 +1760,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     if(playTime>=clipDuration(previewFrames()))playTime=0;
     lastLoopCycle=0;
     started=performance.now()-playTime*1000;$('play').textContent='Pause';
-    void playClipSound(clipIndex());
+    triggerClipSounds(clipIndex(),false);
     requestRender();
   };
   const buffer=()=>mesh.geometry.attributes.position;
@@ -2244,7 +2297,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   listen(canvas,'pointerleave',()=>{cancelEstimate(false);cursor(null);});
   function close(){
     if(!canLeave())return;
-    cancelEstimate(false);stopReactionPreview();stopClipSound();if(clipAudioCtx?.close)void clipAudioCtx.close().catch(()=>{});void audition?.close();
+    cancelEstimate(false);stopReactionPreview();stopAllTrackSounds();if(clipAudioCtx?.close)void clipAudioCtx.close().catch(()=>{});void audition?.close();
     light.shadow.map?.dispose();renderer.shadowMap.enabled=previousShadows;
     events.abort();observer.disconnect();cancelAnimationFrame(raf);controls.dispose();subGizmo.detach();subGizmoHelper.removeFromParent();subGizmo.dispose();for(const t of subTexCache.values())t.dispose();subTexCache.clear();rig?.dispose();
     ghostRig?.dispose();ghostMaterial.dispose();clearSculptPreview();clearSubPreview();
@@ -2330,7 +2383,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
         playTime=loop?elapsed%duration:Math.min(elapsed,duration);
         if(loop){
           const cycle=Math.floor(elapsed/Math.max(.05,duration));
-          if(cycle!==lastLoopCycle){lastLoopCycle=cycle;void playClipSound(clipIndex());}
+          if(cycle!==lastLoopCycle){lastLoopCycle=cycle;triggerClipSounds(clipIndex(),true);}
         }
         const sampled=sampleSculptClip(frames,playTime,loop);
         if(sampled)applySculptPose(rig,sampled,sampleSculptClip(frames,playTime,loop,'offsets'));

@@ -54,15 +54,26 @@ export function createLarryAudio(audio){
         const slots=slotsFor(def);
         const isLarry=def.look==='larry';
         const clipOpt=def.sculpt?.clipOptions?.[pose.state];
-        const stateSound=clipOpt?.sound;
-        if(!isLarry&&!slots.idle&&!slots.alert&&!slots.step&&!stateSound)continue;
+        const tracks=Array.isArray(clipOpt?.soundTracks)&&clipOpt.soundTracks.length
+          ?clipOpt.soundTracks
+          :(clipOpt?.sound?[{clip:clipOpt.sound,volume:clipOpt.soundVolume??.85,mode:'animation',delay:0}]:[]);
+        if(!isLarry&&!slots.idle&&!slots.alert&&!slots.step&&!tracks.length)continue;
         let state=voices.get(pose.id);
-        if(!state){state={x:pose.x,z:pose.z,travel:0,nextBreath:time+900,state:-1};voices.set(pose.id,state);}
+        if(!state){state={x:pose.x,z:pose.z,travel:0,nextBreath:time+900,state:-1,nextLoop:0};voices.set(pose.id,state);}
         const moved=Math.hypot(pose.x-state.x,pose.z-state.z);
         state.x=pose.x;state.z=pose.z;
         if(moved<1)state.travel+=moved;
-        if(pose.state!==state.state&&stateSound){
-          audio.playSurface(profile(stateSound,clipOpt.soundVolume??.85,24),pose);
+        if(pose.state!==state.state&&tracks.length){
+          for(const t of tracks){
+            audio.playSurface(profile(t.clip,t.volume??.85,24),pose);
+          }
+          state.nextLoop=time+2200;
+        }else if(tracks.length&&time>=state.nextLoop){
+          const loopTracks=tracks.filter(t=>t.mode==='loop');
+          if(loopTracks.length){
+            for(const t of loopTracks)audio.playSurface(profile(t.clip,t.volume??.85,24),pose);
+            state.nextLoop=time+2200;
+          }
         }else if(pose.state===1&&state.state!==1){
           if(slots.alert)audio.playSurface(profile(slots.alert,.78,24),pose);
           else if(isLarry)audio.playSurface(hunt,pose);
