@@ -1161,12 +1161,15 @@ export function updateVegetationVisibility(group, cameraWorldPos, terrainObject,
         if (child.visible) child.visible = false;
         continue;
       }
-      // Keep the chunk the player stands in at 100%, then smoothly thin distant chunks with a
-      // quadratic falloff starting at 28% of maxDist so fog-edge grass doesn't choke fillrate.
-      const lodDist = edgeDist <= 0 ? 0 : Math.hypot(_cullLocal.x - center.x, _cullLocal.z - center.z);
-      if (lodDist > maxDist * 0.28) {
-        const t = Math.min(1, (lodDist - maxDist * 0.28) / Math.max(0.001, maxDist * 0.72));
-        ratio *= 0.08 + 0.92 * (1 - t) * (1 - t);
+      // Keep non-grass (trees/rocks) at 100% inside fog so they never pop in beside the player.
+      // Smoothly thin distant grass chunks with a quadratic falloff starting at 28% of maxDist so
+      // fog-edge grass doesn't choke Adreno fillrate.
+      if (isGrass) {
+        const lodDist = edgeDist <= 0 ? 0 : Math.hypot(_cullLocal.x - center.x, _cullLocal.z - center.z);
+        if (lodDist > maxDist * 0.28) {
+          const t = Math.min(1, (lodDist - maxDist * 0.28) / Math.max(0.001, maxDist * 0.72));
+          ratio *= 0.08 + 0.92 * (1 - t) * (1 - t);
+        }
       }
     }
     if (data.built === false) {
