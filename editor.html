@@ -132,6 +132,16 @@
   .header-actions{display:flex;gap:4px;margin-left:auto;flex-wrap:wrap;min-width:0}
   .header-actions a,.header-actions .file,.header-actions button{min-height:28px;padding:5px 7px;font-size:12px;white-space:nowrap}
   .header>a{font-size:12px;white-space:nowrap}
+  label.check{display:flex!important;flex-direction:row!important;align-items:center!important;gap:7px;cursor:pointer;line-height:1.25}
+  label.check input[type=checkbox]{width:auto!important;min-height:0!important;margin:0;flex-shrink:0;accent-color:var(--accent)}
+  #surface-relief{grid-column:1/-1;display:flex;flex-direction:column;gap:8px;margin:4px 0;padding:8px 9px;border:1px solid #353e48;border-radius:6px;background:#1b1f26}
+  #surface-relief>summary{cursor:pointer;font-weight:650;color:#d6e0ea;padding:2px 0}
+  #surface-relief[open]>summary{margin-bottom:6px;padding-bottom:6px;border-bottom:1px solid #303842}
+  #surface-relief .file,#surface-relief button,#surface-relief label:not(.check){width:100%;box-sizing:border-box}
+  #surface-relief .relief-stack{display:flex;flex-direction:column;gap:8px}
+  #surface-controls .fields>.file,#surface-controls .fields>button{grid-column:1/-1;width:100%;box-sizing:border-box}
+  #surface-material-editor{margin:4px 0;padding:8px 9px;border:1px solid #353e48;border-radius:6px;background:#1b1f26}
+  #surface-material-editor .fields{margin-top:8px}
   main{display:grid;grid-template-columns:60px minmax(0,1fr) var(--side-width);
     flex:1;min-height:0;overflow:hidden;max-width:none;
     margin:0;padding:5px;gap:5px;align-items:stretch}
@@ -821,19 +831,21 @@
             <label>Teinte<input id="p-color" type="color"></label>
             <section id="surface-material-editor" class="wide" hidden></section>
             <h3 class="wide">Textures et création</h3>
-          <label class="file">Image de texture<input id="texture-file" type="file" accept="image/png,image/jpeg,image/webp"></label>
+          <label class="file wide">Image de texture<input id="texture-file" type="file" accept="image/png,image/jpeg,image/webp"></label>
+          <button id="texture-clear" class="wide">Retirer l’image</button>
+          <button id="texture-paint" class="wide">Créer une texture · motifs et pinceaux</button>
           <label class="check wide"><input id="normal-auto-generate" type="checkbox"><span>Auto-relief à l’import d’image (Normal Map)</span></label>
-          <details id="surface-relief">
+          <details id="surface-relief" class="wide">
             <summary>Relief à la lumière (Normal Map)</summary>
-            <button type="button" id="normal-from-texture" class="wide">Générer depuis la texture de la pièce</button>
-            <label class="check wide"><input id="normal-map-invert" type="checkbox"><span>Inverser creux / bosses</span></label>
-            <label class="file">Importer une carte de normales<input id="normal-map-file" type="file" accept="image/png,image/jpeg,image/webp"></label>
-            <label class="file">Générer depuis une image en niveaux de gris<input id="height-map-file" type="file" accept="image/png,image/jpeg,image/webp"></label>
-            <label>Intensité du relief <input id="normal-map-strength" type="range" min="0" max="4" step=".05" value="1"></label>
-            <button type="button" id="normal-map-remove">Retirer le relief</button>
+            <div class="relief-stack">
+              <button type="button" id="normal-from-texture" class="wide">Générer depuis la texture de la pièce</button>
+              <label class="check wide"><input id="normal-map-invert" type="checkbox"><span>Inverser creux / bosses</span></label>
+              <label class="file">Importer une carte de normales<input id="normal-map-file" type="file" accept="image/png,image/jpeg,image/webp"></label>
+              <label class="file">Générer depuis une image en niveaux de gris<input id="height-map-file" type="file" accept="image/png,image/jpeg,image/webp"></label>
+              <label>Intensité du relief <input id="normal-map-strength" type="range" min="0" max="4" step=".05" value="1"></label>
+              <button type="button" id="normal-map-remove">Retirer le relief</button>
+            </div>
           </details>
-            <button id="texture-clear">Retirer l’image</button>
-            <button id="texture-paint" class="wide">Créer une texture · motifs et pinceaux</button>
             <h3 class="wide">Projection et répétition</h3>
           <div class="wide fields" id="terrain-texture-density-fields" hidden>
               <label>Projection du relief<select id="terrain-projection"><option value="flat">Vue de dessus</option><option value="triplanar">Sur les pentes et parois</option><option value="regolith">Régolithe à deux échelles</option></select></label>
@@ -844,7 +856,7 @@
             <label>Rotation de texture (°)<input id="p-uvRotation" type="number" min="-360" max="360" step="5"></label>
             <label>Décalage texture X<input id="p-uvOffsetX" type="number" min="-100" max="100" step=".1"></label>
             <label>Décalage texture Y<input id="p-uvOffsetY" type="number" min="-100" max="100" step=".1"></label>
-            <label class="wide">Aligner texture au monde (sans raccords)<input id="p-worldUv" type="checkbox"></label>
+            <label class="check wide"><input id="p-worldUv" type="checkbox"><span>Aligner texture au monde (sans raccords)</span></label>
             <button id="uv-reset" class="wide">Réinitialiser la position de texture</button>
             <label class="wide">Préréglage<select id="surface"><option value="">Choisir une surface</option><option value="normal">Normale</option><option value="ice">Glace</option><option value="rubber">Caoutchouc</option><option value="moon">Faible gravité</option></select></label>
             <label>Adhérence<input id="p-grip" type="number" step=".05"></label>
