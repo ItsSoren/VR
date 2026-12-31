@@ -518,9 +518,15 @@ export function applyTerrainProjection(material,piece){
         float veins3=smoothstep(-.75,.75,sin(macro.x*regolithVeinScale*.43-macro.y*regolithVeinScale*.31)+cos(macro.y*regolithVeinScale*.59+macro.x*regolithVeinScale*.22)*.6);
         vec4 mixedDust=mix(ySample,texture2D(map,terrainUv(alt)+.371),clamp(regolithBlend+veins*.29,0.,1.));
         mixedDust=mix(mixedDust,texture2D(map,terrainUv(alt3)+.193),clamp(regolithBlend*.65*veins3,0.,.65));
-        mixedDust.rgb*=mix(1.,.74+veins*.43,regolithContrast/.43);
-        float tintMask=smoothstep(.15,.9,veins*.55+veins3*.45);
-        mixedDust.rgb=mix(mixedDust.rgb,mixedDust.rgb*mix(vec3(1.),regolithTintColor*1.6,tintMask),regolithTintNoise);
+        mixedDust.rgb*=mix(1.,.74+veins*.43,clamp(regolithContrast,0.,1.));
+        float n1=sin(macro.x*regolithVeinScale+sin(macro.y*regolithVeinScale*.73))*.5;
+        float n2=sin(macro.y*regolithVeinScale*1.31-macro.x*regolithVeinScale*.41)*.32;
+        float n3=sin((macro.x*.27+macro.y*.33)*regolithVeinScale*1.9+cos(macro.x*regolithVeinScale*.52))*.18;
+        float tintMask=smoothstep(.08,.92,.5+.5*(n1+n2+n3));
+        float tintPeak=max(regolithTintColor.r,max(regolithTintColor.g,regolithTintColor.b));
+        vec3 safeTint=tintPeak>.08?clamp(regolithTintColor*min(2.6,max(1.,.85/tintPeak)),0.,1.):regolithTintColor;
+        vec3 tintFactor=mix(vec3(1.),safeTint,tintMask);
+        mixedDust.rgb*=mix(vec3(1.),tintFactor*mix(.92,1.06,tintMask),clamp(regolithTintNoise,0.,1.));
         diffuseColor*=xSample*weight.x+mixedDust*weight.y+zSample*weight.z;
         `:'diffuseColor*=xSample*weight.x+ySample*weight.y+zSample*weight.z;'}
       #endif
