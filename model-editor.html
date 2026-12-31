@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#191d23">
-<title>GORILLA / FOUNDRY · Atelier de modèles R130.1</title>
+<title>GORILLA / FOUNDRY · Atelier de modèles R131</title>
 <style>
 :root{color-scheme:dark;--ink:#e4e8eb;--soft:#a4adb5;--muted:#798790;--line:#39424a;
 --panel:#232a30;--panel-2:#1d252c;--bg:#151b20;--accent:#edac67;--blue:#77c7cc;
@@ -305,7 +305,7 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
     <button id="duplicate-model" class="mini" title="Dupliquer le modèle actif">⧉</button>
     <button id="example" class="mini" title="Créer un exemple">Ex.</button></div>
   <div class="top-actions">
-      <button type="button" id="entity-sculptor">Atelier des entit&eacute;s</button>
+      <button type="button" id="entity-sculptor" title="Créer, sculpter et articuler les entités, créatures et avatars">Entit&eacute;s &amp; Avatars</button>
     <div class="asset-import" title="Importer une forme ou un objet déjà présent dans Gorilla Lab">
       <select id="game-asset" aria-label="Asset intégré au jeu"></select>
       <button id="add-game-asset" class="mini">＋ Asset</button>
@@ -415,13 +415,15 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
       <button class="tab" data-panel="collision" aria-pressed="false">Collisions</button>
       <button class="tab" data-panel="settings" aria-pressed="false">Comportements</button>
       <button class="tab" data-panel="animation" aria-pressed="false">Animation</button>
-      <button class="tab" data-panel="avatar" aria-pressed="false">Avatar</button>
+      <button class="tab" data-panel="avatar" aria-pressed="false" title="Configurer et articuler l’avatar joueur (groupé avec Entités &amp; Avatars)">Avatar / Rig</button>
       <button class="tab" data-panel="publish" aria-pressed="false">Publier / Placer</button></nav>
       <div class="side-body">
         <p id="part-empty">Sélectionne ou ajoute une pièce dans la scène.</p>
           <div class="panel-body" id="avatar-panel">
-            <h3>Créer ou importer un corps</h3>
+            <h3>Avatars &amp; entités articulées</h3>
+            <p class="hint">Les avatars joueur et les créatures/entités articulées sont regroupés ici. Utilise le bouton ci-dessous pour sculpter, poser un squelette libre ou animer une entité.</p>
             <div class="avatar-actions">
+              <button id="avatar-open-sculpt" type="button">⤢ Ouvrir Entités &amp; Sculpture</button>
               <button id="avatar-new" type="button">Créer un avatar exemple</button>
               <button id="avatar-copy" type="button" disabled>Articuler une copie du modèle</button>
             </div>
@@ -767,6 +769,6 @@ body{overflow:auto}.topbar{height:auto!important;flex-wrap:wrap;min-height:52px}
   <button data-action="mirror">⥊ Miroir X</button><button data-action="ground">⤓ Poser sur la grille</button>
   <button data-action="focus">⊡ Cadrer</button><button data-action="delete">✕ Supprimer</button>
 </div>
-<script defer src="./gorilla-model-editor-r39.js?v=R130.1"></script>
+<script defer src="./gorilla-model-editor-r39.js?v=R131"></script>
 </body>
 </html>
