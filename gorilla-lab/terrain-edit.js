@@ -76,6 +76,7 @@ export function normalizeTerrainRule(rule={}){
     ...(Number.isFinite(rule.groundOffset)&&Math.abs(rule.groundOffset)>1e-6?{groundOffset:bounded(rule.groundOffset,-10,10,0)}:{}),
     ...(Number.isInteger(rule.chunks)&&rule.chunks>=1?{chunks:Math.min(12,rule.chunks)}:{}),
     ...(Number.isFinite(rule.viewDistance)&&rule.viewDistance>0?{viewDistance:bounded(rule.viewDistance,1,500,0)}:{}),
+    ...(typeof rule.lod==='boolean'?{lod:rule.lod}:{}),
     ...(rule.scatter?{scatter:normalizeTerrainScatter(rule.scatter)}:{}),
   };
 }
@@ -1161,10 +1162,10 @@ export function updateVegetationVisibility(group, cameraWorldPos, terrainObject,
         if (child.visible) child.visible = false;
         continue;
       }
-      // Keep non-grass (trees/rocks) at 100% inside fog so they never pop in beside the player.
-      // Smoothly thin distant grass chunks with a quadratic falloff starting at 28% of maxDist so
-      // fog-edge grass doesn't choke Adreno fillrate.
-      if (isGrass) {
+      // Explicit per-rule LOD checkbox (`data.lod`), falling back to grass-only auto LOD when unset.
+      // Non-grass (trees/rocks) stay 100% inside fog by default so they never pop in beside the player.
+      const applyLod = typeof data.lod === 'boolean' ? data.lod : isGrass;
+      if (applyLod) {
         const lodDist = edgeDist <= 0 ? 0 : Math.hypot(_cullLocal.x - center.x, _cullLocal.z - center.z);
         if (lodDist > maxDist * 0.28) {
           const t = Math.min(1, (lodDist - maxDist * 0.28) / Math.max(0.001, maxDist * 0.72));
@@ -1273,7 +1274,7 @@ export function terrainVegetation(piece,options={}) {
           requestedCount:requested,built:false,isGrass,colors,
           rawChunkPositions,flatPositions:null,
           sourceIndices:Int32Array.from(entry.list),
-          scatter:rule.scatter,viewDistance:rule.viewDistance??0,
+          scatter:rule.scatter,viewDistance:rule.viewDistance??0,lod:rule.lod,
           chunkCenter,chunkRadius,chunkBounds,
         };
         group.add(plants);
@@ -1297,7 +1298,7 @@ export function terrainVegetation(piece,options={}) {
         collidable:rule.collidable,collisionCount:entry.collisions,fullCount:chunkCount,
         requestedCount:requested,built:true,isGrass,colors,
         flatPositions,sourceIndices:indices,
-        scatter:rule.scatter,viewDistance:rule.viewDistance??0,
+        scatter:rule.scatter,viewDistance:rule.viewDistance??0,lod:rule.lod,
         chunkCenter,chunkRadius,chunkBounds,
       };
       plants.instanceMatrix.setUsage(T.DynamicDrawUsage);

@@ -3842,7 +3842,7 @@ void main() {
     .audio-studio-window{width:min(860px,100%);max-height:min(92vh,820px);display:flex;flex-direction:column;background:#1e2229;border:1px solid #48505e;border-radius:10px;color:#e6ebf2;box-shadow:0 24px 64px rgba(0,0,0,.55);overflow:hidden}
     .audio-studio-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;background:#262b34;border-bottom:1px solid #3c4350}
     .audio-studio-head h2{margin:0;font-size:15px;color:#f3c48e}
-    .audio-studio-body{padding:12px 14px;overflow-y:auto;display:grid;gap:10px}
+    .audio-studio-body{padding:12px 14px;overflow-y:auto;display:grid;grid-auto-rows:max-content;gap:10px}
     .audio-studio-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
     .audio-studio-row button,.audio-studio-row label.file-btn{min-height:30px;padding:4px 10px;font-size:12px;border-radius:5px;border:1px solid #4d5666;background:#2c323d;color:#e6ebf2;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
     .audio-studio-row button:hover,.audio-studio-row label.file-btn:hover{background:#38404e}
@@ -3850,8 +3850,10 @@ void main() {
     .audio-studio-row button.rec-active{background:#b83737;border-color:#e06666;color:#fff;animation:gl-rec-pulse 1s infinite}
     .audio-studio-row label.file-btn input{display:none}
     @keyframes gl-rec-pulse{0%,100%{opacity:1}50%{opacity:.72}}
-    .audio-studio-wave-wrap{position:relative;background:#14171c;border:1px solid #3a4250;border-radius:6px;overflow:hidden}
-    .audio-studio-wave-wrap canvas{display:block;width:100%;height:126px;cursor:ew-resize;touch-action:none}
+    .audio-studio-wave-wrap{position:relative;min-height:126px;flex-shrink:0;background:#14171c;border:1px solid #3a4250;border-radius:6px;overflow:hidden}
+    .audio-studio-wave-wrap canvas{display:block;width:100%;height:126px;min-height:126px;cursor:ew-resize;touch-action:none}
+    .audio-studio-loop{display:inline-flex;align-items:center;gap:5px;cursor:pointer;font-size:12px;user-select:none;white-space:nowrap;width:auto}
+    .audio-studio-loop input{width:auto;margin:0}
     .audio-studio-meta{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:11px;color:#adb7c6}
     .audio-studio-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px}
     .audio-studio-grid label{display:grid;gap:3px;font-size:11px;color:#b8c2d0}
@@ -3884,7 +3886,7 @@ void main() {
           <button type="button" data-cut>Couper la s\xE9lection</button>
           <button type="button" data-undo>Annuler</button>
           <button type="button" data-play class="primary">\u25B6 \xC9couter (trait\xE9)</button>
-          <label class="audio-studio-loop" style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;font-size:12px;user-select:none;"><input type="checkbox" data-loop checked> Boucle</label>
+          <label class="audio-studio-loop"><input type="checkbox" data-loop checked> Boucle</label>
           <button type="button" data-stop>\u25A0 Stop</button>
         </div>
 

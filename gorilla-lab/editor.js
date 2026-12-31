@@ -30,7 +30,7 @@ import {defaultMirrorPiece,shouldKeepArenaAsset} from './arena-map-pieces.js';
 import {tiledBox,transformUVs,applyWorldUVs,decorPrimitiveGeometry,rampGeometry,archGeometry,stairsGeometry,vaultGeometry} from './texture-geometry.js';
 import {readModelPack,modelStorageKey,normalizeModelPack,createModelUnitGeometry,createModelMaterial,modelCollisionZones,modelCollisionGeometry,modelStaticCollisionGeometries,disposeModelMaterial,modelPhysics,modelDimensions,modelBounds} from './model-pack.js';
 import {createBuiltinModelTemplates,spawnAssetIds} from './model-assets.js';
-import {normalizeTerrain,normalizeTerrainRule,maxTerrainRules,maxTerrainDensity,maxTerrainPropSize,maxTerrainRuleColors,maxTerrainSizeVariation,terrainQuarterYaw,terrainSeam,stitchTerrain,resizeTerrain,sculptTerrain,terrainGeometry,updateTerrainGeometry,applyTerrainProjection,terrainVegetation,updateVegetationVisibility,disposeVegetation} from './terrain-edit.js';
+import {normalizeTerrain,normalizeTerrainRule,maxTerrainRules,maxTerrainDensity,maxTerrainPropSize,maxTerrainRuleColors,maxTerrainSizeVariation,terrainQuarterYaw,terrainSeam,stitchTerrain,resizeTerrain,sculptTerrain,terrainGeometry,updateTerrainGeometry,applyTerrainProjection,terrainVegetation,updateVegetationVisibility,disposeVegetation,isGrassLikeRule} from './terrain-edit.js';
 import {openTextureStudio} from './texture-studio.js';
 import {mostlyInRectangle} from './marquee-selection.js';
 import {createTrafficEditor} from './editor-traffic.js';
@@ -3374,6 +3374,9 @@ function renderTerrainRules(piece){
       ['1×1 (aucun)','1'],['2×2 (4)','2'],['4×4 (16)','4'],['6×6 (36)','6'],['8×8 (64)','8'],
     ],rule.chunks?String(rule.chunks):'auto',val=>update({chunks:val==='auto'?undefined:Number(val)})));
     add('Distance max (m · 0=brouillard+1)',numeric('viewDistance',0,500,5));
+    const lodCheck=document.createElement('input');lodCheck.type='checkbox';
+    lodCheck.checked=typeof rule.lod==='boolean'?rule.lod:isGrassLikeRule(rule,0);
+    lodCheck.onchange=()=>update({lod:lodCheck.checked});add('Alléger la densité au loin (LOD)',lodCheck);
     const collision=document.createElement('input');collision.type='checkbox';collision.checked=rule.collidable;
     collision.onchange=()=>update({collidable:collision.checked});add('Collision · boîte',collision);
     const filters=document.createElement('details');
