@@ -596,8 +596,10 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     }
   }
   const flights=[],platforms=[],vegetationRows=[];let elapsed=0;
+  const vegetationStats={chunksVisible:0,chunksTotal:0,instancesVisible:0,instancesTotal:0};
   function updateVegetation(cameraPos,fogFar=0){
-    for(const entry of vegetationRows)updateVegetationVisibility(entry.group,cameraPos,entry.mesh,fogFar);
+    vegetationStats.chunksVisible=vegetationStats.chunksTotal=vegetationStats.instancesVisible=vegetationStats.instancesTotal=0;
+    for(const entry of vegetationRows)updateVegetationVisibility(entry.group,cameraPos,entry.mesh,fogFar,vegetationStats);
   }
   function updateFlights(time,dt,online){
     elapsed+=dt;
@@ -1044,7 +1046,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     get currentMap(){return map;},
     lockWorldLinks:()=>arrivalGate.lock(),
     prepareRoomRoute,loadWorldMap,
-    updateLights:(position,direction)=>mapLights.update(position,false,direction),get trafficCount(){return traffic.count;},get entities(){return map?.entities;},get soundZones(){return map?.soundZones;},get soundAssets(){return map?.soundAssets;},get boundary(){return map?.boundary??null;},updateFlights,updateVegetation,checkTriggers,interactReaction,touchReaction,updateHinges,interactHinge,receiveHingeRequest,hingeSnapshot,receiveHinges,get worldLimits(){return worldLimits;},placedModels:()=>map?.pieces.filter(p=>p.model?.kind==='prop'&&(!p.worldLink||p.worldLink.mode==='use'))??[],modelPieces:()=>map?.pieces.filter(p=>!p.terrain&&p.name!=='Sol')??[],refreshMaterials,queueTerrainImpact,updateDigging,load,loadURL,loadRoomMap,loadRoomCore,loadRoomImage,leaveRoomMap,roomMapSource,reset,blank,undo,save,edit,recenter,inform,
+    updateLights:(position,direction)=>mapLights.update(position,false,direction),get trafficCount(){return traffic.count;},get entities(){return map?.entities;},get soundZones(){return map?.soundZones;},get soundAssets(){return map?.soundAssets;},get boundary(){return map?.boundary??null;},get vegetationStats(){return vegetationStats;},updateFlights,updateVegetation,checkTriggers,interactReaction,touchReaction,updateHinges,interactHinge,receiveHingeRequest,hingeSnapshot,receiveHinges,get worldLimits(){return worldLimits;},placedModels:()=>map?.pieces.filter(p=>p.model?.kind==='prop'&&(!p.worldLink||p.worldLink.mode==='use'))??[],modelPieces:()=>map?.pieces.filter(p=>!p.terrain&&p.name!=='Sol')??[],refreshMaterials,queueTerrainImpact,updateDigging,load,loadURL,loadRoomMap,loadRoomCore,loadRoomImage,leaveRoomMap,roomMapSource,reset,blank,undo,save,edit,recenter,inform,
     mirrors:()=>mirrorRows,
     get usesBuiltInMirror(){return !map||map.arenaBase&&!map.editableArena&&!map.pieces.some(piece=>piece.sceneryId==='lab-mirror');},
     clearGhost(){ghost.visible=false;},get active(){return Boolean(map);},get builtIn(){return !map||map.arenaBase===true;},get assetLayer(){return map?.assetLayer===true;},

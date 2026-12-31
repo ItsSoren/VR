@@ -799,7 +799,7 @@ export function resolveVegetationChunks(rule, count) {
 }
 
 const _cullLocal = new T.Vector3();
-export function updateVegetationVisibility(group, cameraWorldPos, terrainObject, fogFar = 0) {
+export function updateVegetationVisibility(group, cameraWorldPos, terrainObject, fogFar = 0, stats = null) {
   if (!group || !cameraWorldPos) return;
   const target = terrainObject ?? group.parent;
   if (target) {
@@ -811,11 +811,19 @@ export function updateVegetationVisibility(group, cameraWorldPos, terrainObject,
   const hasFogLimit = Number.isFinite(fogFar) && fogFar > 0;
   for (const child of group.children) {
     const fullCount = child.userData.fullCount ?? child.count;
+    if (stats) {
+      stats.chunksTotal++;
+      stats.instancesTotal += fullCount;
+    }
     const ruleDist = child.userData.viewDistance ?? 0;
     const maxDist = ruleDist > 0 ? ruleDist : (hasFogLimit ? fogFar + 1 : 0);
     if (maxDist <= 0) {
       if (!child.visible) child.visible = true;
       if (child.count !== fullCount) child.count = fullCount;
+      if (stats) {
+        stats.chunksVisible++;
+        stats.instancesVisible += fullCount;
+      }
       continue;
     }
     const center = child.userData.chunkCenter;
@@ -833,6 +841,10 @@ export function updateVegetationVisibility(group, cameraWorldPos, terrainObject,
     const minCount = child.userData.collisionCount ?? 0;
     const nextCount = ratio >= 1 ? fullCount : Math.max(minCount, Math.max(1, Math.round(fullCount * ratio)));
     if (child.count !== nextCount) child.count = nextCount;
+    if (stats) {
+      stats.chunksVisible++;
+      stats.instancesVisible += nextCount;
+    }
   }
 }
 
