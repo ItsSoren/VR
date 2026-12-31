@@ -30,7 +30,7 @@ import {defaultMirrorPiece,shouldKeepArenaAsset} from './arena-map-pieces.js';
 import {tiledBox,transformUVs,applyWorldUVs,decorPrimitiveGeometry,rampGeometry,archGeometry,stairsGeometry,vaultGeometry} from './texture-geometry.js';
 import {readModelPack,modelStorageKey,normalizeModelPack,createModelUnitGeometry,createModelMaterial,modelCollisionZones,modelCollisionGeometry,modelStaticCollisionGeometries,disposeModelMaterial,modelPhysics,modelDimensions,modelBounds} from './model-pack.js';
 import {createBuiltinModelTemplates,spawnAssetIds} from './model-assets.js';
-import {normalizeTerrain,normalizeTerrainRule,maxTerrainRules,maxTerrainDensity,maxTerrainPropSize,maxTerrainRuleColors,maxTerrainSizeVariation,terrainQuarterYaw,terrainSeam,stitchTerrain,resizeTerrain,sculptTerrain,terrainGeometry,updateTerrainGeometry,applyTerrainProjection,terrainVegetation,disposeVegetation} from './terrain-edit.js';
+import {normalizeTerrain,normalizeTerrainRule,maxTerrainRules,maxTerrainDensity,maxTerrainPropSize,maxTerrainRuleColors,maxTerrainSizeVariation,terrainQuarterYaw,terrainSeam,stitchTerrain,resizeTerrain,sculptTerrain,terrainGeometry,updateTerrainGeometry,applyTerrainProjection,terrainVegetation,updateVegetationVisibility,disposeVegetation} from './terrain-edit.js';
 import {openTextureStudio} from './texture-studio.js';
 import {mostlyInRectangle} from './marquee-selection.js';
 import {createTrafficEditor} from './editor-traffic.js';
@@ -971,6 +971,7 @@ function queueRender() {
     const restoreWaterView=editorWaterVision(scene,wet,depth,time/1000);
     const started=performance.now();
     try{
+    for(const mesh of group.children)if(mesh.userData.vegetation)updateVegetationVisibility(mesh.userData.vegetation,camera.position,mesh);
     if(!previewBloom.render(scene,camera,$('environment-bloom-preview').checked&&previewArena.sunDisk.visible?previewArena.bloomProfile:null))renderer.render(scene,camera);
     }finally{restoreWaterView();}
     const elapsed=performance.now()-started;
@@ -3063,6 +3064,11 @@ function renderTerrainRules(piece){
     add(rule.fit==='keep'?'Taille · facteur ×':'Taille · cube (m)',numeric('size',.05,maxTerrainPropSize,.05));
     add('Variation de taille',numeric('variation',0,maxTerrainSizeVariation,.05));
     add('Décalage vertical (m)',numeric('groundOffset',-10,10,.05));
+    add('Découpage (chunks)',select([
+      ['Auto (recommandé)','auto'],
+      ['1×1 (aucun)','1'],['2×2 (4)','2'],['4×4 (16)','4'],['6×6 (36)','6'],['8×8 (64)','8'],
+    ],rule.chunks?String(rule.chunks):'auto',val=>update({chunks:val==='auto'?undefined:Number(val)})));
+    add('Distance max (m · 0=auto)',numeric('viewDistance',0,500,5));
     const collision=document.createElement('input');collision.type='checkbox';collision.checked=rule.collidable;
     collision.onchange=()=>update({collidable:collision.checked});add('Collision · boîte',collision);
     const filters=document.createElement('details');
@@ -3089,6 +3095,7 @@ function renderTerrainRules(piece){
     const count=document.createElement('output');
     const distribution=distributions[index]??{count:0,requested:0,area:0};
     count.textContent=distribution.count+' / '+distribution.requested+' · '+distribution.area.toFixed(1)+' m²';
+    if((distribution.chunks??1)>1)count.textContent+=' · '+distribution.chunks+' chunks';
     if(distribution.requested>distribution.count)count.textContent+=' · répartition limitée';
     if(rule.collidable)count.textContent+=' · '+terrainCountFormat.format(distribution.collisions??0)+' collisions';
     const cell=add('Affichées / demandées',count,true);

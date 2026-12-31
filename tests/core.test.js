@@ -856,7 +856,8 @@ test('props retain ten palette stops and scale visual count with terrain area',(
  const piece=parseMap(JSON.stringify(map)).pieces[0];
  assert.deepEqual(piece.terrain.rules[0].colors,colors);
  const props=terrainVegetation(piece);
- assert.deepEqual(props.children.map(row=>row.count),[12500,12500]);
+ const byRule=[0,0];for(const row of props.children)byRule[row.userData.ruleIndex]+=row.count;
+ assert.deepEqual(byRule,[12500,12500]);
  assert.equal(terrainInstanceBoxes(piece,props).length,10000);
  disposeVegetation(props);
 });
@@ -990,7 +991,7 @@ test('terrain prop filters honor area, slope, altitude, and orientation across J
  ]}});
  const saved=parseMap(map),piece=saved.pieces[0],loaded=parseMap(JSON.stringify(saved)).pieces[0];
  const first=terrainVegetation(piece),second=terrainVegetation(loaded);
- assert.deepEqual(first.userData.distribution,[{requested:50,count:50,area:100,collisions:0},{requested:0,count:0,area:0,collisions:0}]);
+ assert.deepEqual(first.userData.distribution,[{requested:50,count:50,area:100,collisions:0,chunks:1},{requested:0,count:0,area:0,collisions:0,chunks:1}]);
  assert.deepEqual(first.children[0].instanceMatrix.array,second.children[0].instanceMatrix.array);
  const matrix=new T.Matrix4(),position=new T.Vector3(),rotation=new T.Quaternion(),scale=new T.Vector3();
  for(let index=0;index<first.children[0].count;index++){

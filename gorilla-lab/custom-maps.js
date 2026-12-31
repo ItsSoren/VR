@@ -17,7 +17,7 @@ import * as T from 'three';
 import {createMapLights,mapLampMaterial} from './map-lights.js';
 import {shouldKeepArenaAsset} from './arena-map-pieces.js';
 import {tiledBox,transformUVs,applyWorldUVs,decorPrimitiveGeometry,rampGeometry,archGeometry,archBoxSpecs,stairsGeometry,vaultGeometry,vaultBoxSpecs} from './texture-geometry.js';
-import {terrainGeometry,updateTerrainGeometry,reducedTerrainGeometry,applyTerrainProjection,terrainCollider,terrainVegetation,terrainInstanceBoxes,disposeVegetation,sculptTerrain,normalizeTerrain,resizeTerrain} from './terrain-edit.js';
+import {terrainGeometry,updateTerrainGeometry,reducedTerrainGeometry,applyTerrainProjection,terrainCollider,terrainVegetation,updateVegetationVisibility,terrainInstanceBoxes,disposeVegetation,sculptTerrain,normalizeTerrain,resizeTerrain} from './terrain-edit.js';
 import {applyMechanism} from './model-hinge.js';
 import {boxCollider,colliderFor} from './physics.js';
 import {createModelUnitGeometry,createModelMaterial,modelCollisionZones,modelStaticCollisionGeometries,modelCollisionGeometry,disposeModelMaterial,createMapModelPartGeometry,createModelPartMaterial,modelPartForTextureScale,modelBounds} from './model-pack.js';
@@ -595,7 +595,10 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
       }
     }
   }
-  const flights=[],platforms=[];let elapsed=0;
+  const flights=[],platforms=[],vegetationRows=[];let elapsed=0;
+  function updateVegetation(cameraPos){
+    for(const entry of vegetationRows)updateVegetationVisibility(entry.group,cameraPos,entry.mesh);
+  }
   function updateFlights(time,dt,online){
     elapsed+=dt;
     const clock=online?Date.now()/1000:elapsed;
@@ -616,7 +619,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     syncWaterCausticsState(causticsState,waters);
     for(const row of meshRows)removeRow(row);
     meshRows.length=hingeRows.length=touchRows.length=pickTargets.length=0;hingeById.clear();
-    platforms.length=0;elapsed=0;flights.length=0;mirrorRows.length=0;triggerRows.length=0;insideTriggers.clear();hasUseReaction=hasWorldInteraction=false;
+    platforms.length=0;vegetationRows.length=0;elapsed=0;flights.length=0;mirrorRows.length=0;triggerRows.length=0;insideTriggers.clear();hasUseReaction=hasWorldInteraction=false;
     const nodes=map?.pieces??[];
     traffic.set(map?.traffic);mapLights.set(nodes);
     signature=preparedSignature??(map?'custom-'+mapCode(serialized):'');
@@ -631,6 +634,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     for(const [index,piece] of nodes.entries()){
       const row=makeRow(piece,index);
       meshRows.push(row);
+      if(row.vegetation)vegetationRows.push({group:row.vegetation,mesh:row.mesh});
       if(piece.shuttle&&row.collider){
         row.collider.travel=new T.Vector3();
         platforms.push({piece,collider:row.collider});
@@ -1040,7 +1044,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     get currentMap(){return map;},
     lockWorldLinks:()=>arrivalGate.lock(),
     prepareRoomRoute,loadWorldMap,
-    updateLights:(position,direction)=>mapLights.update(position,false,direction),get trafficCount(){return traffic.count;},get entities(){return map?.entities;},get soundZones(){return map?.soundZones;},get soundAssets(){return map?.soundAssets;},get boundary(){return map?.boundary??null;},updateFlights,checkTriggers,interactReaction,touchReaction,updateHinges,interactHinge,receiveHingeRequest,hingeSnapshot,receiveHinges,get worldLimits(){return worldLimits;},placedModels:()=>map?.pieces.filter(p=>p.model?.kind==='prop'&&(!p.worldLink||p.worldLink.mode==='use'))??[],modelPieces:()=>map?.pieces.filter(p=>!p.terrain&&p.name!=='Sol')??[],refreshMaterials,queueTerrainImpact,updateDigging,load,loadURL,loadRoomMap,loadRoomCore,loadRoomImage,leaveRoomMap,roomMapSource,reset,blank,undo,save,edit,recenter,inform,
+    updateLights:(position,direction)=>mapLights.update(position,false,direction),get trafficCount(){return traffic.count;},get entities(){return map?.entities;},get soundZones(){return map?.soundZones;},get soundAssets(){return map?.soundAssets;},get boundary(){return map?.boundary??null;},updateFlights,updateVegetation,checkTriggers,interactReaction,touchReaction,updateHinges,interactHinge,receiveHingeRequest,hingeSnapshot,receiveHinges,get worldLimits(){return worldLimits;},placedModels:()=>map?.pieces.filter(p=>p.model?.kind==='prop'&&(!p.worldLink||p.worldLink.mode==='use'))??[],modelPieces:()=>map?.pieces.filter(p=>!p.terrain&&p.name!=='Sol')??[],refreshMaterials,queueTerrainImpact,updateDigging,load,loadURL,loadRoomMap,loadRoomCore,loadRoomImage,leaveRoomMap,roomMapSource,reset,blank,undo,save,edit,recenter,inform,
     mirrors:()=>mirrorRows,
     get usesBuiltInMirror(){return !map||map.arenaBase&&!map.editableArena&&!map.pieces.some(piece=>piece.sceneryId==='lab-mirror');},
     clearGhost(){ghost.visible=false;},get active(){return Boolean(map);},get builtIn(){return !map||map.arenaBase===true;},get assetLayer(){return map?.assetLayer===true;},

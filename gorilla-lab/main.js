@@ -2809,6 +2809,7 @@ function runGameFrame(time,frame){
   animateProps(time*.001);
   setModelEffectTime(time*.001);
   maps.updateFlights(time*.001,simDt,Boolean(spectator.role));
+  maps.updateVegetation?.(worldHead);
   const support=walkingSupport.surface;
   if(grounded&&support?.travel&&walkingSupport.normal.y>.62&&settings.collisions&&!riddenVehicle&&
     spectator.role!=='pc'&&arena.boxes.includes(support))carry(support,rig,previousHead,locomotion.hands);

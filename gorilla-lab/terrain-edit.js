@@ -74,6 +74,8 @@ export function normalizeTerrainRule(rule={}){
     collidable:rule.collidable===true,
     variation:bounded(rule.variation,0,maxTerrainSizeVariation,0),
     ...(Number.isFinite(rule.groundOffset)&&Math.abs(rule.groundOffset)>1e-6?{groundOffset:bounded(rule.groundOffset,-10,10,0)}:{}),
+    ...(Number.isInteger(rule.chunks)&&rule.chunks>=1?{chunks:Math.min(12,rule.chunks)}:{}),
+    ...(Number.isFinite(rule.viewDistance)&&rule.viewDistance>0?{viewDistance:bounded(rule.viewDistance,1,500,0)}:{}),
     ...(rule.scatter?{scatter:normalizeTerrainScatter(rule.scatter)}:{}),
   };
 }
@@ -755,6 +757,45 @@ function scatterPlan(piece,rule,grid,budget){
   return {requested,positions,area:area*eligible};
 }
 
+export function resolveVegetationChunks(rule, count) {
+  if (Number.isInteger(rule?.chunks) && rule.chunks >= 1) return Math.min(12, rule.chunks);
+  if (count >= 8000) return 6;
+  if (count >= 2000) return 4;
+  if (count >= 400) return 2;
+  return 1;
+}
+
+const _cullLocal = new T.Vector3();
+export function updateVegetationVisibility(group, cameraWorldPos, terrainObject) {
+  if (!group || !cameraWorldPos) return;
+  let hasDistance = false;
+  for (const child of group.children) {
+    if (child.userData.viewDistance > 0) { hasDistance = true; break; }
+  }
+  if (!hasDistance) return;
+  const target = terrainObject ?? group.parent;
+  if (target) {
+    _cullLocal.copy(cameraWorldPos);
+    target.worldToLocal(_cullLocal);
+  } else {
+    _cullLocal.copy(cameraWorldPos);
+  }
+  for (const child of group.children) {
+    const maxDist = child.userData.viewDistance;
+    if (!maxDist || maxDist <= 0) {
+      if (!child.visible) child.visible = true;
+      continue;
+    }
+    const center = child.userData.chunkCenter;
+    const radius = child.userData.chunkRadius ?? 0;
+    const limit = maxDist + radius;
+    const dx = _cullLocal.x - center.x;
+    const dz = _cullLocal.z - center.z;
+    const visible = dx * dx + dz * dz <= limit * limit;
+    if (child.visible !== visible) child.visible = visible;
+  }
+}
+
 export function terrainVegetation(piece) {
   const group=new T.Group(),grid=gridFor(piece);
   group.userData.distribution=[];
@@ -763,9 +804,10 @@ export function terrainVegetation(piece) {
     const {requested,positions,area}=scatterPlan(piece,rule,grid,remaining);
     const count=positions?positions.length:Math.min(requested,remaining);
     const collisions=rule.collidable?Math.min(count,remainingColliders):0;
+    const gridN=resolveVegetationChunks(rule,count);
     remaining-=count;
     remainingColliders-=collisions;
-    group.userData.distribution[index]={requested,count,area,collisions};
+    group.userData.distribution[index]={requested,count,area,collisions,chunks:gridN*gridN};
     if(!count)continue;
     const grass=rule.kind==='grass';
     const dimensions=rule.model?terrainRuleDimensions(modelDimensions(rule.model),rule.fit,rule.size):null;
@@ -781,17 +823,46 @@ export function terrainVegetation(piece) {
       const map=new T.TextureLoader().load(piece.terrain.grassTexture);
       map.colorSpace=T.SRGBColorSpace;material.map=map;material.userData.ownTexture=true;
     }
-    const plants=new T.InstancedMesh(geometry,material,count);
-    plants.name=rule.kind;
-    plants.userData={ruleIndex:index,seed:rule.seed,variation:rule.variation,collidable:rule.collidable,collisionCount:collisions,requestedCount:requested,positions,scatter:rule.scatter};
-    plants.instanceMatrix.setUsage(T.DynamicDrawUsage);
-    plants.receiveShadow=true;
     const colors=rule.colors.map(value=>new T.Color(value)),tint=new T.Color();
+    const chunkLists=new Map();
+    const halfW=piece.w*.5,halfD=piece.d*.5;
     for(let i=0;i<count;i++){
-      const position=hash(i,41,rule.seed)*(colors.length-1),index=Math.floor(position);
-      plants.setColorAt(i,tint.copy(colors[index]).lerp(colors[index+1],position-index));
+      const x=positions?.[i][0]??(hash(i,27,rule.seed)-.5)*.96*piece.w;
+      const z=positions?.[i][1]??(hash(i,27,rule.seed+1)-.5)*.96*piece.d;
+      const col=gridN===1?0:Math.max(0,Math.min(gridN-1,Math.floor(((x+halfW)/Math.max(piece.w,1e-6))*gridN)));
+      const row=gridN===1?0:Math.max(0,Math.min(gridN-1,Math.floor(((z+halfD)/Math.max(piece.d,1e-6))*gridN)));
+      const key=row*gridN+col;
+      let list=chunkLists.get(key);
+      if(!list){list=[];chunkLists.set(key,list);}
+      list.push(i);
     }
-    group.add(plants);
+    for(const indices of chunkLists.values()){
+      const chunkCount=indices.length;
+      const plants=new T.InstancedMesh(geometry,material,chunkCount);
+      plants.name=rule.kind;
+      let chunkCollisions=0;
+      const chunkPositions=new Array(chunkCount);
+      for(let k=0;k<chunkCount;k++){
+        const orig=indices[k];
+        if(orig<collisions)chunkCollisions++;
+        chunkPositions[k]=positions?.[orig]??[(hash(orig,27,rule.seed)-.5)*.96*piece.w,(hash(orig,27,rule.seed+1)-.5)*.96*piece.d];
+      }
+      plants.userData={
+        ruleIndex:index,seed:rule.seed,variation:rule.variation,
+        collidable:rule.collidable,collisionCount:chunkCollisions,
+        requestedCount:requested,positions:chunkPositions,sourceIndices:indices,
+        scatter:rule.scatter,viewDistance:rule.viewDistance??0,
+        chunkCenter:new T.Vector3(),chunkRadius:0,
+      };
+      plants.instanceMatrix.setUsage(T.DynamicDrawUsage);
+      plants.receiveShadow=true;
+      for(let k=0;k<chunkCount;k++){
+        const orig=indices[k];
+        const position=hash(orig,41,rule.seed)*(colors.length-1),cIdx=Math.floor(position);
+        plants.setColorAt(k,tint.copy(colors[cIdx]).lerp(colors[cIdx+1],position-cIdx));
+      }
+      group.add(plants);
+    }
   }
   updateTerrainVegetation(group,piece);
   return group;
@@ -800,15 +871,22 @@ export function terrainVegetation(piece) {
 export function updateTerrainVegetation(group,piece){
   const grid=gridFor(piece),plant=new T.Object3D();
   for(const plants of group.children){
-    const {seed,variation,positions,scatter}=plants.userData;
+    const {seed,variation,positions,sourceIndices,scatter}=plants.userData;
+    let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity;
     for(let i=0;i<plants.count;i++){
-      const x=positions?.[i][0]??(hash(i,27,seed)-.5)*.96*piece.w;
-      const z=positions?.[i][1]??(hash(i,27,seed+1)-.5)*.96*piece.d;
+      const orig=sourceIndices?.[i]??i;
+      const x=positions?.[i][0]??(hash(orig,27,seed)-.5)*.96*piece.w;
+      const z=positions?.[i][1]??(hash(orig,27,seed+1)-.5)*.96*piece.d;
+      if(x<minX)minX=x;if(x>maxX)maxX=x;if(z<minZ)minZ=z;if(z>maxZ)maxZ=z;
       plant.position.set(x,localHeight(grid,x,z),z);
-      plant.rotation.y=scatter?T.MathUtils.degToRad(scatter.yaw+hash(i,27,seed+2)*scatter.yawVariation):hash(i,27,seed+2)*Math.PI*2;
-      plant.scale.setScalar(lerp(Math.max(.05,1-variation),1+variation,hash(i,27,seed+3)));
+      plant.rotation.y=scatter?T.MathUtils.degToRad(scatter.yaw+hash(orig,27,seed+2)*scatter.yawVariation):hash(orig,27,seed+2)*Math.PI*2;
+      plant.scale.setScalar(lerp(Math.max(.05,1-variation),1+variation,hash(orig,27,seed+3)));
       plant.updateMatrix();
       plants.setMatrixAt(i,plant.matrix);
+    }
+    if(plants.count>0&&plants.userData.chunkCenter){
+      plants.userData.chunkCenter.set((minX+maxX)*.5,0,(minZ+maxZ)*.5);
+      plants.userData.chunkRadius=Math.hypot((maxX-minX)*.5,(maxZ-minZ)*.5);
     }
     plants.instanceMatrix.needsUpdate=true;
     plants.computeBoundingSphere();
@@ -839,11 +917,16 @@ export function terrainInstanceBoxes(piece,group){
 
 export function disposeVegetation(group) {
   if (!group) return;
+  const geometries=new Set(),materials=new Set();
   for (const plants of group.children) {
-    plants.geometry.dispose();
-    if(plants.material?.userData?.ownTexture)plants.material.map?.dispose();
-    disposeModelMaterial(plants.material);
+    if(plants.geometry)geometries.add(plants.geometry);
+    if(plants.material)materials.add(plants.material);
     plants.dispose();
+  }
+  for(const geometry of geometries)geometry.dispose();
+  for(const material of materials){
+    if(material?.userData?.ownTexture)material.map?.dispose();
+    disposeModelMaterial(material);
   }
   group.clear();
   group.removeFromParent();
