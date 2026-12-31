@@ -25,12 +25,12 @@
 
 | Feature | Lines in `editor.js` | Details |
 | :--- | :--- | :--- |
-| URL params (`exercise`, `project`, `card`) | L63–L65, L171–L172, L338–L339, L1620, L1809–L1811 | Preserves `?exercise=` (`signal`, `lunar`, `validation`, `entites`) and `?project=1&card=...` across links between Map Editor and Foundry |
+| URL params (`exercise`, `project`, `card`) | L63–L65, L171–L172, L338–L339, L1622, L1811–L1813 | Preserves `?exercise=` (`signal`, `lunar`, `validation`, `entites`) and `?project=1&card=...` across links between Map Editor and Foundry |
 | Startup `gizmoReady` guard | L122, L797, L1276–L1277 | `R153.1`: `attachGizmo()` exits early when `!gizmoReady \|\| !map`; `gizmoReady = true` set only after `scene.add(spawn)` |
-| Undo / Redo stacks | L143–L147, L1430–L1451, L1581–L1583 | Bounded at 35 snapshots; tracks `{ map, selected, pieceViewIds }` |
+| Undo / Redo stacks | L143–L147, L1432–L1454, L1582–L1587 | Bounded at 35 snapshots; tracks `{ map, selected, pieceViewIds }` |
 | Entity round-trip | L1632 | `async function applyEditedEntity()` reads edited entity payload from IndexedDB (`entityEditKey`) and applies it back to the map |
 | Model round-trip | L1680 | `function applyEditedModel()` applies model edited in Foundry back to the selected map piece |
-| Regolith projection UI | L1878–L1882 | Binds `#terrain-projection` (`flat` / `triplanar` / `regolith`) and `#regolith-*` params |
+| Regolith projection UI | L1878–L1884 | Binds `#terrain-projection` (`flat` / `triplanar` / `regolith`) and `#regolith-*` params |
 
 ## 3. Foundry / Model Editor (`gorilla-lab/model-editor.html` & `model-editor.js`)
 
