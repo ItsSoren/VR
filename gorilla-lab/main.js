@@ -2326,6 +2326,45 @@ function character(frame,space,pose,dt,inputDt=dt,strokeDt=dt){
   rig.updateMatrixWorld(true);
   camera.updateWorldMatrix(true,false);
 }
+const debugHud=document.getElementById('debug-hud');
+let showDebugHud=false,lastDebugHudAt=0;
+addEventListener('keydown',event=>{
+  if(event.ctrlKey&&event.altKey&&event.code==='KeyD'){
+    event.preventDefault();
+    showDebugHud=!showDebugHud;
+    if(debugHud)debugHud.hidden=!showDebugHud;
+  }
+});
+if(readings){
+  readings.style.cursor='pointer';
+  readings.title='Cliquer (ou Ctrl+Alt+D) pour le HUD debug avancé';
+  readings.addEventListener('click',()=>{
+    showDebugHud=!showDebugHud;
+    if(debugHud)debugHud.hidden=!showDebugHud;
+  });
+}
+function updateAdvancedDebugHud(time,inVR){
+  if(!showDebugHud||!debugHud||time-lastDebugHudAt<250)return;
+  lastDebugHudAt=time;
+  const samples=rawFrameMs.filter(v=>Number.isFinite(v)&&v>0).sort((a,b)=>a-b);
+  const p50=samples.length?samples[Math.floor(samples.length*.5)]:0;
+  const p95=samples.length?samples[Math.floor(samples.length*.95)]:0;
+  const p99=samples.length?samples[Math.floor(samples.length*.99)]:0;
+  const low1=p99>0?Math.round(1000/p99):0;
+  const r=renderer.info.render,m=renderer.info.memory;
+  const state=swimmingLast?'EAU':grounded?'SOL':'AIR';
+  const mode=inVR?'VR '+(renderer.xr.getSession()?.frameRate??refreshRate)+'Hz':'PC';
+  debugHud.textContent=[
+    `PERF [${mode}]  ${fps} FPS  (1% low: ${low1})`,
+    `frame  med ${p50.toFixed(1)} · p95 ${p95.toFixed(1)} · p99 ${p99.toFixed(1)} ms`,
+    `CPU    phys ${physicsCpuMs.toFixed(2)} · rend ${renderSubmissionCpuMs.toFixed(2)} · mir ${mirrorCpuMs.toFixed(2)} ms`,
+    `GPU    ${r.calls} calls · ${(r.triangles/1000).toFixed(1)}k tris`,
+    `MEM    ${m.geometries} geo · ${m.textures} tex · ${renderer.info.programs?.length??0} shd`,
+    `QUAL   ${settings.auto?autoQualitySummary(autoQuality)+' Rés'+autoQuality.resolution+' Fov'+autoQuality.foveation:'Man '+liveLevel+'/10'}`,
+    `POS    ${worldHead.x.toFixed(1)}, ${worldHead.y.toFixed(1)}, ${worldHead.z.toFixed(1)} [${state}]`,
+    `VIT    ${velocity.length().toFixed(2)} m/s  (g=${currentGravity.toFixed(1)})`,
+  ].join('\n');
+}
 function updateFps(dt,inVR){
   windowElapsed+=dt;windowFrames++;
   qualityTimer+=dt;
@@ -3136,6 +3175,7 @@ function runGameFrame(time,frame){
     diagAt=time;
     const {calls,triangles,lines,points}=renderer.info.render;
     renderStats={calls,triangles,lines,points,textures:renderer.info.memory.textures};
+    updateAdvancedDebugHud(time,inVR);
     if(inVR)lastVR={
       refreshHz:renderer.xr.getSession()?.frameRate??null,targetFps:fpsGoal,supportedHz:refreshOptions.slice(),
       foveation:renderer.xr.getFoveation()??null,
