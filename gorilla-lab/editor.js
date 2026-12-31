@@ -1694,6 +1694,11 @@ function updateInspector() {
     $('terrain-ore-yield').value=terrain.oreYield??6;
     $('terrain-triangulation').value=terrain.triangulation??'regular';
     $('terrain-projection').value=terrain.projection??'flat';
+    const isRegolith=terrain.projection==='regolith';
+    $('terrain-regolith-fields').hidden=!isRegolith;
+    for(const [key,def] of [['scale2',.39],['blend',.26],['contrast',.43],['veinScale',.073]]){
+      $('regolith-'+key).value=terrain.regolith?.[key]??def;
+    }
     for(const key of terrainFields)$('terrain-'+key).value=terrain[key]??0;
     const reliefArea=terrain.reliefArea??defaultReliefArea(piece);
     $('terrain-relief-local').checked=Boolean(terrain.reliefArea);
@@ -2904,6 +2909,17 @@ for(const [id,height] of [['normal-map-file',false],['height-map-file',true]])$(
   }catch(error){notice(error.message);}
   finally{event.target.value='';}
 };
+for(const [key,def] of [['scale2',.39],['blend',.26],['contrast',.43],['veinScale',.073]]){
+  $('regolith-'+key).onchange=()=>{
+    const piece=current();
+    if(!piece?.terrain)return;
+    const value=$('regolith-'+key).valueAsNumber;
+    if(!Number.isFinite(value))return sync();
+    remember();
+    piece.terrain=normalizeTerrain({...piece.terrain,projection:'regolith',regolith:{...piece.terrain.regolith,[key]:value}},piece.w*piece.d);
+    sync();
+  };
+}
 $('normal-map-strength').oninput=()=>{
   const value=$('normal-map-strength').valueAsNumber;
   for(const index of selectedPieceIndices()){

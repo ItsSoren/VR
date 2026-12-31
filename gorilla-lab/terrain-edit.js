@@ -115,6 +115,12 @@ export function normalizeTerrain(value = {},area=1) {
     ...(value?.reliefArea?{reliefArea:normalizeReliefArea(value.reliefArea)}:{}),
     rules:readTerrainRules(value??{},area),
     ...(['triplanar','regolith'].includes(value?.projection)||dig&&value?.projection==='flat'?{projection:value.projection}:dig?{projection:'triplanar'}:{}),
+    ...(value?.projection==='regolith'||value?.regolith?{regolith:{
+      scale2:bounded(value?.regolith?.scale2,.05,2,.39),
+      blend:bounded(value?.regolith?.blend,0,1,.26),
+      contrast:bounded(value?.regolith?.contrast,0,1,.43),
+      veinScale:bounded(value?.regolith?.veinScale,.01,.5,.073),
+    }}:{}),
     textureDensity:bounded(value?.textureDensity,.0001,maxTextureDensity,defaultTerrainTextureDensity),
     grassTexture:typeof value?.grassTexture==='string'&&value.grassTexture.length<500000&&texturePattern.test(value.grassTexture)?value.grassTexture:null,
     heights: Array.isArray(heights) && heights.length === (detail + 1) ** 2
@@ -441,12 +447,21 @@ export function applyTerrainProjection(material,piece){
   const transform=material.onBeforeCompile,previousKey=material.customProgramCacheKey();
   const angle=T.MathUtils.degToRad(piece.uvRotation??0);
   const repeats=Math.sqrt(piece.terrain.textureDensity??defaultTerrainTextureDensity)/(piece.uvScale??1);
+  const reg=piece.terrain?.regolith??{};
+  const regScale2=bounded(reg.scale2,.05,2,.39);
+  const regBlend=bounded(reg.blend,0,1,.26);
+  const regContrast=bounded(reg.contrast,0,1,.43);
+  const regVeinScale=bounded(reg.veinScale,.01,.5,.073);
   material.onBeforeCompile=function(shader,renderer){
     Object.assign(shader.uniforms,{
       terrainRepeat:{value:repeats},
       terrainUvBasis:{value:new T.Vector2(Math.cos(angle),Math.sin(angle))},
       terrainUvOffset:{value:new T.Vector2(piece.uvOffsetX??0,piece.uvOffsetY??0)},
       terrainHalfSize:{value:new T.Vector2(piece.w/2,piece.d/2)},
+      regolithScale2:{value:regScale2},
+      regolithBlend:{value:regBlend},
+      regolithContrast:{value:regContrast},
+      regolithVeinScale:{value:regVeinScale},
     });
     const varyings='varying vec3 terrainPoint; varying vec3 terrainNormal;\n';
     shader.vertexShader=varyings+shader.vertexShader.replace('#include <begin_vertex>',
@@ -461,14 +476,14 @@ export function applyTerrainProjection(material,piece){
       vec3 nZ=texture2D(normalMap,terrainUv(vec2(nPos.x+terrainHalfSize.x,nPos.y))).xyz*2.0-1.0;
       ${regolith?`
       vec2 nMacro=nPos.xz;
-      vec2 nAlt=mat2(.79,.61,-.61,.79)*nMacro*.39;
-      float nVeins=smoothstep(-.85,.85,sin(nMacro.x*.073+sin(nMacro.y*.057))+sin(nMacro.y*.091-nMacro.x*.021)*.68);
-      vec3 nMixed=mix(nY,texture2D(normalMap,terrainUv(nAlt)+.371).xyz*2.0-1.0,.26+nVeins*.29);
+      vec2 nAlt=mat2(.79,.61,-.61,.79)*nMacro*regolithScale2;
+      float nVeins=smoothstep(-.85,.85,sin(nMacro.x*regolithVeinScale+sin(nMacro.y*regolithVeinScale*.78))+sin(nMacro.y*regolithVeinScale*1.25-nMacro.x*regolithVeinScale*.29)*.68);
+      vec3 nMixed=mix(nY,texture2D(normalMap,terrainUv(nAlt)+.371).xyz*2.0-1.0,clamp(regolithBlend+nVeins*.29,0.,1.));
       vec3 mapN=nX*nWeight.x+nMixed*nWeight.y+nZ*nWeight.z;
       `:'vec3 mapN=nX*nWeight.x+nY*nWeight.y+nZ*nWeight.z;'}`
     );
     shader.fragmentShader=varyings+`
-      uniform float terrainRepeat;
+      uniform float terrainRepeat,regolithScale2,regolithBlend,regolithContrast,regolithVeinScale;
       uniform vec2 terrainUvBasis,terrainUvOffset,terrainHalfSize;
       vec2 terrainUv(vec2 value){
         vec2 r=terrainUvBasis;
@@ -484,10 +499,10 @@ export function applyTerrainProjection(material,piece){
         vec4 zSample=texture2D(map,terrainUv(vec2(p.x+terrainHalfSize.x,p.y)));
         ${regolith?`
         vec2 macro=p.xz;
-        vec2 alt=mat2(.79,.61,-.61,.79)*macro*.39;
-        float veins=smoothstep(-.85,.85,sin(macro.x*.073+sin(macro.y*.057))+sin(macro.y*.091-macro.x*.021)*.68);
-        vec4 mixedDust=mix(ySample,texture2D(map,terrainUv(alt)+.371),.26+veins*.29);
-        mixedDust.rgb*=.74+veins*.43;
+        vec2 alt=mat2(.79,.61,-.61,.79)*macro*regolithScale2;
+        float veins=smoothstep(-.85,.85,sin(macro.x*regolithVeinScale+sin(macro.y*regolithVeinScale*.78))+sin(macro.y*regolithVeinScale*1.25-macro.x*regolithVeinScale*.29)*.68);
+        vec4 mixedDust=mix(ySample,texture2D(map,terrainUv(alt)+.371),clamp(regolithBlend+veins*.29,0.,1.));
+        mixedDust.rgb*=mix(1.,.74+veins*.43,regolithContrast/.43);
         diffuseColor*=xSample*weight.x+mixedDust*weight.y+zSample*weight.z;
         `:'diffuseColor*=xSample*weight.x+ySample*weight.y+zSample*weight.z;'}
       #endif

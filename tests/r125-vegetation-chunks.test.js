@@ -52,3 +52,19 @@ test('terrainVegetation splits instances into shared-material chunks and culls b
 
   disposeVegetation(group);
 });
+
+test('normalizeTerrain preserves custom regolith two-scale projection parameters', () => {
+  const map = parseMap({
+    format: 'gorilla-lab-map',
+    version: 1,
+    pieces: [{
+      name: 'Terrain régolithe',
+      w: 40, h: 4, d: 40,
+      terrain: {
+        projection: 'regolith',
+        regolith: {scale2: 0.25, blend: 0.45, contrast: 0.6, veinScale: 0.12},
+      },
+    }],
+  });
+  assert.deepEqual(map.pieces[0].terrain.regolith, {scale2: 0.25, blend: 0.45, contrast: 0.6, veinScale: 0.12});
+});
