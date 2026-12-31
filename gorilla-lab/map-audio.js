@@ -111,6 +111,10 @@ export function createMapAudio(getContext){
     else void buffers(context,profile.clip).then(play);
     return true;
   }
+  function playClip(clipId,position,{volume=.8,range=28,rate=1,pitch=0,volumeVariation=.08,rateVariation=.04,pitchVariation=45}={}){
+    if(!clipId||!position)return false;
+    return playSurface({clip:clipId,volume,range,rate,pitch,volumeVariation,rateVariation,pitchVariation},position,1);
+  }
   function impact(body,profile,position,speed){
     const context=getContext();
     if(context?.state!=='running'||speed<profile.minImpact)return false;
@@ -179,7 +183,7 @@ export function createMapAudio(getContext){
     previewRequest++;
     if(previewVoice){previewVoice.stop();previewVoice=null;}
   }
-  return {setAssets,setZones,clear,update,impact,playSurface,preview,stopPreview,
+  return {setAssets,setZones,clear,update,impact,playSurface,playClip,preview,stopPreview,
     get diagnostics(){return {surfacesPlayed,ambientStarted,activeZones:voices.filter(v=>v.active>.01).length,
       gains:voices.map(v=>v.active)};}};
 }

@@ -11,7 +11,9 @@ import {openTextureStudio} from './texture-studio.js';
 import {defaultSculptClips,sculptFrames,sculptGroup,sculptLoop,sculptGroups,sculptGroupSlots,sculptSlotName,maxSculptVariants} from './sculpt-motion.js';
 import {sculptPreset,applyLarryTexture} from './larry-model.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {readSculpts,normalizeSculpt,sculptStorage,sculptJoints,sculptStates,sculptPose,maxSculptVertices,sculptTextureZones,sculptRigJoints,maxExtraBones,maxPaintZones,maxSculptTextureLength,sculptTextureScale,sculptTexturePlacement,sculptHitbox,sculptFinishes} from './sculpt-format.js';
+import {readSculpts,normalizeSculpt,normalizeAvatarMeta,maxAvatarVrVertices,sculptStorage,sculptJoints,sculptStates,sculptPose,maxSculptVertices,sculptTextureZones,sculptRigJoints,maxExtraBones,maxPaintZones,maxSculptTextureLength,sculptTextureScale,sculptTexturePlacement,sculptHitbox,sculptFinishes} from './sculpt-format.js';
+import {avatarPartsToSculpt,equippedSculptAvatarKey,vrAvatarBudgetReport} from './character-rig.js';
+import {readModelPack} from './model-pack.js';
 import {sculptNeighbors,refineSculpt,simplifySculpt,sculptInfluence,shapeSculpt} from './sculpt-brush.js';
 import {sculptGeometry,sculptVertices,sculptRig,materializeSculpt,applySculptPose} from './sculpt-rig.js';
 
@@ -51,7 +53,25 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
         </div>
         <div class="entity-actions">
           <button data-ui="open-avatar" type="button" title="Basculer vers l’éditeur d’avatar joueur et de son rig articulé">Avatar joueur / Rig</button>
+          <button data-ui="convert-legacy-avatar" type="button" title="Convertir ton avatar classique par pièces en personnage sculptable">Convertir l’avatar classique</button>
         </div>
+        <label>Rôle du personnage
+          <select data-ui="character-usage">
+            <option value="entity">Entité / Créature</option>
+            <option value="avatar">Avatar joueur (VR / PC)</option>
+            <option value="both">Les deux (Entité + Avatar)</option>
+          </select>
+        </label>
+        <fieldset data-ui="avatar-vr-options" hidden style="margin:6px 0;padding:7px;border:1px solid #486270;border-radius:5px;display:grid;gap:5px">
+          <legend>Profil Avatar VR (Gorilla Tag)</legend>
+          <output data-ui="avatar-budget"></output>
+          <label><input data-ui="avatar-hide-head" type="checkbox" checked> Masquer la tête en 1re personne VR</label>
+          <label><input data-ui="avatar-hide-legs" type="checkbox" checked> Sans jambes (style Gorilla Tag)</label>
+          <div class="entity-actions">
+            <button data-ui="avatar-optimize" type="button">Optimiser VR (&le; 4 000)</button>
+            <button data-ui="avatar-equip" type="button" class="strong">Équiper comme mon avatar</button>
+          </div>
+        </fieldset>
         <details><summary>Importer ou exporter une entité</summary>
           <label>Ouvrir un fichier .gorilla-entity.json <input data-ui="entity-import" type="file" accept=".json,application/json"></label>
           <button data-ui="entity-export" type="button">Exporter l’entité complète</button>
@@ -412,6 +432,18 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     const {geometry}=mesh;
     if(data?.skinTexture==='larry'&&geometry.attributes.uv?.count!==geometry.attributes.position.count)applyLarryTexture(mesh);
     $('mesh-count').textContent=countText.format(geometry.index.count/3)+' triangles · '+countText.format(geometry.attributes.position.count)+' / '+countText.format(maxSculptVertices)+' sommets';
+    updateAvatarBudgetUi();
+  }
+  function updateAvatarBudgetUi(){
+    const el=$('avatar-budget'),box=$('avatar-vr-options');
+    if(!el||!box)return;
+    const isAvatar=data?.usage==='avatar'||data?.usage==='both';
+    box.hidden=!isAvatar;
+    if(!isAvatar)return;
+    const count=mesh?.geometry?.attributes?.position?.count??0;
+    const over=count>maxAvatarVrVertices;
+    el.textContent=(over?'⚠ ':'✓ ')+countText.format(count)+' / '+countText.format(maxAvatarVrVertices)+' sommets recommandés VR';
+    el.style.color=over?'#ff9878':'#8ee6a8';
   }
   const edit=()=>{sculptPreviewDirty||=$('mode').value==='sculpt';dirty=true;status('Modifications en cours');requestRender();};
   const joint=()=>Number($('joint').value);
@@ -724,6 +756,11 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     animationUndo.length=animationRedo.length=textureUndo.length=textureRedo.length=0;syncClipChoices(0);
     $('texture-zone').value='all';$('sculpt-mask').value='';$('paint-tool').value='view';$('paint-target').value='zone';$('paint-mask').checked=false;
     $('name').value=model?.name??'Ma créature';$('contact').value=data.contact;
+    if($('character-usage'))$('character-usage').value=data.usage??'entity';
+    const meta=normalizeAvatarMeta(data.avatarMeta);
+    if($('avatar-hide-head'))$('avatar-hide-head').checked=meta.hideHeadInFirstPerson;
+    if($('avatar-hide-legs'))$('avatar-hide-legs').checked=meta.hideLegsInGorillaMode;
+    updateAvatarBudgetUi();
     $('color').value=data.color;material.color.set(data.color);
     $('blend').value=data.skinBlend??.5;
     $('mode').value='sculpt';status('');library();updateMode();
@@ -895,6 +932,53 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   $('color').oninput=()=>{data.color=$('color').value;material.color.set(data.color);edit();};
   $('name').oninput=edit;
   $('contact').onchange=()=>{data.contact=$('contact').value;edit();};
+  if($('character-usage'))$('character-usage').onchange=()=>{
+    const usage=$('character-usage').value;
+    if(usage==='entity'){delete data.usage;}
+    else{data.usage=usage;data.avatarMeta=normalizeAvatarMeta(data.avatarMeta);}
+    updateAvatarBudgetUi();edit();
+  };
+  if($('avatar-hide-head'))$('avatar-hide-head').onchange=()=>{
+    data.avatarMeta=normalizeAvatarMeta({...data.avatarMeta,hideHeadInFirstPerson:$('avatar-hide-head').checked});edit();
+  };
+  if($('avatar-hide-legs'))$('avatar-hide-legs').onchange=()=>{
+    data.avatarMeta=normalizeAvatarMeta({...data.avatarMeta,hideLegsInGorillaMode:$('avatar-hide-legs').checked});edit();
+  };
+  if($('avatar-optimize'))$('avatar-optimize').onclick=()=>{
+    if(stroke||!mesh.visible)return;
+    const geometry=mesh.geometry;
+    if(geometry.attributes.position.count<=maxAvatarVrVertices){
+      status('Déjà sous le budget VR (≤ 4 000 sommets).');return;
+    }
+    const prior=snapshot();
+    geometry.computeBoundingSphere();
+    const {center,radius}=geometry.boundingSphere;
+    let changed=false;
+    for(let i=0;i<14&&geometry.attributes.position.count>maxAvatarVrVertices;i++){
+      if(!simplifySculpt(geometry,[center],radius+.01,Math.max(.035,radius*(.12+i*.02))))break;
+      changed=true;
+    }
+    if(changed){remember(prior);adaptiveMesh=true;adjacency=sculptNeighbors(geometry);updateCount();edit();}
+    const rep=vrAvatarBudgetReport({vertices:new Array(geometry.attributes.position.count*3)});
+    status(rep.overBudget?`Réduit à ${rep.vertices} sommets (simplifie encore un peu si besoin).`:`Optimisé pour VR : ${rep.vertices} / ${maxAvatarVrVertices} sommets.`);
+  };
+  if($('avatar-equip'))$('avatar-equip').onclick=()=>{
+    if(data.usage!=='avatar'&&data.usage!=='both'){data.usage='avatar';if($('character-usage'))$('character-usage').value='avatar';updateAvatarBudgetUi();}
+    const saved=saveSculpt();
+    if(!saved)return;
+    try{localStorage.setItem(equippedSculptAvatarKey,saved.id);}catch{}
+    status(`« ${saved.name} » équipé comme ton avatar joueur (PC & VR) !`);
+  };
+  if($('convert-legacy-avatar'))$('convert-legacy-avatar').onclick=()=>{
+    if(!canLeave())return;
+    const pack=readModelPack(localStorage);
+    const legacy=pack.models.find(m=>m.id===pack.avatarId&&m.kind==='avatar')??pack.models.find(m=>m.kind==='avatar');
+    if(!legacy){status('Aucun avatar classique trouvé dans les modèles.');return;}
+    const converted=avatarPartsToSculpt(legacy);
+    if(!converted){status('Conversion impossible pour cet avatar.');return;}
+    load('sphere',{id:undefined,name:legacy.name||'Mon avatar',sculpt:converted});
+    status('Avatar converti ! Ajuste le maillage ou clique sur « Équiper comme mon avatar ».');
+  };
   function saveSculpt(){
     if(!id&&models.length>=20){status('La bibliothèque contient déjà 20 créatures.');return;}
     const sculpt=normalizeSculpt({...data,...snapshot()});

@@ -1,4 +1,7 @@
-import {readSculpts,sculptStorage} from './sculpt-format.js';
+import {audioSlotKeys,normalizeAudioSlots,readSculpts,sculptStorage} from './sculpt-format.js';
+import {ambientSounds,maxSoundAssets,normalizeSoundAssets,surfaceSounds} from './map-audio-format.js';
+import {larryClips} from './larry-audio.js';
+import {openAudioStudio} from './audio-studio.js';
 import * as T from 'three';
 import {createEntityVisuals} from './creature-visuals.js';
 import {creatureLooks,creaturePalette,maxMapEntities,maxPatrolPoints,normalizeEntities} from './entity-format.js';
@@ -96,6 +99,37 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
     if(model)commit(()=>{current().sculpt=model.sculpt;});
   });
   sourceLabel.append(source);form.append(sourceLabel,sculptLink,avatarLink,editSculpt,updateSculpt);
+  // Entity audio slots wired directly to Studio audio (map.soundAssets) + built-in clips.
+  const audioBox=make('fieldset','');
+  audioBox.className='entity-audio-slots';
+  const audioLegend=make('legend','Sons de l’entité (Studio audio)');
+  audioBox.append(audioLegend);
+  const audioSlotLabels={idle:'Repos / respiration',alert:'Alerte / détection',attack:'Attaque / cri',step:'Pas / impact'};
+  const audioSelects={};
+  for(const slot of audioSlotKeys){
+    const label=make('label',audioSlotLabels[slot]+' ');
+    const sel=make('select');
+    sel.onchange=()=>commit(()=>{
+      const d=current();if(!d)return;
+      const next=normalizeAudioSlots({...d.audioSlots,[slot]:sel.value});
+      if(Object.keys(next).length)d.audioSlots=next;
+      else delete d.audioSlots;
+    });
+    label.append(sel);audioBox.append(label);audioSelects[slot]=sel;
+  }
+  const newAudioBtn=button('+ Créer / enregistrer un son',()=>{
+    const map=getMap();if(!map)return;
+    if((map.soundAssets??[]).length>=maxSoundAssets){message.textContent=`Limite de ${maxSoundAssets} sons atteinte.`;return;}
+    openAudioStudio({onSave:({name,dataUrl})=>{
+      const asset={id:`audio-${crypto.randomUUID()}`,name,data:dataUrl};
+      const next=normalizeSoundAssets([...(map.soundAssets??[]),asset]);
+      if(!next.some(item=>item.id===asset.id)){message.textContent='Son refusé (taille ou limite).';return;}
+      commit(()=>{map.soundAssets=next;});
+      message.textContent=`Son « ${name} » prêt — sélectionne-le ci-dessus !`;
+    }});
+  });
+  audioBox.append(newAudioBtn);
+  form.append(audioBox);
   source.onchange=()=>{
     const model=library.find(item=>item.id===source.value);
     commit(()=>{
@@ -259,6 +293,19 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
       updateSculpt.hidden=!d.sculptId||!library.some(model=>model.id===d.sculptId);
       const palette=creaturePalette(d);
       for(const [key,element] of Object.entries(fields))element.value=typeof d[key]==='number'?Number(d[key].toFixed(3)):palette[key]??d[key]??({hearing:4,leash:0,chaseSpeed:1.65,sightVertical:1.2}[key]??'');
+      const mapAssets=getMap()?.soundAssets??[];
+      const clipChoices=[
+        ['','(Défaut)'],
+        ...mapAssets.map(a=>[a.id,'🎙 '+a.name]),
+        ...Object.keys(larryClips).map(id=>[id,'Entité: '+id.replace('larry-','')]),
+        ...Object.entries(surfaceSounds).map(([id,label])=>[id,label]),
+        ...Object.entries(ambientSounds).map(([id,label])=>[id,label]),
+      ];
+      for(const slot of audioSlotKeys){
+        const sel=audioSelects[slot];
+        sel.replaceChildren(...clipChoices.map(([id,text])=>new Option(text,id)));
+        sel.value=d.audioSlots?.[slot]??d.sculpt?.audioSlots?.[slot]??'';
+      }
       for(const [i,p] of d.route.entries()){
         const row=make('li',p.x.toFixed(2)+' / '+p.y.toFixed(2)+' / '+p.z.toFixed(2)+' ');
         row.append(button('Replacer',()=>commit(()=>Object.assign(p,getPoint()))),

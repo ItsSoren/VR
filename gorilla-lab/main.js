@@ -42,6 +42,8 @@ import { createToolVisual } from './tool-visual.js';
 import {createBlasterSystem,bindBlasterTrigger} from './blaster-system.js';
 import {createSettings,toolModes,shaderNames,visualPresets, readScreenRenderSettings, saveScreenRenderSettings } from './game-settings.js';
 import {avatarReady,createAvatarRig} from './avatar-rig.js';
+import {readSculpts} from './sculpt-format.js';
+import {createSculptedAvatarInstance,equippedSculptAvatarKey} from './character-rig.js';
 import { avatarPalettes,createAvatarStyle } from './avatar-style.js';
 import {createArenaObjectSpecs,forEachStartupObject} from './arena-objects.js';
 import {spawnAssetIds,createBuiltinModelTemplates} from './model-assets.js';
@@ -172,8 +174,13 @@ function shape(parent,material,x,y,z,sx,sy,sz) {
 }
 const modelPack=readModelPack(localStorage);
 const synchronizedModels=modelPack.models.filter(model=>model.kind!=='avatar'&&model.inGame&&model.parts.length).slice(0,36);
+const equippedSculptId=(()=>{try{return localStorage.getItem(equippedSculptAvatarKey);}catch{return null;}})();
+const equippedSculptEntry=equippedSculptId?readSculpts(localStorage).find(entry=>entry.id===equippedSculptId&&['avatar','both'].includes(entry.sculpt?.usage)):null;
+const sculptedAvatar=equippedSculptEntry?createSculptedAvatarInstance(equippedSculptEntry.sculpt):null;
+const sculptHeadQuat=new T.Quaternion(),sculptHeadEuler=new T.Euler(0,0,0,'YXZ');
+if(sculptedAvatar){sculptedAvatar.root.visible=false;scene.add(sculptedAvatar.root);}
 const equippedRig=modelPack.models.find(model=>model.id===modelPack.avatarId&&model.kind==='avatar'&&avatarReady(model));
-const pcAvatar=equippedRig?createAvatarRig(equippedRig,part=>{
+const pcAvatar=!sculptedAvatar&&equippedRig?createAvatarRig(equippedRig,part=>{
   const mesh=new T.Mesh(createModelPartGeometry(part),createModelPartMaterial(part));
   mesh.castShadow=true;mesh.receiveShadow=true;
   return mesh;
@@ -858,9 +865,14 @@ function updateMirror(now,pose){
   if(now-lastMirrorRender<(quality===3?45:110))return;
   lastMirrorRender=now;
   reflectionView.updateMatrixWorld(true);mirrorFace.updateMatrixWorld(true);
-  avatarHead.visible=settings.body&&!pcAvatar?.root.visible;
+  avatarHead.visible=settings.body&&!pcAvatar?.root.visible&&!sculptedAvatar?.root.visible;
+  const prevFp=sculptedAvatar?.root.visible;
+  if(sculptedAvatar&&settings.body)sculptedAvatar.setFirstPerson(false);
   const started=performance.now();
-  try{renderReflection(renderer,scene,reflectionView);}finally{avatarHead.visible=false;}
+  try{renderReflection(renderer,scene,reflectionView);}finally{
+    avatarHead.visible=false;
+    if(sculptedAvatar&&prevFp&&renderer.xr.isPresenting)sculptedAvatar.setFirstPerson(true);
+  }
   mirrorCpuMs=performance.now()-started;
 }
 const ray=new T.Raycaster(), raySource=new T.Vector3(), forward=new T.Vector3();
@@ -2315,7 +2327,7 @@ function character(frame,space,pose,dt,inputDt=dt,strokeDt=dt){
   }
   const bodyScale=inVR?bodyProportions.bodyScale:avatarWidth(settings.size);
   const torsoScale=inVR?bodyProportions.torsoScale:bodyScale*.68;
-  monkey.visible=settings.body&&(inVR||!pcAvatar);
+  monkey.visible=settings.body&&(inVR?!sculptedAvatar:!pcAvatar&&!sculptedAvatar);
   avatarHead.position.copy(worldHead);
   if(inVR)avatarHead.quaternion.copy(headRotation).premultiply(spin.setFromAxisAngle(up,yaw));
   else avatarHead.quaternion.setFromEuler(new T.Euler(pitch,yaw,0,'YXZ'));
@@ -2832,8 +2844,8 @@ function runGameFrame(time,frame){
       larryResetAt=time;
     }else if(rule){
       for(const action of rule.actions)if(action.type!=='animation')queuedEntityEffects.push({action,hit,at:time+action.at*1000});
-    }else if(scare||definition?.look==='larry'){
-      larryAudio.scream({x:hit.x,y:hit.y+.85,z:hit.z},scare?.volume);
+    }else if(scare||definition?.look==='larry'||definition?.audioSlots?.attack||definition?.sculpt?.audioSlots?.attack){
+      larryAudio.scream({x:hit.x,y:hit.y+.85,z:hit.z},scare?.volume,definition);
       if(definition?.sculpt?.contact!=='animate')larryResetAt=time+(scare?.duration??.68)*1000;
       showGameHint(definition.name);
     }else larryResetAt=time;
@@ -2842,7 +2854,7 @@ function runGameFrame(time,frame){
     const {action,hit,at}=queuedEntityEffects[i];
     if(time<at){i++;continue;}
     queuedEntityEffects.splice(i,1);
-    if(action.type==='scream')larryAudio.reaction({x:hit.x,y:hit.y+.85,z:hit.z},action);
+    if(action.type==='scream')larryAudio.reaction({x:hit.x,y:hit.y+.85,z:hit.z},action,activeEntityDefinitions?.find(d=>d.id===hit.id));
     else if(action.type==='camera')creatureCameraEffect={start:time,end:time+action.duration*1000,action};
     else if(action.type==='message'){
       showGameHint(action.text);
@@ -3103,6 +3115,25 @@ function runGameFrame(time,frame){
   const interval=inVR?Math.max(55,145-shadowLevel()*9):25+(10-shadowLevel())*4;
   if(renderer.shadowMap.enabled&&time-lastShadowRender>=interval){
     renderer.shadowMap.needsUpdate=true;lastShadowRender=time;
+  }
+  if(sculptedAvatar){
+    sculptedAvatar.root.visible=settings.body&&!spectating;
+    if(sculptedAvatar.root.visible){
+      const s=avatarWidth(settings.size);
+      sculptedAvatar.root.quaternion.setFromAxisAngle(up,bodyYaw);
+      sculptedAvatar.root.scale.setScalar(s);
+      sculptedAvatar.root.position.copy(worldHead).sub(wristReach.copy(sculptedAvatar.headPivot)
+        .multiplyScalar(s).applyQuaternion(sculptedAvatar.root.quaternion));
+      sculptedAvatar.setFirstPerson(inVR);
+      const speedRatio=Math.min(1,Math.hypot(velocity.x,velocity.z)*.28);
+      const swing=Math.sin(time*.012)*speedRatio;
+      if(!inVR)sculptHeadQuat.setFromEuler(sculptHeadEuler.set(pitch,0,0,'YXZ'));
+      sculptedAvatar.updateFromHands({
+        headQuaternion:inVR?headRotation:sculptHeadQuat,
+        leftHand:{reach:.45+Math.max(0,swing)*.3,pitch:swing*45,yaw:0,pressure:hands[0].pressure},
+        rightHand:{reach:.45+Math.max(0,-swing)*.3,pitch:-swing*45,yaw:0,pressure:hands[1].pressure},
+      });
+    }
   }
   if(pcAvatar){
     pcAvatar.root.visible=settings.body&&!inVR&&!spectating;

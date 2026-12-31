@@ -1,4 +1,4 @@
-import {normalizeSculpt} from './sculpt-format.js';
+import {normalizeAudioSlots,normalizeSculpt} from './sculpt-format.js';
 
 export const maxMapEntities=16, maxPatrolPoints=12;
 export const creatureLooks=['sentinelle','vigie','larry'];
@@ -24,12 +24,14 @@ export function normalizeEntities(input){
   for(const entry of input){
     if(!coordinates(entry))continue;
     const sculpt=normalizeSculpt(entry.sculpt);
+    const audioSlots=normalizeAudioSlots(entry.audioSlots);
     entities.push({
       id:entities.length+1,name:typeof entry.name==='string'&&entry.name.trim()?entry.name.trim().slice(0,36):'Sentinelle',
       look:creatureLooks.includes(entry.look)?entry.look:creatureLooks[0],...point(entry),
       ...(hex(entry.fur)?{fur:entry.fur.toLowerCase()}:{}),
       ...(hex(entry.face)?{face:entry.face.toLowerCase()}:{}),
       ...(sculpt?{sculpt,...(typeof entry.sculptId==='string'?{sculptId:entry.sculptId.slice(0,64)}:{})}:{}),
+      ...(Object.keys(audioSlots).length?{audioSlots}:{}),
       ...(entry.flying===true?{flying:true}:{}),
       ...(entry.entityCollision===true?{entityCollision:true}:{}),
       ...(entry.freezeGaze===true?{freezeGaze:true}:{}),

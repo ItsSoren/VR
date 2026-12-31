@@ -12,6 +12,9 @@ import {
   sculptRigJoints,
 } from './sculpt-format.js';
 
+import { applySculptPose, sculptRig } from './sculpt-rig.js';
+
+export const equippedSculptAvatarKey = 'gorilla-lab-equipped-avatar';
 const jointIndexByName = new Map(sculptJoints.map(([name], index) => [name, index]));
 
 // Canonical mapping from legacy avatarJoints keys to sculptJoints indices.
@@ -188,5 +191,144 @@ export function poseCharacterFromHands(pose, sculpt, { headQuaternion = null, le
     }
   }
 
+  return out;
+}
+
+/**
+ * Returns the dominant bone index for each vertex in a skinned BufferGeometry.
+ */
+export function dominantBoneIndices(geometry) {
+  const skinIndex = geometry?.attributes?.skinIndex;
+  const skinWeight = geometry?.attributes?.skinWeight;
+  if (!skinIndex || !skinWeight) return new Int16Array(0);
+  const count = skinIndex.count;
+  const out = new Int16Array(count);
+  for (let i = 0; i < count; i++) {
+    let bestBone = skinIndex.getX(i);
+    let bestWeight = skinWeight.getX(i);
+    const wy = skinWeight.getY(i);
+    if (wy > bestWeight) { bestWeight = wy; bestBone = skinIndex.getY(i); }
+    const wz = skinWeight.getZ(i);
+    if (wz > bestWeight) { bestWeight = wz; bestBone = skinIndex.getZ(i); }
+    const ww = skinWeight.getW(i);
+    if (ww > bestWeight) { bestBone = skinIndex.getW(i); }
+    out[i] = bestBone;
+  }
+  return out;
+}
+
+function filterTriangles(sourceIndex, dominant, excludedBones) {
+  if (!sourceIndex || !excludedBones.size) return Array.from(sourceIndex ?? []);
+  const kept = [];
+  for (let i = 0; i < sourceIndex.length; i += 3) {
+    const a = sourceIndex[i];
+    const b = sourceIndex[i + 1];
+    const c = sourceIndex[i + 2];
+    if (excludedBones.has(dominant[a]) || excludedBones.has(dominant[b]) || excludedBones.has(dominant[c])) {
+      continue;
+    }
+    kept.push(a, b, c);
+  }
+  return kept.length >= 3 ? kept : Array.from(sourceIndex);
+}
+
+/**
+ * Builds a runtime SkinnedMesh avatar from a unified sculpt record.
+ * Supports zero-shader-cost VR first-person head hiding and Gorilla Tag legless mode.
+ */
+export function createSculptedAvatarInstance(sculpt) {
+  const meta = normalizeAvatarMeta(sculpt?.avatarMeta);
+  const rig = sculptRig(sculpt);
+  const mesh = rig.mesh;
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+
+  const geometry = mesh.geometry;
+  const baseIndex = geometry.index ? Array.from(geometry.index.array) : [];
+  const dominant = dominantBoneIndices(geometry);
+  const legSet = new Set(meta.hideLegsInGorillaMode ? legJointIndices : []);
+  const fpSet = new Set(legSet);
+  if (meta.hideHeadInFirstPerson) fpSet.add(headJointIndex);
+
+  const thirdPersonIndex = legSet.size ? filterTriangles(baseIndex, dominant, legSet) : baseIndex;
+  const firstPersonIndex = fpSet.size ? filterTriangles(baseIndex, dominant, fpSet) : thirdPersonIndex;
+  const hasGroups = Array.isArray(geometry.groups) && geometry.groups.length > 0;
+  let isFirstPerson = false;
+
+  if (!hasGroups && thirdPersonIndex.length !== baseIndex.length) {
+    geometry.setIndex(thirdPersonIndex);
+  }
+
+  const root = new T.Group();
+  root.add(mesh);
+  const pose = sculptPose(sculpt);
+  const headPivot = new T.Vector3(...(sculpt?.pivots?.[headJointIndex] ?? sculptJoints[headJointIndex][2]));
+  const budget = vrAvatarBudgetReport(sculpt);
+
+  function setFirstPerson(enabled) {
+    const next = Boolean(enabled);
+    if (next === isFirstPerson) return;
+    isFirstPerson = next;
+    if (hasGroups) {
+      // Preserve multi-material groups safely: toggle head bone scale when grouped.
+      const headBone = rig.bones[headJointIndex];
+      if (headBone && meta.hideHeadInFirstPerson) headBone.scale.setScalar(next ? 0.0001 : 1);
+    } else if (meta.hideHeadInFirstPerson) {
+      geometry.setIndex(next ? firstPersonIndex : thirdPersonIndex);
+    }
+  }
+
+  function updateFromHands(inputs) {
+    poseCharacterFromHands(pose, sculpt, inputs);
+    applySculptPose(rig, pose);
+  }
+
+  return {
+    root,
+    mesh,
+    rig,
+    pose,
+    headPivot,
+    budget,
+    meta,
+    thirdPersonTriangles: Math.floor(thirdPersonIndex.length / 3),
+    firstPersonTriangles: Math.floor(firstPersonIndex.length / 3),
+    setFirstPerson,
+    updateFromHands,
+    dispose() {
+      root.removeFromParent();
+      rig.dispose();
+    },
+  };
+}
+
+/**
+ * Compact quantized pose encoding (Int8 degrees clamped to -127..127, 3 bytes per bone)
+ * for lightweight multiplayer avatar replication.
+ */
+export function encodeAvatarPose(pose) {
+  if (!Array.isArray(pose)) return [];
+  const packed = [];
+  for (let i = 0; i < pose.length; i++) {
+    const v = pose[i] ?? [0, 0, 0];
+    packed.push(
+      Math.max(-127, Math.min(127, Math.round(Number(v[0]) || 0))),
+      Math.max(-127, Math.min(127, Math.round(Number(v[1]) || 0))),
+      Math.max(-127, Math.min(127, Math.round(Number(v[2]) || 0)))
+    );
+  }
+  return packed;
+}
+
+export function decodeAvatarPose(packed, jointCount = sculptJoints.length) {
+  const out = Array.from({ length: jointCount }, () => [0, 0, 0]);
+  if (!Array.isArray(packed)) return out;
+  for (let i = 0; i < jointCount; i++) {
+    const o = i * 3;
+    if (o + 2 >= packed.length) break;
+    out[i][0] = Math.max(-127, Math.min(127, Number(packed[o]) || 0));
+    out[i][1] = Math.max(-127, Math.min(127, Number(packed[o + 1]) || 0));
+    out[i][2] = Math.max(-127, Math.min(127, Number(packed[o + 2]) || 0));
+  }
   return out;
 }

@@ -30,29 +30,51 @@ export function createLarryAudio(audio){
   const profile=(clip,volume,range)=>({clip,volume,range,volumeVariation:.07,rate:1,rateVariation:.04,pitch:0,pitchVariation:55});
   const step=profile('larry-step',.78,17),breath=profile('larry-breath',.28,19);
   const hunt=profile('larry-hunt',.58,23),scream=profile('larry-scream',.75,15);
+  const slotsFor=def=>({
+    ...def?.sculpt?.audioSlots,
+    ...def?.audioSlots,
+  });
   return {
     reset(){voices.clear();},
-    scream(position,volume){audio.playSurface(volume===undefined?scream:{...scream,volume},position);},
-    reaction(position,{sound,volume,duration}){
-      const preset=sound==='growl'?hunt:scream;
+    scream(position,volume,definition){
+      const clip=slotsFor(definition).attack;
+      const base=clip?profile(clip,.82,22):scream;
+      audio.playSurface(volume===undefined?base:{...base,volume},position);
+    },
+    reaction(position,{sound,volume,duration},definition){
+      const slots=slotsFor(definition);
+      const clip=sound==='growl'?slots.alert:slots.attack;
+      const preset=clip?profile(clip,.8,22):(sound==='growl'?hunt:scream);
       audio.playSurface({...preset,volume,duration},position);
     },
     update(poses,definitions,time){
       for(const pose of poses){
-        if(!definitions.some(d=>d.id===pose.id&&d.look==='larry'))continue;
+        const def=definitions?.find(d=>d.id===pose.id);
+        if(!def)continue;
+        const slots=slotsFor(def);
+        const isLarry=def.look==='larry';
+        if(!isLarry&&!slots.idle&&!slots.alert&&!slots.step)continue;
         let state=voices.get(pose.id);
         if(!state){state={x:pose.x,z:pose.z,travel:0,nextBreath:time+900,state:0};voices.set(pose.id,state);}
         const moved=Math.hypot(pose.x-state.x,pose.z-state.z);
         state.x=pose.x;state.z=pose.z;
         if(moved<1)state.travel+=moved;
-        if(pose.state===1&&state.state!==1)audio.playSurface(hunt,pose);
+        if(pose.state===1&&state.state!==1){
+          if(slots.alert)audio.playSurface(profile(slots.alert,.78,24),pose);
+          else if(isLarry)audio.playSurface(hunt,pose);
+        }
         state.state=pose.state;
         if(pose.state===3)continue;
         const spacing=pose.state===1?.78:1.15;
-        if(state.travel>=spacing){state.travel%=spacing;audio.playSurface(step,pose);}
+        if(state.travel>=spacing){
+          state.travel%=spacing;
+          if(slots.step)audio.playSurface(profile(slots.step,.72,18),pose);
+          else if(isLarry)audio.playSurface(step,pose);
+        }
         if(time>=state.nextBreath){
           state.nextBreath=time+(pose.state===1?1550:3950);
-          audio.playSurface(breath,pose);
+          if(slots.idle)audio.playSurface(profile(slots.idle,.45,20),pose);
+          else if(isLarry)audio.playSurface(breath,pose);
         }
       }
     },
