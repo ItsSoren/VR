@@ -389,12 +389,13 @@ function partPoseMatrix(pose){
     new T.Quaternion().setFromEuler(new T.Euler(...pose.rotation.map(T.MathUtils.degToRad),'ZYX')),
     new T.Vector3(...pose.scale));
 }
-export function createModelPartGeometry(part,metricScale=new T.Vector3(...(part.scale??[1,1,1])),metricTransform=null,strict=false) {
+export function createModelPartGeometry(part,metricScale=new T.Vector3(...(part.scale??[1,1,1])),metricTransform=null,strict=false,bakeAsset=false) {
   const partPos=part.position??[0,0,0],partRot=part.rotation??[0,0,0],partScale=part.scale??[1,1,1];
   const asset=part.shape==='asset'?getBuiltinAsset(part.assetId):null;
   const primitiveGeometry = part.shape==='custom'?createSketchGeometry(part.profile):asset?.geometry?.clone()??primitive(part.shape,partScale);
   let geometry = primitiveGeometry.index ? primitiveGeometry.toNonIndexed() : primitiveGeometry;
   if (geometry !== primitiveGeometry) primitiveGeometry.dispose();
+  if(bakeAsset&&asset?.material?.flatShading)geometry.computeVertexNormals();
   if(!geometry.attributes.uv)geometry.setAttribute('uv',new T.Float32BufferAttribute(new Float32Array(geometry.attributes.position.count*2),2));
   if(part.uv)projectModelUv(geometry,part,metricScale,metricTransform);
   for(const entry of part.booleans??[]){
@@ -425,6 +426,7 @@ export function createModelPartGeometry(part,metricScale=new T.Vector3(...(part.
   geometry.rotateZ(angles[2]);
   geometry.translate(...partPos);
   const tint = new T.Color(part.surfaceMaterial?'#ffffff':part.color);
+  if(bakeAsset&&asset?.material?.color&&!part.surfaceMaterial)tint.multiply(asset.material.color);
   const count = geometry.attributes.position.count;
   const colors = new Float32Array(count * 3);
   const uv = geometry.attributes.uv;
@@ -432,13 +434,14 @@ export function createModelPartGeometry(part,metricScale=new T.Vector3(...(part.
   const column = tile % atlasColumns;
   const row = Math.floor(tile / atlasColumns);
   const sourceColors=geometry.attributes.color;
+  const remapAtlas=(bakeAsset||part.shape!=='asset')&&!part.texture&&!part.uv&&part.surface!=='windows';
   for (let index = 0; index < count; index++) {
     if(part.shape==='asset'&&sourceColors){
       colors[index*3]=sourceColors.getX(index)*tint.r;
       colors[index*3+1]=sourceColors.getY(index)*tint.g;
       colors[index*3+2]=sourceColors.getZ(index)*tint.b;
     }else tint.toArray(colors,index*3);
-    if(part.shape!=='asset'&&!part.texture&&!part.uv&&part.surface!=='windows')uv.setXY(index, (column + .05 + uv.getX(index) * .90) / atlasColumns,
+    if(remapAtlas)uv.setXY(index, (column + .05 + uv.getX(index) * .90) / atlasColumns,
       (row + .05 + uv.getY(index) * .90) / atlasRows);
   }
   geometry.setAttribute('color', new T.BufferAttribute(colors, 3));
@@ -557,10 +560,56 @@ export function modelPartForTextureScale(part,mode){
     ?{...part,uv:{...modelPartUv(part),projection:'metric'}}
     :part;
 }
+function canBatchPart(part){
+  if(!part||part.paint||part.stickers?.length||part.surfaceMaterial||part.effect||part.texture||part.normalMap||part.uv||part.surface==='windows')return false;
+  if(part.shape==='asset'){
+    const asset=getBuiltinAsset(part.assetId);
+    const mat=asset?.material;
+    if(!mat||Array.isArray(mat)||mat.map||mat.normalMap||mat.emissiveMap||mat.transparent||mat.alphaTest>0||mat.emissive?.getHex()>0)return false;
+  }
+  return true;
+}
+function partBatchInfo(part){
+  if(!canBatchPart(part))return null;
+  const finish=modelFinishes[part.finish];
+  const asset=part.shape==='asset'?getBuiltinAsset(part.assetId):null;
+  const roughness=finish&&part.finish!=='original'?finish.roughness:(asset?.material?.roughness??modelFinishes.original.roughness);
+  const metalness=finish&&part.finish!=='original'?finish.metalness:(asset?.material?.metalness??modelFinishes.original.metalness);
+  return {key:`std:${roughness}:${metalness}`,roughness,metalness};
+}
+function groupPartsForBatching(parts,mode){
+  if(mode==='metric'||!parts?.some(modelPartOwnMaterial))return null;
+  const groups=[];
+  const byKey=new Map();
+  let mergedAny=false;
+  for(let i=0;i<parts.length;i++){
+    const part=parts[i];
+    const info=partBatchInfo(part);
+    if(info){
+      let group=byKey.get(info.key);
+      if(!group){
+        group={indices:[],info};
+        byKey.set(info.key,group);
+        groups.push(group);
+      }else mergedAny=true;
+      group.indices.push(i);
+    }else{
+      groups.push({indices:[i],info:null});
+    }
+  }
+  return mergedAny?groups:null;
+}
 export function createModelMaterial(model,mode){
   const parts=model?.parts?.map(part=>modelPartForTextureScale(part,mode));
-  if(parts?.some(modelPartOwnMaterial))
+  if(parts?.some(modelPartOwnMaterial)){
+    const batched=groupPartsForBatching(parts,mode);
+    if(batched){
+      return batched.map(group=>group.info
+        ?new T.MeshStandardMaterial({vertexColors:true,map:surfaceAtlas(),roughness:group.info.roughness,metalness:group.info.metalness})
+        :createModelPartMaterial(parts[group.indices[0]]));
+    }
     return parts.map(part=>createModelPartMaterial(part));
+  }
   return new T.MeshStandardMaterial({vertexColors:true,map:surfaceAtlas(),roughness:.68});
 }
 export function disposeModelMaterial(material){
@@ -574,24 +623,44 @@ export function validateModelSolid(part){
   try{createModelPartGeometry(part,undefined,null,true).dispose();return null;}
   catch(error){return error.message||'Cette opération ne forme pas un solide valide.';}
 }
-export function createMapModelPartGeometry(part,scale,mode){
+export function createMapModelPartGeometry(part,scale,mode,bakeAsset=false){
   const mappedPart=modelPartForTextureScale(part,mode);
-  if(!scale||mode==='stretch'||mappedPart.uv?.projection!=='metric')return createModelPartGeometry(mappedPart);
+  if(!scale||mode==='stretch'||mappedPart.uv?.projection!=='metric')return createModelPartGeometry(mappedPart,undefined,null,false,bakeAsset);
   const rotation=new T.Euler(...part.rotation.map(T.MathUtils.degToRad),'ZYX');
   if(mode==='metric'){
     const transform=new T.Matrix4().makeScale(scale.x,scale.y,scale.z)
       .multiply(new T.Matrix4().makeRotationFromEuler(rotation))
       .multiply(new T.Matrix4().makeScale(...part.scale));
-    return createModelPartGeometry(mappedPart,undefined,new T.Matrix3().setFromMatrix4(transform));
+    return createModelPartGeometry(mappedPart,undefined,new T.Matrix3().setFromMatrix4(transform),false,bakeAsset);
   }
   const metricScale=new T.Vector3(...part.scale).multiply(new T.Vector3(...[0,1,2].map(axis=>
     new T.Vector3().setComponent(axis,1).applyEuler(rotation).multiply(scale).length()
   )));
-  return createModelPartGeometry(part,metricScale);
+  return createModelPartGeometry(part,metricScale,null,false,bakeAsset);
 }
 function centeredGeometry(parts,scale=null,mode) {
+  const needsStickers=parts.some(part=>part.paint||part.stickers?.length);
+  const batched=groupPartsForBatching(parts,mode);
+  if(batched){
+    const merged=[];
+    for(const group of batched){
+      const bake=Boolean(group.info);
+      const pieces=group.indices.map(i=>createMapModelPartGeometry(parts[i],scale,mode,bake));
+      if(needsStickers)for(const piece of pieces)if(!piece.hasAttribute('stickerPoint'))addModelStickerCoordinates(piece);
+      if(pieces.length===1)merged.push(pieces[0]);
+      else{
+        merged.push(mergeGeometries(pieces,false));
+        pieces.forEach(piece=>piece.dispose());
+      }
+    }
+    const geometry=mergeGeometries(merged,true);
+    merged.forEach(piece=>piece.dispose());
+    geometry.center();
+    geometry.computeBoundingBox();
+    return geometry;
+  }
   const pieces=parts.map(part=>createMapModelPartGeometry(part,scale,mode));
-  if(parts.some(part=>part.paint||part.stickers?.length)){
+  if(needsStickers){
     for(const piece of pieces)if(!piece.hasAttribute('stickerPoint'))addModelStickerCoordinates(piece);
   }
   const geometry = mergeGeometries(pieces,mode==='metric'||parts.some(modelPartOwnMaterial));
@@ -781,10 +850,12 @@ export function createModelPropDefinitions(pack) {
   return pack.models.filter(model => model.kind!=='avatar'&&model.inGame&&model.parts.length).map(model => {
     const geo = centeredGeometry(model.parts);
     const size = geo.boundingBox.getSize(new T.Vector3());
+    const sphere = model.hitbox?.mode==='auto'&&model.hitbox?.shape==='sphere'?Math.max(size.x,size.y,size.z)/2:0;
     return {
       id: model.id, assetId:model.assetId, name: model.name, properties: model.properties, physics:modelPhysics(model), geo,
       material: createModelMaterial(model),
       collisionGeo:modelCollisionGeometry(model),
+      ...(sphere>0?{sphere}:{}),
       mass: T.MathUtils.clamp(size.x * size.y * size.z * 9, .18, 12),
     };
   });

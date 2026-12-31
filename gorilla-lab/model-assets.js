@@ -57,10 +57,10 @@ export function getBuiltinAsset(id){return ensureRegistry().get(id)??null;}
 function part(name,assetId,position=[0,0,0],scale=[1,1,1],rotation=[0,0,0]){
   return {name,shape:'asset',assetId,position,scale,rotation,color:'#ffffff',surface:'plain'};
 }
-function template(assetId,name,kind='prop',properties={}){
+function template(assetId,name,kind='prop',properties={},hitbox={mode:'auto',shape:'box',precision:12}){
   return {id:'custom-model-game-'+assetId,name,assetId,kind,inGame:false,
     properties:{grabbable:kind==='prop',frozen:false,collidable:true,supportWhileHeld:false,...properties},
-    hitbox:{mode:'auto',shape:'convex',precision:48},parts:[part(name,assetId)]};
+    hitbox,parts:[part(name,assetId)]};
 }
 function deskTerminal(){
   const screen='desk-terminal-screen';
@@ -141,7 +141,7 @@ function oreParts(id,assetId,scale){
       [-.23,.09,.04,.10,.22,-17,-29],[.19,.13,.08,.105,.27,22,10],
     ].map(([x,y,z,w,h,rx,rz],index)=>({
       ...part('Prisme de quartz '+(index+1),'quartz-prism',at(x,y,z),at(w,h,w),[rx,0,rz]),
-      color:index%2===0?'#adc4c9':'#e5e9d9',finish:index%2===0?'satin':'gloss',
+      color:index%2===0?'#adc4c9':'#e5e9d9',finish:'gloss',
     }));
     return [matrix,...crystals];
   }
@@ -157,22 +157,29 @@ function oreParts(id,assetId,scale){
     [.227,.112,-.205,.11,.027,.09,-29,'#447763'],
   ].map(([x,y,z,w,h,d,angle,color],index)=>({
     name:'Filament '+(index+1),shape:'diamond',position:at(x,y,z),scale:at(w,h,d),rotation:[0,0,angle],
-    color,finish:index<7?'metal':'satin',
+    color,finish:index<7?'metal':'matte',surface:index<7?'plain':'speckle',
   }));
   return [matrix,...veins];
 }
 export function createBuiltinModelTemplates(){
+  const compactConvex={mode:'auto',shape:'convex',precision:10};
+  const sphereHitbox={mode:'auto',shape:'sphere',precision:12};
+  const boxHitbox={mode:'auto',shape:'box',precision:12};
   const templates=[
     ...[
-      ['spawn-cube','Cube'],['spawn-ball','Boule'],['spawn-tetrahedron','Tétraèdre'],
-      ['spawn-brick','Brique'],['spawn-large-rectangle','Grand rectangle'],
-      ['spawn-large-sphere','Grande sphère'],
-      ['spawn-phone','Téléphone'],['spawn-bread','Baguette de pain'],
-      ['spawn-wheel','Roue'],['spawn-cup','Tasse'],['spawn-flashlight','Lampe torche'],
-      ['spawn-soda','Canette de soda'],['spawn-cone','Cône de chantier'],['spawn-radio','Talkie-walkie'],
-    ].map(([id,name])=>template(id,name)),
-    {...template('spawn-pickaxe','Pioche'),parts:[
-      {...part('Manche en bois','spawn-pickaxe'),surface:'wood'},
+      ['spawn-cube','Cube',boxHitbox],['spawn-ball','Boule',sphereHitbox],
+      ['spawn-tetrahedron','Tétraèdre',{mode:'auto',shape:'convex',precision:8}],
+      ['spawn-brick','Brique',boxHitbox],['spawn-large-rectangle','Grand rectangle',boxHitbox],
+      ['spawn-large-sphere','Grande sphère',sphereHitbox],
+      ['spawn-phone','Téléphone',boxHitbox],['spawn-bread','Baguette de pain',boxHitbox],
+      ['spawn-wheel','Roue',compactConvex],['spawn-cup','Tasse',compactConvex],
+      ['spawn-flashlight','Lampe torche',boxHitbox],
+      ['spawn-soda','Canette de soda',compactConvex],
+      ['spawn-cone','Cône de chantier',{mode:'auto',shape:'convex',precision:8}],
+      ['spawn-radio','Talkie-walkie',boxHitbox],
+    ].map(([id,name,hitbox])=>template(id,name,'prop',{},hitbox)),
+    {...template('spawn-pickaxe','Pioche','prop',{},boxHitbox),parts:[
+      {...part('Manche en bois','spawn-pickaxe'),surface:'wood',finish:'matte'},
       {name:'Tête en acier forgé',shape:'custom',position:[.052,.323,0],scale:[.46,.11,.14],
         profile:{mode:'extrude',symmetric:false,depth:.43,bevel:.018,points:[
           [-.49,-.07],[-.47,.18],[-.34,.26],[-.20,.34],[0,.37],[.18,.27],
@@ -185,17 +192,17 @@ export function createBuiltinModelTemplates(){
         rotation:[0,0,0],color:'#54352b',finish:'matte',surface:'wood'},
     ]},
     ...Object.entries(ores).flatMap(([id,ore])=>[
-      {...template(oreDropAsset(id),'Éclat de '+ore.name.toLowerCase()),parts:oreParts(id,oreDropAsset(id),.32)},
-      {...template('vein-'+id,'Filon · '+ore.name,'structure'),mining:{ore:id,reserve:6,strikesPerDrop:ore.strikes},parts:[
+      {...template(oreDropAsset(id),'Éclat de '+ore.name.toLowerCase(),'prop',{},boxHitbox),parts:oreParts(id,oreDropAsset(id),.32)},
+      {...template('vein-'+id,'Filon · '+ore.name,'structure',{},boxHitbox),mining:{ore:id,reserve:6,strikesPerDrop:ore.strikes},parts:[
         ...oreParts(id,'vein-'+id,1),
       ]},
     ]),
-    {...template('workshop-button','Bouton interactif','structure'),parts:[
+    {...template('workshop-button','Bouton interactif','structure',{},boxHitbox),parts:[
       part('Socle','workshop-button'),
       {name:'Bouton',shape:'box',position:[0,0,-.057],scale:[.13,.13,.06],color:'#df8450',
         reaction:{phase:'use',mode:'button',sound:'click',cooldown:.35,messageOn:'Impulsion envoyée'}},
     ]},
-    {...template('workshop-terminal','Ordinateur interactif','structure'),parts:[
+    {...template('workshop-terminal','Ordinateur interactif','structure',{},boxHitbox),parts:[
       part('Boîtier','workshop-terminal'),
       {name:'Écran',shape:'box',position:[0,.035,-.12],scale:[.51,.31,.045],color:'#344c54',
         reaction:{phase:'use',mode:'terminal',sound:'click',cooldown:.35,messageOn:'Terminal en ligne',messageOff:'Terminal hors ligne'}},
@@ -203,7 +210,7 @@ export function createBuiltinModelTemplates(){
     ]},
     deskTerminal(),
     serviceComputer(),
-    template('chrome-sphere','Sphère chrome','prop',{frozen:true}),
+    template('chrome-sphere','Sphère chrome','prop',{frozen:true},sphereHitbox),
   ];
   return templates;
 }

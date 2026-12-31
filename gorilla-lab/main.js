@@ -255,9 +255,18 @@ const animatedTypes=[],workshopTypes=[];
 function registerProps(specs,types,first=objectSpecs.length){
   for(const {collisionGeo,sphere=0,...spec} of specs){
     const shape=colliderFor(collisionGeo??spec.geo,sphere);
+    let lowShape=shape;
+    if(!sphere&&shape.edges.length>6){
+      const source=collisionGeo??spec.geo;
+      source.computeBoundingBox();
+      const box=source.boundingBox;
+      if(box&&box.getCenter(new T.Vector3()).lengthSq()<1e-4){
+        lowShape=boxCollider(box.getSize(new T.Vector3()).multiplyScalar(.5));
+      }
+    }
     const index=first+types.length;
     types.push(index);
-    objectSpecs[index]={...spec,shape,lowShape:shape};
+    objectSpecs[index]={...spec,shape,lowShape};
   }
 }
 registerProps(animatedProps,animatedTypes);
@@ -904,12 +913,21 @@ function spawnPlacedModels(){
       const geo=createModelUnitGeometry(piece.model,dimensions,piece.modelTextureScale);
       geo.scale(piece.w,piece.h,piece.d);
       const collisionGeo=modelCollisionGeometry(piece.model,dimensions);
-      const shape=colliderFor(collisionGeo);
+      const sphere=piece.model.hitbox?.mode==='auto'&&piece.model.hitbox?.shape==='sphere'?Math.max(piece.w,piece.h,piece.d)/2:0;
+      const shape=colliderFor(collisionGeo,sphere);
+      let lowShape=shape;
+      if(!sphere&&shape.edges.length>6){
+        collisionGeo.computeBoundingBox();
+        const box=collisionGeo.boundingBox;
+        if(box&&box.getCenter(new T.Vector3()).lengthSq()<1e-4){
+          lowShape=boxCollider(box.getSize(new T.Vector3()).multiplyScalar(.5));
+        }
+      }
       collisionGeo.dispose();
       type=firstPlacedModelType+placedModelTypes.size;
       objectSpecs[type]={
         id:piece.model.id,name:piece.model.name,geo,material:createModelMaterial(piece.model,piece.modelTextureScale),
-        shape,lowShape:shape,
+        shape,lowShape,
         assetId:piece.model.assetId??null,
         physics:modelPhysics({physics:{gravity:piece.gravity,bounce:piece.bounce}}),
         properties:{...piece.model.properties,grabbable:piece.model.properties.grabbable!==false},

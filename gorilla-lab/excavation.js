@@ -43,48 +43,111 @@ export function createExcavation(piece){
   }
 
   function rebuild(){
-    const positions=[],normals=[],uvs=[];
     const used=new Uint8Array(solid.length);
     const nextColliders=[];
-    const free=(x,y,z)=>x<nx&&y<ny&&z<nz&&solid[index(x,y,z)]&&!used[index(x,y,z)];
-    for(let z=0;z<nz;z++)for(let y=0;y<ny;y++)for(let x=0;x<nx;x++){
-      if(!solid[index(x,y,z)])continue;
-      const coords=[x,y,z];
-      for(let axis=0;axis<3;axis++)for(const sign of [-1,1]){
-        const neighbor=coords.slice();neighbor[axis]+=sign;
-        if(neighbor[axis]>=0&&neighbor[axis]<count[axis]&&solid[index(...neighbor)])continue;
-        const u=(axis+1)%3,v=(axis+2)%3;
-        const order=sign>0?[0,1,2,0,2,3]:[0,2,1,0,3,2];
-        for(const corner of order){
-          const vertex=coords.map((i,a)=>start[a]+i*cell[a]);
-          if(sign>0)vertex[axis]+=cell[axis];
-          if(corner===1||corner===2)vertex[u]+=cell[u];
-          if(corner>=2)vertex[v]+=cell[v];
-          positions.push(...vertex);
-          for(let a=0;a<3;a++)normals.push(a===axis?sign:0);
-          uvs.push(vertex[u]*.65,vertex[v]*.65);
+    const nxy=nx*ny;
+    const [cx,cy,cz]=cell,[sx,sy,sz]=start;
+    let faceCount=0;
+    for(let z=0;z<nz;z++){
+      const zOff=z*nxy;
+      for(let y=0;y<ny;y++){
+        const yzOff=zOff+y*nx;
+        for(let x=0;x<nx;x++){
+          const i=yzOff+x;
+          if(!solid[i])continue;
+          if(x===0||!solid[i-1])faceCount++;
+          if(x===nx-1||!solid[i+1])faceCount++;
+          if(y===0||!solid[i-nx])faceCount++;
+          if(y===ny-1||!solid[i+nx])faceCount++;
+          if(z===0||!solid[i-nxy])faceCount++;
+          if(z===nz-1||!solid[i+nxy])faceCount++;
         }
       }
-      if(!free(x,y,z))continue;
-      let endX=x+1,endY=y+1,endZ=z+1;
-      while(free(endX,y,z))endX++;
-      const layer=(yy,zz)=>{
-        for(let xx=x;xx<endX;xx++)if(!free(xx,yy,zz))return false;
-        return true;
-      };
-      while(layer(endY,z))endY++;
-      const plane=zz=>{
-        for(let yy=y;yy<endY;yy++)if(!layer(yy,zz))return false;
-        return true;
-      };
-      while(plane(endZ))endZ++;
-      for(let zz=z;zz<endZ;zz++)for(let yy=y;yy<endY;yy++)for(let xx=x;xx<endX;xx++)used[index(xx,yy,zz)]=1;
-      const ends=[endX,endY,endZ];
-      const half=new Vector3(...coords.map((i,a)=>(ends[a]-i)*cell[a]/2));
-      const center=new Vector3(...coords.map((i,a)=>start[a]+(ends[a]+i)*cell[a]/2));
-      nextColliders.push({position:center.applyQuaternion(toWorld).add(position),quaternion:toWorld.clone(),
-        half,min:half.clone().negate(),shape:boxCollider(half),friction:piece.grip??.8,gravity:piece.gravity??1,
-        bounce:piece.bounce??1,type:piece.material,sound:piece.surfaceSound,excavation:volume});
+    }
+    const vertCount=faceCount*6;
+    const positions=new Float32Array(vertCount*3);
+    const normals=new Float32Array(vertCount*3);
+    const uvs=new Float32Array(vertCount*2);
+    let pOff=0,uOff=0;
+    const emitVertex=(vx,vy,vz,nxv,nyv,nzv,u,v)=>{
+      positions[pOff]=vx;positions[pOff+1]=vy;positions[pOff+2]=vz;
+      normals[pOff]=nxv;normals[pOff+1]=nyv;normals[pOff+2]=nzv;
+      pOff+=3;
+      uvs[uOff]=(u===0?vx:u===1?vy:vz)*.65;
+      uvs[uOff+1]=(v===0?vx:v===1?vy:vz)*.65;
+      uOff+=2;
+    };
+    const emitFace=(bx,by,bz,axis,sign)=>{
+      const u=(axis+1)%3,v=(axis+2)%3;
+      const nxv=axis===0?sign:0,nyv=axis===1?sign:0,nzv=axis===2?sign:0;
+      const ux=u===0?cx:0,uy=u===1?cy:0,uz=u===2?cz:0;
+      const vx=v===0?cx:0,vy=v===1?cy:0,vz=v===2?cz:0;
+      const x0=sx+bx*cx+(sign>0&&axis===0?cx:0);
+      const y0=sy+by*cy+(sign>0&&axis===1?cy:0);
+      const z0=sz+bz*cz+(sign>0&&axis===2?cz:0);
+      const x1=x0+ux,y1=y0+uy,z1=z0+uz;
+      const x2=x1+vx,y2=y1+vy,z2=z1+vz;
+      const x3=x0+vx,y3=y0+vy,z3=z0+vz;
+      if(sign>0){
+        emitVertex(x0,y0,z0,nxv,nyv,nzv,u,v);
+        emitVertex(x1,y1,z1,nxv,nyv,nzv,u,v);
+        emitVertex(x2,y2,z2,nxv,nyv,nzv,u,v);
+        emitVertex(x0,y0,z0,nxv,nyv,nzv,u,v);
+        emitVertex(x2,y2,z2,nxv,nyv,nzv,u,v);
+        emitVertex(x3,y3,z3,nxv,nyv,nzv,u,v);
+      }else{
+        emitVertex(x0,y0,z0,nxv,nyv,nzv,u,v);
+        emitVertex(x2,y2,z2,nxv,nyv,nzv,u,v);
+        emitVertex(x1,y1,z1,nxv,nyv,nzv,u,v);
+        emitVertex(x0,y0,z0,nxv,nyv,nzv,u,v);
+        emitVertex(x3,y3,z3,nxv,nyv,nzv,u,v);
+        emitVertex(x2,y2,z2,nxv,nyv,nzv,u,v);
+      }
+    };
+    const isFreeIdx=i=>solid[i]&&!used[i];
+    for(let z=0;z<nz;z++){
+      const zOff=z*nxy;
+      for(let y=0;y<ny;y++){
+        const yzOff=zOff+y*nx;
+        for(let x=0;x<nx;x++){
+          const i=yzOff+x;
+          if(!solid[i])continue;
+          if(x===0||!solid[i-1])emitFace(x,y,z,0,-1);
+          if(x===nx-1||!solid[i+1])emitFace(x,y,z,0,1);
+          if(y===0||!solid[i-nx])emitFace(x,y,z,1,-1);
+          if(y===ny-1||!solid[i+nx])emitFace(x,y,z,1,1);
+          if(z===0||!solid[i-nxy])emitFace(x,y,z,2,-1);
+          if(z===nz-1||!solid[i+nxy])emitFace(x,y,z,2,1);
+          if(used[i])continue;
+          let endX=x+1,endY=y+1,endZ=z+1;
+          while(endX<nx&&isFreeIdx(yzOff+endX))endX++;
+          const layer=(yy,zz)=>{
+            if(yy>=ny||zz>=nz)return false;
+            const row=zz*nxy+yy*nx;
+            for(let xx=x;xx<endX;xx++)if(!isFreeIdx(row+xx))return false;
+            return true;
+          };
+          while(layer(endY,z))endY++;
+          const plane=zz=>{
+            if(zz>=nz)return false;
+            for(let yy=y;yy<endY;yy++)if(!layer(yy,zz))return false;
+            return true;
+          };
+          while(plane(endZ))endZ++;
+          for(let zz=z;zz<endZ;zz++){
+            const pZ=zz*nxy;
+            for(let yy=y;yy<endY;yy++){
+              const row=pZ+yy*nx;
+              for(let xx=x;xx<endX;xx++)used[row+xx]=1;
+            }
+          }
+          const half=new Vector3((endX-x)*cx*.5,(endY-y)*cy*.5,(endZ-z)*cz*.5);
+          const center=new Vector3(sx+(endX+x)*cx*.5,sy+(endY+y)*cy*.5,sz+(endZ+z)*cz*.5);
+          nextColliders.push({position:center.applyQuaternion(toWorld).add(position),quaternion:toWorld.clone(),
+            half,min:half.clone().negate(),shape:boxCollider(half),friction:piece.grip??.8,gravity:piece.gravity??1,
+            bounce:piece.bounce??1,type:piece.material,sound:piece.surfaceSound,excavation:volume});
+        }
+      }
     }
     geometry.dispose();
     geometry.setAttribute('position',new Float32BufferAttribute(positions,3));

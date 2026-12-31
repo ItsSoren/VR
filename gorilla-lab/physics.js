@@ -291,13 +291,28 @@ export function colliderFor(geometry,sphereRadius=0) {
     for(const direction of list)if(direction.lengthSq()>.5&&!result.some(n=>Math.abs(n.dot(direction))>.9999))result.push(direction);
     return result;
   };
+  const edgeNormals=new Map();
+  const edgeKey=(p,q)=>{
+    const a=p.toArray().map(n=>n.toFixed(4)).join(','),b=q.toArray().map(n=>n.toFixed(4)).join(',');
+    return a<b?a+'|'+b:b+'|'+a;
+  };
+  for(const f of faces){
+    for(const [p,q] of [[f.a,f.b],[f.b,f.c],[f.c,f.a]]){
+      const k=edgeKey(p,q);
+      let list=edgeNormals.get(k);
+      if(!list){list={p,q,normals:[]};edgeNormals.set(k,list);}
+      list.normals.push(f.n);
+    }
+  }
+  const realEdges=[];
+  for(const {p,q,normals:ns} of edgeNormals.values()){
+    if(ns.length===2&&Math.abs(ns[0].dot(ns[1]))>.9999)continue;
+    const dir=new T.Vector3().subVectors(q,p);
+    if(dir.lengthSq()>1e-10)realEdges.push(dir.normalize());
+  }
   return {vertices,faces,sphereRadius,radius,inverseInertia,thickness,
     normals:sphereRadius?[]:unique(faces.map(f=>f.n)),
-    edges:sphereRadius?[]:unique(faces.flatMap(f=>[
-      new T.Vector3().subVectors(f.b,f.a).normalize(),
-      new T.Vector3().subVectors(f.c,f.b).normalize(),
-      new T.Vector3().subVectors(f.a,f.c).normalize(),
-    ])),
+    edges:sphereRadius?[]:unique(realEdges),
   };
 }
 export function distanceToObject(point,body){
@@ -370,11 +385,40 @@ function projectShape(shape,axis,inverse,out){
   }
   out.min=min;out.max=max;
 }
+const BOX_NORMALS=[new T.Vector3(1,0,0),new T.Vector3(0,1,0),new T.Vector3(0,0,1)];
+const BOX_EDGES=BOX_NORMALS;
+const BOX_FACE_INDICES=[
+  [4,6,7,0],[4,7,5,0],[1,3,2,1],[1,2,0,1],
+  [2,3,7,2],[2,7,6,2],[0,4,5,3],[0,5,1,3],
+  [0,2,6,4],[0,6,4,4],[5,7,3,5],[5,3,1,5],
+];
+const BOX_FACE_NORMALS=[
+  new T.Vector3(1,0,0),new T.Vector3(-1,0,0),
+  new T.Vector3(0,1,0),new T.Vector3(0,-1,0),
+  new T.Vector3(0,0,1),new T.Vector3(0,0,-1),
+];
 export function boxCollider(half) {
-  return colliderFor(new T.BoxGeometry(half.x*2,half.y*2,half.z*2));
+  const hx=half.x,hy=half.y,hz=half.z;
+  const vertices=[
+    new T.Vector3(-hx,-hy,-hz),new T.Vector3(-hx,-hy,hz),
+    new T.Vector3(-hx,hy,-hz),new T.Vector3(-hx,hy,hz),
+    new T.Vector3(hx,-hy,-hz),new T.Vector3(hx,-hy,hz),
+    new T.Vector3(hx,hy,-hz),new T.Vector3(hx,hy,hz),
+  ];
+  const faces=BOX_FACE_INDICES.map(([a,b,c,n])=>({a:vertices[a],b:vertices[b],c:vertices[c],n:BOX_FACE_NORMALS[n]}));
+  const x=hx*2,y=hy*2,z=hz*2;
+  const radius=Math.hypot(hx,hy,hz);
+  const inverseInertia=new T.Vector3(
+    12/Math.max(.001,y*y+z*z),
+    12/Math.max(.001,x*x+z*z),
+    12/Math.max(.001,x*x+y*y)
+  );
+  return {vertices,faces,sphereRadius:0,radius,inverseInertia,thickness:Math.min(x,y,z),normals:BOX_NORMALS,edges:BOX_EDGES};
 }
 function sat(a,b,out) {
   const d=separating.subVectors(a.mesh.position,b.mesh.position);
+  const rSum=(a.shape.radius||a.shape.sphereRadius||0)+(b.shape.radius||b.shape.sphereRadius||0);
+  if(rSum>0&&d.lengthSq()>=rSum*rSum)return 0;
   if(a.shape.sphereRadius&&b.shape.sphereRadius){
     const distance=d.length();
     if(distance>1e-8)out.copy(d).divideScalar(distance);
@@ -401,9 +445,24 @@ function sat(a,b,out) {
   }
   for(const n of a.shape.normals)if(!axisTest(satAxis.copy(n).applyQuaternion(a.mesh.quaternion)))return 0;
   for(const n of b.shape.normals)if(!axisTest(satAxis.copy(n).applyQuaternion(b.mesh.quaternion)))return 0;
-  for(const ae of a.shape.edges){
-    satPoint.copy(ae).applyQuaternion(a.mesh.quaternion);
-    for(const be of b.shape.edges)if(!axisTest(satAxis.copy(be).applyQuaternion(b.mesh.quaternion).cross(satPoint)))return 0;
+  const aEdges=a.shape.edges,bEdges=b.shape.edges;
+  if(aEdges.length&&bEdges.length){
+    const totalPairs=aEdges.length*bEdges.length;
+    if(totalPairs<=256){
+      for(const ae of aEdges){
+        satPoint.copy(ae).applyQuaternion(a.mesh.quaternion);
+        for(const be of bEdges)if(!axisTest(satAxis.copy(be).applyQuaternion(b.mesh.quaternion).cross(satPoint)))return 0;
+      }
+    }else{
+      const strideA=Math.max(1,Math.ceil(aEdges.length/16));
+      const strideB=Math.max(1,Math.ceil(bEdges.length/16));
+      for(let i=0;i<aEdges.length;i+=strideA){
+        satPoint.copy(aEdges[i]).applyQuaternion(a.mesh.quaternion);
+        for(let j=0;j<bEdges.length;j+=strideB){
+          if(!axisTest(satAxis.copy(bEdges[j]).applyQuaternion(b.mesh.quaternion).cross(satPoint)))return 0;
+        }
+      }
+    }
   }
   if(a.shape.sphereRadius||b.shape.sphereRadius){
     if(!axisTest(satCross.copy(d)))return 0;
@@ -919,7 +978,8 @@ export function solveObjects(objects,boxes,dt,gravity,rebound,surfaceAt,onImpact
     body.sweepGravity=surfaceAt?.(body.mesh.position)?.gravity??1;
     sweeps.set(body,sweptBounds(body,dt,gravity));
   }
-  let count=Math.max(1,Math.ceil(dt/.006));
+  const baseCount=Math.max(1,Math.ceil(dt/.006));
+  let maxNeeded=1;
   for(const body of visible){
     const dynamic=isDynamic(body);
     if(body.sleeping&&(body.velocity.lengthSq()>1e-8||body.angular.lengthSq()>1e-8||!dynamic)){
@@ -930,60 +990,93 @@ export function solveObjects(objects,boxes,dt,gravity,rebound,surfaceAt,onImpact
     const nearArena=arena.some(({box,bounds})=>overlapsArena(sweep,box,bounds));
     const nearObject=visible.some(other=>other!==body&&other.collidable!==false&&sweep.intersectsBox(sweeps.get(other)));
     if(dynamic&&!nearArena&&!nearObject){body.sleeping=false;body.quietTime=0;free.push(body);continue;}
+    let needed=1;
     if(dynamic&&!body.sleeping){
       const angularSpeed=Math.min(body.angular.length(),30);
       const speed=body.velocity.length()+(body.shape.sphereRadius?0:angularSpeed*body.shape.radius)+Math.abs(gravity*body.sweepGravity)*dt;
-      count=Math.max(count,Math.ceil(speed*dt/travelLimit(body.shape)));
+      needed=Math.min(MAX_SUBSTEPS,Math.max(baseCount,Math.ceil(speed*dt/travelLimit(body.shape))));
+      if(needed>maxNeeded)maxNeeded=needed;
     }
     const state={body,inverseMass:dynamic?1/body.mass:0,held:body.owner&&!body.frozen,
-      bounds:new T.Box3(),groundFriction:0,groundY:0,sweepStart:0,sweepEnd:0};
+      bounds:new T.Box3(),groundFriction:0,groundY:0,sweepStart:0,sweepEnd:0,needed,sweep};
     updateBodyBounds(state);states.push(state);
   }
   // Isolated free flight does not impose thin-collider substeps on resting objects.
   for(const body of free)advanceBody(body,dt,gravity,surfaceAt);
-  count=states.some(s=>s.inverseMass&&!s.body.sleeping)?Math.min(MAX_SUBSTEPS,count):1;
-  Object.assign(objectPhysicsStats,{substeps:count,active:states.length,free:free.length});
-  const step=dt/count;
-  for(let k=0;k<count;k++){
-    for(const state of states){
-      if(!state.inverseMass)continue;
-      const {body}=state;
-      state.groundFriction=0;state.groundY=0;
-      if(!body.sleeping){
-        advanceBody(body,step,gravity,surfaceAt);
-        updateBodyBounds(state);
-      }
-    }
-    for(let pass=0;pass<SOLVER_PASSES;pass++){
-      let changed=false;
-      for(const state of states){
+  const runCluster=(cluster,compCount)=>{
+    const step=dt/compCount;
+    for(let k=0;k<compCount;k++){
+      for(const state of cluster){
         if(!state.inverseMass)continue;
-        for(const {box,bounds} of arena){
-          if(!overlapsArena(state.bounds,box,bounds))continue;
-          const depth=shapeContact(state.body,box,normal,contact);
-          if(depth>0)changed=resolveContact(state,null,box,depth,rebound,onImpact,onTerrainImpact)||changed;
+        const {body}=state;
+        state.groundFriction=0;state.groundY=0;
+        if(!body.sleeping){
+          advanceBody(body,step,gravity,surfaceAt);
+          updateBodyBounds(state);
         }
       }
-      for(const state of states){state.sweepStart=state.bounds.min.x;state.sweepEnd=state.bounds.max.x;}
-      states.sort((a,b)=>a.sweepStart-b.sweepStart);
-      for(let i=0;i<states.length;i++){
-        const a=states[i];
-        for(let j=i+1;j<states.length;j++){
-          const b=states[j];
-          if(b.sweepStart>a.sweepEnd)break;
-          // Bodies resting independently on the ground cannot change each other's contacts.
-          if((!a.inverseMass&&!b.inverseMass)||
-            (a.body.sleeping&&b.body.sleeping&&a.groundY>.9&&b.groundY>.9)||!a.bounds.intersectsBox(b.bounds))continue;
-          const depth=sat(a.body,b.body,normal);
-          if(depth<=0)continue;
-          contactPoint(a.body,b.body,normal,contact);
-          changed=resolveContact(a,b,null,depth,rebound)||changed;
+      for(let pass=0;pass<SOLVER_PASSES;pass++){
+        let changed=false;
+        for(const state of cluster){
+          if(!state.inverseMass)continue;
+          for(const {box,bounds} of arena){
+            if(!overlapsArena(state.bounds,box,bounds))continue;
+            const depth=shapeContact(state.body,box,normal,contact);
+            if(depth>0)changed=resolveContact(state,null,box,depth,rebound,onImpact,onTerrainImpact)||changed;
+          }
         }
+        for(const state of cluster){state.sweepStart=state.bounds.min.x;state.sweepEnd=state.bounds.max.x;}
+        cluster.sort((a,b)=>a.sweepStart-b.sweepStart);
+        for(let i=0;i<cluster.length;i++){
+          const a=cluster[i];
+          for(let j=i+1;j<cluster.length;j++){
+            const b=cluster[j];
+            if(b.sweepStart>a.sweepEnd)break;
+            // Bodies resting independently on the ground cannot change each other's contacts.
+            if((!a.inverseMass&&!b.inverseMass)||
+              (a.body.sleeping&&b.body.sleeping&&a.groundY>.9&&b.groundY>.9)||!a.bounds.intersectsBox(b.bounds))continue;
+            const depth=sat(a.body,b.body,normal);
+            if(depth<=0)continue;
+            contactPoint(a.body,b.body,normal,contact);
+            changed=resolveContact(a,b,null,depth,rebound)||changed;
+          }
+        }
+        if(!changed)break;
       }
-      if(!changed)break;
+      for(const state of cluster)if(state.inverseMass)slowRolling(state,step);
     }
-    for(const state of states)if(state.inverseMass)slowRolling(state,step);
+  };
+  let reportedSubsteps=1;
+  if(maxNeeded>baseCount&&states.length>1){
+    // Keep high substeps scoped to the connected sweep cluster of a fast/thin body
+    // so unrelated objects do not pay 15-96x substeps per frame.
+    const parent=states.map((_,i)=>i);
+    const find=x=>{while(parent[x]!==x){parent[x]=parent[parent[x]];x=parent[x];}return x;};
+    for(let i=0;i<states.length;i++){
+      for(let j=i+1;j<states.length;j++){
+        if((!states[i].inverseMass&&!states[j].inverseMass)||!states[i].sweep.intersectsBox(states[j].sweep))continue;
+        const ra=find(i),rb=find(j);
+        if(ra!==rb)parent[rb]=ra;
+      }
+    }
+    const groups=new Map();
+    for(let i=0;i<states.length;i++){
+      const root=find(i);
+      let g=groups.get(root);
+      if(!g){g=[];groups.set(root,g);}
+      g.push(states[i]);
+    }
+    for(const cluster of groups.values()){
+      let compCount=1;
+      for(const s of cluster)if(s.inverseMass&&!s.body.sleeping&&s.needed>compCount)compCount=s.needed;
+      if(compCount>reportedSubsteps)reportedSubsteps=compCount;
+      runCluster(cluster,compCount);
+    }
+  }else{
+    reportedSubsteps=states.some(s=>s.inverseMass&&!s.body.sleeping)?Math.min(MAX_SUBSTEPS,maxNeeded):1;
+    runCluster(states,reportedSubsteps);
   }
+  Object.assign(objectPhysicsStats,{substeps:reportedSubsteps,active:states.length,free:free.length});
   for(const state of states){
     if(!state.inverseMass)continue;
     const body=state.body;
