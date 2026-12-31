@@ -60,30 +60,28 @@ function clampFreeVisualHand(hand, state, activeBoxes, worldHead) {
   const candidate = new T.Vector3();
   const playerNormal = new T.Vector3();
   let clamped = false;
-  if (state && state.releaseTime > 0 && state.releaseSurface && activeBoxes.includes(state.releaseSurface)) {
-    const surf = state.releaseSurface;
-    if (surf.heightfield) {
-      if (point.x >= surf.xMin && point.x <= surf.xMax && point.z >= surf.zMin && point.z <= surf.zMax) {
-        if (surf.normalAt) surf.normalAt(point.x, point.z, playerNormal); else playerNormal.set(0, 1, 0);
-        const top = surf.height(point.x, point.z) + palmContactRadius / Math.max(.5, Math.abs(playerNormal.y));
-        if (worldHead.y >= top - palmContactRadius && point.y < top && point.y >= top - Math.max(.40, (surf.thickness || 0) + .1)) {
-          point.y = top;
-          clamped = true;
-        }
-      }
-    } else {
-      candidate.copy(point).addScaledVector(state.normal, .40);
-      if (handContact(candidate, point, palmContactRadius, [surf], prior, playerNormal) && playerNormal.dot(state.normal) > .5) {
-        point.copy(prior);
-        clamped = true;
-      }
+  const reachPad = Math.max(.65, (state?.reachAssist || 0) + .40);
+  if (state && state.releaseTime > 0 && state.releaseSurface && !state.releaseSurface.heightfield && activeBoxes.includes(state.releaseSurface)) {
+    candidate.copy(point).addScaledVector(state.normal, reachPad);
+    if (handContact(candidate, point, palmContactRadius, [state.releaseSurface], prior, playerNormal) && playerNormal.dot(state.normal) > .5) {
+      point.copy(prior);
+      clamped = true;
     }
   }
   for (const field of activeBoxes) {
     if (!field.heightfield || point.x < field.xMin || point.x > field.xMax || point.z < field.zMin || point.z > field.zMax) continue;
-    if (field.normalAt) field.normalAt(point.x, point.z, playerNormal); else playerNormal.set(0, 1, 0);
+    if (field.normalAt) field.normalAt(point.x, point.z, playerNormal);
+    else {
+      const x0 = Math.max(field.xMin, point.x - .045), x1 = Math.min(field.xMax, point.x + .045);
+      const z0 = Math.max(field.zMin, point.z - .045), z1 = Math.min(field.zMax, point.z + .045);
+      playerNormal.set(
+        x1 > x0 ? -(field.height(x1, point.z) - field.height(x0, point.z)) / (x1 - x0) : 0,
+        1,
+        z1 > z0 ? -(field.height(point.x, z1) - field.height(point.x, z0)) / (z1 - z0) : 0,
+      ).normalize();
+    }
     const top = field.height(point.x, point.z) + palmContactRadius / Math.max(.5, Math.abs(playerNormal.y));
-    if (worldHead.y >= top - palmContactRadius && point.y < top && point.y >= top - Math.max(.40, (field.thickness || 0) + .1)) {
+    if (worldHead.y >= top - palmContactRadius && point.y < top && point.y >= top - Math.max(reachPad, (field.thickness || 0) + .1)) {
       point.y = top;
       clamped = true;
     }
@@ -118,25 +116,30 @@ test('R147.2: visual hand clamp keeps un-anchored hands above floors, thin decks
   assert.ok(hand.mesh.position.y >= palmContactRadius,
     `thick floor clamp must keep palm above y=${palmContactRadius}, got ${hand.mesh.position.y}`);
 
-  // 2. Thin 0.08m deck during releaseTime (hand pushed deep below deck center must return to TOP face)
+  // 2. Thin 0.08m deck during releaseTime (hand pushed -0.48m below deck via reachAssist + slap must return to TOP face)
   const deck = makeBox(new T.Vector3(0, -.04, 0), new T.Vector3(2, .04, 2)); // y in [-0.08, 0]
-  const deckHand = {mesh: {position: new T.Vector3(0, -.22, 0), quaternion: new T.Quaternion()}};
-  clampFreeVisualHand(deckHand, {releaseTime: .05, releaseSurface: deck, normal: new T.Vector3(0, 1, 0)}, [deck], new T.Vector3(0, .87, 0));
+  const deckHand = {mesh: {position: new T.Vector3(0, -.48, 0), quaternion: new T.Quaternion()}};
+  clampFreeVisualHand(deckHand, {releaseTime: .05, releaseSurface: deck, normal: new T.Vector3(0, 1, 0), reachAssist: .276}, [deck], new T.Vector3(0, .87, 0));
   assert.ok(deckHand.mesh.position.y >= palmContactRadius,
     `thin deck clamp must push palm onto TOP face, not below deck, got y=${deckHand.mesh.position.y}`);
 
-  // 3. Sloped heightfield (45 deg ramp): palm sphere stays tangent above terrain
+  // 3. Sloped heightfield WITHOUT normalAt (45 deg-like ramp): finite-difference normal keeps palm sphere tangent above terrain
   const slope = {
     heightfield: true, xMin: -4, xMax: 4, zMin: -4, zMax: 4, thickness: 0,
     height: x => x * .5,
-    normalAt: (_x, _z, n) => n.set(-.5, 1, 0).normalize(),
   };
   const slopeHand = {mesh: {position: new T.Vector3(1.0, .35, 0), quaternion: new T.Quaternion()}}; // surface at y=0.5
-  clampFreeVisualHand(slopeHand, {releaseTime: .04, releaseSurface: slope, normal: new T.Vector3(-.5, 1, 0).normalize()}, [slope], new T.Vector3(1.0, 1.35, 0));
+  clampFreeVisualHand(slopeHand, {releaseTime: .04, releaseSurface: slope, normal: new T.Vector3(-.5, 1, 0).normalize(), reachAssist: .276}, [slope], new T.Vector3(1.0, 1.35, 0));
   const slopeN = new T.Vector3(-.5, 1, 0).normalize();
   const minCenterY = slope.height(1.0, 0) + palmContactRadius / slopeN.y;
   assert.ok(slopeHand.mesh.position.y >= minCenterY - 1e-6,
     `sloped heightfield clamp must stay >= ${minCenterY.toFixed(4)}, got ${slopeHand.mesh.position.y.toFixed(4)}`);
+
+  // 3b. Max-reachAssist heightfield push (size=10, arms=10 -> reachAssist ~0.796m) still clamps above terrain
+  const bigHand = {mesh: {position: new T.Vector3(0, -.72, 0), quaternion: new T.Quaternion()}};
+  clampFreeVisualHand(bigHand, {releaseTime: .04, releaseSurface: slope, normal: slopeN, reachAssist: .796}, [slope], new T.Vector3(0, .87, 0));
+  assert.ok(bigHand.mesh.position.y >= palmContactRadius / slopeN.y - 1e-6,
+    `large reachAssist heightfield clamp must stay above terrain, got y=${bigHand.mesh.position.y.toFixed(4)}`);
 
   // 4. Walking underneath an elevated heightfield bridge must NOT snap the hand up onto the bridge
   const bridge = {
@@ -169,13 +172,24 @@ test('R147.3: reachAssistDelta does not leak artificial upward bounce into corre
   assert.ok(bodyRise <= totalRealDrop + .015,
     `reachAssist leaked into wall vertical correction: body rose ${bodyRise.toFixed(4)}m for ${totalRealDrop.toFixed(4)}m real hand drop`);
 
-  // Holding hand completely still afterward must produce zero delayed rebound spike.
+  // Holding hand completely still afterward must produce zero upward rebound while idleWallDrift continues smoothly.
   const settledY = wallRig.body.y;
   for (let i = 0; i < 6; i++) {
     wallRig.step(.39, handY, 0);
   }
-  assert.ok(Math.abs(wallRig.body.y - settledY) < .002,
-    `expected zero rebound when holding still after reachAssist ramp, drifted ${wallRig.body.y - settledY}`);
+  const idleDrift = wallRig.body.y - settledY;
+  assert.ok(idleDrift < -.005 && idleDrift > -.02,
+    `expected smooth idleWallDrift with zero upward rebound after reachAssist ramp, got ${idleDrift.toFixed(4)}`);
+
+  // Raising hand upward on the wall immediately lowers body.y 1:1 with zero deadzone or lurch.
+  for (let i = 0; i < 5; i++) {
+    const prevY = wallRig.body.y;
+    handY += .01;
+    wallRig.step(.39, handY, 0);
+    const dY = wallRig.body.y - prevY;
+    assert.ok(Math.abs(dY - (-.01)) < .0025,
+      `raising hand on wall after reachAssist ramp must track 1:1 without deadzone, got dY=${dY.toFixed(4)}`);
+  }
 
   // 2. Horizontal floor/table contact inside the reachAssist ramp (top at y = 0.30, head.y = 0.87).
   const table = makeBox(new T.Vector3(0, -.20, 0), new T.Vector3(4, .50, 4), 1.0); // top at y = 0.30
@@ -194,6 +208,40 @@ test('R147.3: reachAssistDelta does not leak artificial upward bounce into corre
   const floorRise = floorRig.body.y - startBodyY;
   assert.ok(floorRise <= totalRealDrop + .015,
     `reachAssist leaked into floor vertical correction: body rose ${floorRise.toFixed(4)}m for ${totalRealDrop.toFixed(4)}m real hand drop`);
+
+  // 3. Initial floor contact crossing the reachAssist ramp (default size=5, arms=5) must NOT spike body.y up 3x.
+  const floor = makeBox(new T.Vector3(0, -.5, 0), new T.Vector3(5, .5, 5), 1.0);
+  const initRig = makeRig([floor], 90, {size: 5, arms: 5}, .87);
+  initRig.step(0, .24, 0);
+  initRig.step(0, .19, 0);
+  const beforeTouchY = initRig.body.y;
+  const touch = initRig.step(0, .14, 0);
+  assert.equal(touch.contacts, 1);
+  const touchJump = initRig.body.y - beforeTouchY;
+  assert.ok(touchJump < .04,
+    `initial contact reachAssistDelta leaked into body.y: jumped ${touchJump.toFixed(4)}m on 0.05m drop`);
+  const follow = initRig.step(0, .09, 0);
+  assert.equal(follow.launched, false, 'normal 0.05m floor touch must not phantom-launch');
+
+  // 4. Lifting straight up off floor after crossing reachAssist ramp must release near STICK_DISTANCE (~4cm), not stay glued 9cm.
+  const liftRig = makeRig([floor], 90, {size: 5, arms: 5}, .87);
+  liftRig.step(0, .18, 0);
+  let ly = .18;
+  for (let i = 0; i < 10; i++) { ly -= .01; liftRig.step(0, ly, 0); }
+  let liftDist = 0;
+  for (let i = 1; i <= 10; i++) {
+    ly += .01;
+    liftDist += .01;
+    if (liftRig.step(0, ly, 0).contacts === 0) break;
+  }
+  assert.ok(liftDist <= .051, `floor stayed glued past STICK_DISTANCE after reachAssist ramp: released at ${liftDist.toFixed(3)}m`);
+
+  // 5. clampLength saturation: state.reachAssist never exceeds actual vertical displacement applied to palmTarget.
+  const satRig = makeRig([], 90, {size: 10, arms: 10}, .87);
+  satRig.step(0, -.30, 0, {reach: .8});
+  const satTargetDelta = (satRig.hand.target.y - satRig.hand.locomotionTarget.y);
+  assert.ok(satRig.engine.hands[0].reachAssist <= satTargetDelta + 1e-9,
+    `reachAssist (${satRig.engine.hands[0].reachAssist}) must not exceed clamped target shift (${satTargetDelta})`);
 
   // reset() clears contactReachAssistBase cleanly
   wallRig.engine.reset();
@@ -224,6 +272,18 @@ test('R147.4: natural diagonal Gorilla Tag floor strides launch forward cleanly 
         `${label} at ${rate}Hz must be forward-dominant (|vz|=${Math.abs(rig.velocity.z).toFixed(2)} vs vy=${rig.velocity.y.toFixed(2)})`);
     }
   }
+
+  // Default Quest 3 settings (size=5, arms=5, head.y=0.87) diagonal stride crossing reachAssist ramp
+  const defRig = makeRig([floor], 90, {jump: 5, weight: 5, grip: 6, slide: 3, size: 5, arms: 5}, .87);
+  let dhy = .30, dhz = -.30, defLaunched = false;
+  for (let i = 0; i < 15 && !defLaunched; i++) {
+    dhy -= 2.0 / 90;
+    dhz += 3.0 / 90;
+    defLaunched = defRig.step(.25, dhy, dhz).launched;
+  }
+  assert.equal(defLaunched, true, 'default Quest 3 diagonal floor stride must launch forward');
+  assert.ok(Math.abs(defRig.velocity.z) > defRig.velocity.y,
+    `default Quest 3 stride must be forward-dominant (|vz|=${Math.abs(defRig.velocity.z).toFixed(2)} vs vy=${defRig.velocity.y.toFixed(2)})`);
 
   // Pure horizontal floor sweep (outward = 0) must still stay planted without popping up mid-stroke (R120).
   const flatRig = makeRig([floor], 72, {size: 3, arms: 5}, .35);

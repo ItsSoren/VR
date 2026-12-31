@@ -2352,27 +2352,28 @@ function character(frame,space,pose,dt,inputDt=dt,strokeDt=dt){
         point.copy(h.mesh.position).add(scratch);
         let clamped=false;
         const state=locomotion.hands[hi];
-        if(state&&state.releaseTime>0&&state.releaseSurface&&activeBoxes.includes(state.releaseSurface)){
-          const surf=state.releaseSurface;
-          if(surf.heightfield){
-            if(point.x>=surf.xMin&&point.x<=surf.xMax&&point.z>=surf.zMin&&point.z<=surf.zMax){
-              if(surf.normalAt)surf.normalAt(point.x,point.z,playerNormal);else playerNormal.set(0,1,0);
-              const top=surf.height(point.x,point.z)+.036/Math.max(.5,Math.abs(playerNormal.y));
-              if(worldHead.y>=top-.036&&point.y<top&&point.y>=top-Math.max(.40,(surf.thickness||0)+.1)){point.y=top;clamped=true;}
-            }
-          }else{
-            locomotion.supportBoxes[0]=surf;
-            candidate.copy(point).addScaledVector(state.normal,.40);
-            if(handContact(candidate,point,.036,locomotion.supportBoxes,prior,playerNormal)&&playerNormal.dot(state.normal)>.5){
-              point.copy(prior);clamped=true;
-            }
+        const reachPad=Math.max(.65,(state?.reachAssist||0)+.40);
+        if(state&&state.releaseTime>0&&state.releaseSurface&&!state.releaseSurface.heightfield&&activeBoxes.includes(state.releaseSurface)){
+          locomotion.supportBoxes[0]=state.releaseSurface;
+          candidate.copy(point).addScaledVector(state.normal,reachPad);
+          if(handContact(candidate,point,.036,locomotion.supportBoxes,prior,playerNormal)&&playerNormal.dot(state.normal)>.5){
+            point.copy(prior);clamped=true;
           }
         }
         for(const field of activeBoxes){
           if(!field.heightfield||point.x<field.xMin||point.x>field.xMax||point.z<field.zMin||point.z>field.zMax)continue;
-          if(field.normalAt)field.normalAt(point.x,point.z,playerNormal);else playerNormal.set(0,1,0);
+          if(field.normalAt)field.normalAt(point.x,point.z,playerNormal);
+          else{
+            const x0=Math.max(field.xMin,point.x-.045),x1=Math.min(field.xMax,point.x+.045);
+            const z0=Math.max(field.zMin,point.z-.045),z1=Math.min(field.zMax,point.z+.045);
+            playerNormal.set(
+              x1>x0?-(field.height(x1,point.z)-field.height(x0,point.z))/(x1-x0):0,
+              1,
+              z1>z0?-(field.height(point.x,z1)-field.height(point.x,z0))/(z1-z0):0,
+            ).normalize();
+          }
           const top=field.height(point.x,point.z)+.036/Math.max(.5,Math.abs(playerNormal.y));
-          if(worldHead.y>=top-.036&&point.y<top&&point.y>=top-Math.max(.40,(field.thickness||0)+.1)){point.y=top;clamped=true;}
+          if(worldHead.y>=top-.036&&point.y<top&&point.y>=top-Math.max(reachPad,(field.thickness||0)+.1)){point.y=top;clamped=true;}
         }
         prior.copy(point);
         solve(point,.036,activeBoxes,null);

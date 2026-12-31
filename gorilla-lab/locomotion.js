@@ -16,7 +16,7 @@ const BARE_PALM_SHAPE = Object.freeze({
 const HISTORY_SECONDS = .065;
 const IDLE_RESET_SECONDS = .028;
 const BREAKAWAY_SECONDS = .027;
-const FAST_SLAP_SECONDS = .013;
+const FAST_SLAP_SECONDS = .0115;
 const MIN_SPEED_DURATION = .002;
 const RELEASE_SECONDS = .08;
 export const TRACKING_GAP_SECONDS = .12;
@@ -172,6 +172,7 @@ export class GorillaLocomotion {
       }
       let reachAssist = 0, statureReach = 0, handReach = reach;
       if (state.eligible && !hand.held && !hand.remoteHeld) {
+        const rawPalmY = palmTarget.y;
         // Map the lowered controller to the longer virtual arm while keeping horizontal reach intact.
         const lower = Math.min(1, Math.max(0, (-palmTarget.y - .39) / .33));
         const lowered = lower * lower * (3 - 2 * lower);
@@ -181,10 +182,14 @@ export class GorillaLocomotion {
         reachAssist = lowered * (.02 + (settings.arms ?? 5) * .016) + statureReach;
         handReach += statureReach;
         palmTarget.y -= reachAssist;
+        palmTarget.clampLength(0, handReach);
+        reachAssist = Math.max(0, Math.min(reachAssist, rawPalmY - palmTarget.y));
+      } else {
+        palmTarget.clampLength(0, handReach);
       }
       state.reachAssist = reachAssist;
       if (handReach > maxReach) maxReach = handReach;
-      palmTarget.clampLength(0, handReach).add(head);
+      palmTarget.add(head);
       if (!hand.hasSupport && hand.gripPosition) {
         target.copy(palmTarget).sub(offset);
       } else {
@@ -207,9 +212,13 @@ export class GorillaLocomotion {
       this.to.copy(target).add(offset);
       if (!priorActive) this.to.add(this.flight);
       let surface = this.sweep(state, this.from, this.to);
+      const contactReachAssist = state.tracked
+        ? reachAssist - (priorActive ? state.contactReachAssistBase : state.previousReachAssist)
+        : 0;
       let handContactFraction = 1;
       if (!priorActive && surface && state.tracked) {
         const sweep = this.sweepDelta.subVectors(this.to, this.from);
+        if (contactReachAssist !== 0) sweep.y += contactReachAssist;
         const sweepLenSq = sweep.lengthSq();
         if (sweepLenSq > 1e-10) {
           const pre = this.correction.subVectors(this.hit, this.from).dot(sweep) / sweepLenSq;
@@ -219,6 +228,7 @@ export class GorillaLocomotion {
       let keptPriorAnchor = false;
       if (priorActive) {
         const difference = this.correction.subVectors(target, hand.anchor);
+        if (contactReachAssist !== 0) difference.y += contactReachAssist;
         const liftDistance = difference.dot(normal);
         const tangentialSq = Math.max(0, difference.lengthSq() - liftDistance * liftDistance);
         const overstretched = tangentialSq > UNSTICK_DISTANCE ** 2;
@@ -255,11 +265,8 @@ export class GorillaLocomotion {
       // sliding occurs on low-friction/ice surfaces or when slideSetting > 3.
       const wall = Math.max(0, 1 - Math.abs(normal.y) / .28);
       const slip = Math.min(.97, Math.max(0, 1 - grip + (slideSetting - 3) * .035));
-      const contactReachAssist = priorActive && state.tracked
-        ? Math.max(0, reachAssist - state.contactReachAssistBase)
-        : 0;
       const correction = this.correction.subVectors(hand.anchor, target);
-      if (contactReachAssist > 0 && correction.y > 0) correction.y = Math.max(0, correction.y - contactReachAssist);
+      if (contactReachAssist !== 0) correction.y -= contactReachAssist;
       correction.addScaledVector(normal, -correction.dot(normal));
       const reachAssistDelta = state.tracked ? Math.max(0, reachAssist - state.previousReachAssist) : 0;
       const motionTarget = state.supportShape ? target : palmTarget;
@@ -314,11 +321,11 @@ export class GorillaLocomotion {
         }
       }
       correction.subVectors(hand.anchor, target);
-      if (contactReachAssist > 0 && correction.y > 0) correction.y = Math.max(0, correction.y - contactReachAssist);
+      if (contactReachAssist !== 0) correction.y -= contactReachAssist;
       // Existing anchors support the palm when pressed, but lifting off does not pull the body toward the surface.
       if (priorActive && correction.dot(normal) < 0) correction.addScaledVector(normal, -correction.dot(normal));
       state.correction.copy(correction);
-      if (!priorActive) state.contactReachAssistBase = reachAssist;
+      if (!priorActive) state.contactReachAssistBase = state.tracked ? state.previousReachAssist : reachAssist;
       const body = surface.objectBody;
       if (body) {
         const inverse = state.inverseRotation.copy(body.mesh.quaternion).invert();
