@@ -12,6 +12,7 @@ import {applySwimStroke,swimStickDirection} from './swim-stroke.js';
 import {poolRoom} from './pool-room.js';
 import {blackwaterLab} from './blackwater-lab.js';
 import {createLarryAudio} from './larry-audio.js';
+import {createHorrorAtmosphere} from './horror-atmosphere.js';
 import {createEntitySimulation} from './creature-runtime.js';
 import {createEntityVisuals} from './creature-visuals.js';
 import {entityExercise} from './entity-format.js';
@@ -946,6 +947,37 @@ function spawnPlacedModels(){
 }
 const entityVisuals=createEntityVisuals(scene);
 let activeEntityDefinitions,entityAuthority,pendingCreatureCapture=null,larryResetAt=0,creatureCameraEffect=null;
+let horrorCtrl=null,horrorEnvRef=null,horrorCfgRef=null,horrorSigRef=null,horrorBaseBg=null,horrorBaseEnvIntensity=null,horrorBaseDiskVisible=null;
+const horrorBgColor=new T.Color();
+const horrorVignette=document.createElement('div');
+horrorVignette.setAttribute('aria-hidden','true');
+horrorVignette.style.position='fixed';
+horrorVignette.style.inset='0';
+horrorVignette.style.pointerEvents='none';
+horrorVignette.style.zIndex='1';
+horrorVignette.style.opacity='0';
+horrorVignette.style.display='none';
+horrorVignette.style.background='radial-gradient(circle at center, rgba(120,0,8,0) 42%, rgba(110,4,10,0.82) 100%)';
+document.body.appendChild(horrorVignette);
+function resetHorrorAtmosphere(){
+  const [atmoAmbient,atmoSun,,atmoDisk]=arena.lighting;
+  if(horrorBaseBg!==null)scene.background=horrorBaseBg;
+  if(horrorBaseEnvIntensity!==null)scene.environmentIntensity=horrorBaseEnvIntensity;
+  if(horrorBaseDiskVisible!==null&&atmoDisk)atmoDisk.visible=horrorBaseDiskVisible;
+  if(horrorEnvRef){
+    if(atmoAmbient)atmoAmbient.intensity=horrorEnvRef.ambientPower;
+    if(atmoSun)atmoSun.intensity=horrorEnvRef.sunPower;
+    if(scene.fog&&horrorEnvRef.fog){
+      scene.fog.color.set(horrorEnvRef.fogColor);
+      scene.fog.near=horrorEnvRef.fogNear;
+      scene.fog.far=horrorEnvRef.fogFar;
+    }
+  }
+  horrorCtrl=null;horrorEnvRef=null;horrorCfgRef=null;horrorSigRef=null;
+  horrorBaseBg=null;horrorBaseEnvIntensity=null;horrorBaseDiskVisible=null;
+  horrorVignette.style.opacity='0';
+  horrorVignette.style.display='none';
+}
 const queuedEntityEffects=[],reactionPush=new T.Vector3(),reactionCamera=new T.Quaternion();
 const creatureSimulation=createEntitySimulation((player,entity)=>{if(player.id!==0&&entity.definition.hostKiller)showGameHint('Joueur attrapé');if(player.id===0)pendingCreatureCapture={
   id:entity.id,x:entity.x,y:entity.y,z:entity.z,yaw:entity.yaw,reactionRule:entity.reactionRule,
@@ -3149,11 +3181,50 @@ function runGameFrame(time,frame){
     }
   }
   heldItems.update(simDt,arena.boxes,beamObjectBoxes);
+  let currentPoses=null;
   if(activeEntityDefinitions?.length){
     const poses=authority?creatureSimulation.poses:spectator.entityPoses();
+    currentPoses=poses;
     const killer=spectator.role&&activeEntityDefinitions.find(d=>d.hostKiller);
     entityVisuals.draw(killer?poses.filter(p=>p.id!==killer.id):poses,simDt,arena.boxes,beamObjectBoxes);
     larryAudio.update(poses,activeEntityDefinitions,time);
+  }
+  const horrorEnv=maps.currentMap?.environment??null;
+  const horrorCfg=horrorEnv?.horror?.enabled?horrorEnv.horror:null;
+  if(horrorCfg){
+    const sig=maps.signature??'';
+    if(horrorEnv!==horrorEnvRef||horrorCfg!==horrorCfgRef||sig!==horrorSigRef){
+      horrorEnvRef=horrorEnv;horrorCfgRef=horrorCfg;horrorSigRef=sig;
+      horrorBaseBg=scene.background;
+      horrorBaseEnvIntensity=scene.environmentIntensity;
+      horrorBaseDiskVisible=arena.lighting[3]?.visible??true;
+      horrorCtrl=createHorrorAtmosphere(horrorCfg,horrorEnv);
+    }
+    const chasing=Boolean(currentPoses?.some(p=>p.state===1));
+    const h=horrorCtrl.step(simDt,{chasing,time:time*0.001});
+    const [atmoAmbient,atmoSun,,atmoDisk]=arena.lighting;
+    if(atmoAmbient)atmoAmbient.intensity=h.ambientPower;
+    if(atmoSun)atmoSun.intensity=h.sunPower;
+    if(scene.fog){
+      scene.fog.color.set(h.fogColor);
+      scene.fog.near=h.fogNear;
+      scene.fog.far=h.fogFar;
+    }
+    const weight=Math.max(h.nightWeight,h.chaseWeight);
+    if(weight>0.01){
+      scene.background=horrorBgColor.set(scene.fog?h.fogColor:h.skyColor);
+      scene.environmentIntensity=(horrorBaseEnvIntensity??scene.environmentIntensity)*Math.max(0.08,1-weight*0.88);
+      if(atmoDisk)atmoDisk.visible=h.sunPower>=0.35&&Boolean(horrorBaseDiskVisible);
+    }else{
+      if(horrorBaseBg!==null)scene.background=horrorBaseBg;
+      if(horrorBaseEnvIntensity!==null)scene.environmentIntensity=horrorBaseEnvIntensity;
+      if(atmoDisk&&horrorBaseDiskVisible!==null)atmoDisk.visible=horrorBaseDiskVisible;
+    }
+    const vOpacity=!inVR&&h.chaseWeight>0.01?Math.min(0.85,Math.max(0,h.vignette)):0;
+    horrorVignette.style.display=vOpacity>0.01?'block':'none';
+    horrorVignette.style.opacity=vOpacity.toFixed(3);
+  }else if(horrorCtrl){
+    resetHorrorAtmosphere();
   }
   actions.clear();
   const debugStart=performance.now();

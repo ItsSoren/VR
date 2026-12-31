@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Atelier Gorilla Lab R161</title>
+<title>Atelier Gorilla Lab R162</title>
 <style>
   :root{color-scheme:dark;--page:#101b22;--panel:#192932;--border:#334b58;--text:#f5efdf;--muted:#b4cbd1;--accent:#ffda90;--field:#12232c}
   *{box-sizing:border-box}
@@ -2081,7 +2081,7 @@ body.es-map-editor:has(.es-suite-header) aside.panel {
         <div class="es-suite-brand">
           <span class="es-suite-brand-glyph" aria-hidden="true">G</span>
           <strong>Gorilla Lab</strong>
-          <span class="es-suite-version">R161</span>
+          <span class="es-suite-version">R162</span>
         </div>
         <span id="suite-file-anchor"></span>
         <button type="button" class="es-suite-menu-btn" id="sidebar-toggle" title="Masquer ou afficher le panneau de propriétés">Propriétés</button>
@@ -2454,6 +2454,34 @@ body.es-map-editor:has(.es-suite-header) aside.panel {
           <label>Lumière du sol<input data-env="groundColor" type="color"></label>
           <label>Intensité ambiante<input data-env="ambientPower" type="number" min="0" max="12" step=".05"></label>
           <label>Reflets d’environnement<input data-env="environmentStrength" type="number" min="0" max="2" step=".05"></label>
+          <details class="wide" id="horror-environment-controls">
+            <summary>Ambiance horreur dynamique</summary>
+            <div class="fields" id="horror-environment-fields" style="margin-top:8px">
+              <label class="compact wide"><input data-horror="enabled" type="checkbox"> Activer</label>
+              <label class="compact wide"><input data-horror="nightEvents" type="checkbox"> Nuits aléatoires</label>
+              <label>Intervalle min (s)<input data-horror="nightIntervalMin" type="number" min="5" max="300" step="1"></label>
+              <label>Intervalle max (s)<input data-horror="nightIntervalMax" type="number" min="5" max="600" step="1"></label>
+              <label>Durée nuit (s)<input data-horror="nightDuration" type="number" min="5" max="180" step="1"></label>
+              <label>Transition nuit (s)<input data-horror="nightFade" type="number" min="1" max="30" step=".5"></label>
+              <label>Ciel nuit<input data-horror="nightSkyColor" type="color"></label>
+              <label>Brouillard nuit<input data-horror="nightFogColor" type="color"></label>
+              <label>Début br. nuit (m)<input data-horror="nightFogNear" type="number" min="0" max="400" step=".5"></label>
+              <label>Fin br. nuit (m)<input data-horror="nightFogFar" type="number" min="2" max="400" step=".5"></label>
+              <label>Soleil nuit<input data-horror="nightSunPower" type="number" min="0" max="12" step=".05"></label>
+              <label>Ambiante nuit<input data-horror="nightAmbientPower" type="number" min="0" max="12" step=".05"></label>
+              <label class="compact wide"><input data-horror="chaseEffect" type="checkbox"> Brouillard rouge en poursuite</label>
+              <label>Attaque (s)<input data-horror="chaseFadeIn" type="number" min=".1" max="10" step=".05"></label>
+              <label>Relâchement (s)<input data-horror="chaseFadeOut" type="number" min=".2" max="20" step=".1"></label>
+              <label>Ciel poursuite<input data-horror="chaseSkyColor" type="color"></label>
+              <label>Couleur poursuite<input data-horror="chaseFogColor" type="color"></label>
+              <label>Début br. poursuite (m)<input data-horror="chaseFogNear" type="number" min="0" max="400" step=".5"></label>
+              <label>Fin br. poursuite (m)<input data-horror="chaseFogFar" type="number" min="2" max="400" step=".5"></label>
+              <label>Soleil poursuite<input data-horror="chaseSunPower" type="number" min="0" max="12" step=".05"></label>
+              <label>Ambiante poursuite<input data-horror="chaseAmbientPower" type="number" min="0" max="12" step=".05"></label>
+              <label>Impulsion (0–1)<input data-horror="chasePulse" type="number" min="0" max="1" step=".05"></label>
+              <label>Désaturation (0–1)<input data-horror="analogDesat" type="number" min="0" max="1" step=".05"></label>
+            </div>
+          </details>
         </div>
       </details>
       <details id="debug-controls">
@@ -2741,7 +2769,7 @@ body.es-map-editor:has(.es-suite-header) aside.panel {
     <button data-context-action="focus">Cadrer</button>
     <button data-context-action="delete">Supprimer</button>
   </div>
-  <script defer src="./gorilla-editor-r39.js?v=R161"></script>
+  <script defer src="./gorilla-editor-r39.js?v=R162"></script>
 </body>
 </html>
 

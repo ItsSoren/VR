@@ -18,6 +18,48 @@ export const maxSkyFileBytes=5_000_000;
 export const maxSkyImageBytes=4*Math.ceil(maxSkyFileBytes/3)+23;
 const color=(value,fallback)=>typeof value==='string'&&/^#[0-9a-f]{6}$/i.test(value)?value:fallback;
 const number=(value,min,max,fallback)=>Number.isFinite(value)?Math.min(max,Math.max(min,value)):fallback;
+export const defaultHorrorEnvironment={
+  enabled:false,
+  nightEvents:true,nightIntervalMin:28,nightIntervalMax:65,nightDuration:24,nightFade:6,
+  nightSkyColor:'#06080f',nightFogColor:'#05060b',nightFogNear:2,nightFogFar:20,
+  nightSunPower:.12,nightAmbientPower:.18,
+  chaseEffect:true,chaseFadeIn:.7,chaseFadeOut:2.6,
+  chaseSkyColor:'#090102',chaseFogColor:'#5e0508',chaseFogNear:1.5,chaseFogFar:17,
+  chaseSunPower:.08,chaseAmbientPower:.24,chasePulse:.45,
+  analogDesat:.35,
+};
+export function normalizeHorrorEnvironment(raw){
+  if(!raw||typeof raw!=='object'||Array.isArray(raw))return null;
+  const d=defaultHorrorEnvironment;
+  const nightIntervalMin=number(raw.nightIntervalMin,5,300,d.nightIntervalMin);
+  const nightFogNear=number(raw.nightFogNear,0,400,d.nightFogNear);
+  const chaseFogNear=number(raw.chaseFogNear,0,400,d.chaseFogNear);
+  return {
+    enabled:raw.enabled===true,
+    nightEvents:raw.nightEvents!==false,
+    nightIntervalMin,
+    nightIntervalMax:Math.max(nightIntervalMin,number(raw.nightIntervalMax,5,600,d.nightIntervalMax)),
+    nightDuration:number(raw.nightDuration,5,180,d.nightDuration),
+    nightFade:number(raw.nightFade,1,30,d.nightFade),
+    nightSkyColor:color(raw.nightSkyColor,d.nightSkyColor),
+    nightFogColor:color(raw.nightFogColor,d.nightFogColor),
+    nightFogNear,
+    nightFogFar:Math.min(400,Math.max(nightFogNear,number(raw.nightFogFar,2,400,d.nightFogFar))),
+    nightSunPower:number(raw.nightSunPower,0,12,d.nightSunPower),
+    nightAmbientPower:number(raw.nightAmbientPower,0,12,d.nightAmbientPower),
+    chaseEffect:raw.chaseEffect!==false,
+    chaseFadeIn:number(raw.chaseFadeIn,.1,10,d.chaseFadeIn),
+    chaseFadeOut:number(raw.chaseFadeOut,.2,20,d.chaseFadeOut),
+    chaseSkyColor:color(raw.chaseSkyColor,d.chaseSkyColor),
+    chaseFogColor:color(raw.chaseFogColor,d.chaseFogColor),
+    chaseFogNear,
+    chaseFogFar:Math.min(400,Math.max(chaseFogNear,number(raw.chaseFogFar,2,400,d.chaseFogFar))),
+    chaseSunPower:number(raw.chaseSunPower,0,12,d.chaseSunPower),
+    chaseAmbientPower:number(raw.chaseAmbientPower,0,12,d.chaseAmbientPower),
+    chasePulse:number(raw.chasePulse,0,1,d.chasePulse),
+    analogDesat:number(raw.analogDesat,0,1,d.analogDesat),
+  };
+}
 export function normalizeEnvironment(value){
   if(!value||typeof value!=='object'||Array.isArray(value))return null;
   const preset=Math.round(number(value.preset,0,2,0)),defaults=environmentPreset(preset);
@@ -26,6 +68,7 @@ export function normalizeEnvironment(value){
   const skyImage=encoded&&(encoded[1].length+encoded[2].length)%4===0&&
     Math.floor(encoded[1].length*3/4)<=maxSkyFileBytes?value.skyImage:null;
   const fogNear=number(value.fogNear,0,4095,defaults.fogNear);
+  const horror=normalizeHorrorEnvironment(value.horror);
   return {
     preset,sky:value.sky==='color'||value.sky==='image'&&skyImage?value.sky:'preset',
     rotation:number(value.rotation,-360,360,0),skyTint:color(value.skyTint,'#ffffff'),skyColor:color(value.skyColor,defaults.skyColor),skyImage,
@@ -43,5 +86,6 @@ export function normalizeEnvironment(value){
     ambientColor:color(value.ambientColor,defaults.ambientColor),groundColor:color(value.groundColor,defaults.groundColor),
     ambientPower:number(value.ambientPower,0,12,defaults.ambientPower),
     environmentStrength:number(value.environmentStrength,0,2,defaults.environmentStrength),
+    ...(horror?.enabled?{horror}:{}),
   };
 }

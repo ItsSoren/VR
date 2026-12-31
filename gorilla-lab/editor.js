@@ -18,7 +18,7 @@ import {surfaceNormalImage,normalMapFromSource} from './surface-normal-map.js';
 import {createMapTextureCache} from './map-textures.js';
 import {blackwaterLab} from './blackwater-lab.js';
 import {createScreenBloom} from './hdr-bloom.js';
-import {environmentPreset,environmentPresets,maxSkyFileBytes,normalizeEnvironment} from './map-environment.js';
+import {defaultHorrorEnvironment,environmentPreset,environmentPresets,maxSkyFileBytes,normalizeEnvironment} from './map-environment.js';
 import {readLocalMap,writeLocalMap} from './map-storage.js';
 import * as T from 'three';
 import {createMapLights,mapLampMaterial} from './map-lights.js';
@@ -750,6 +750,7 @@ const previewHill=previewArena.boxes.find(box=>box.heightfield)?.mesh;
 if(previewHill)previewHill.userData.editorAssetId='lab-hill';
 previewArena.visual(7,0,7,true,true,512,false);
 const environmentFields=[...document.querySelectorAll("[data-env]")];
+const horrorFields=[...document.querySelectorAll("[data-horror]")];
 const environmentStatus=$('environment-status');
 
 const grid = new T.GridHelper(60, 60, '#d7e2e5', '#5e7b8a');
@@ -2035,6 +2036,15 @@ function refreshEnvironment(){
     if(field.type==='checkbox')field.checked=value;
     else field.value=value;
   }
+  const horrorValues=config?.horror??defaultHorrorEnvironment;
+  const horrorOn=Boolean(config?.horror?.enabled);
+  for(const field of horrorFields){
+    const key=field.dataset.horror;
+    const value=horrorValues[key]??defaultHorrorEnvironment[key];
+    field.disabled=key!=='enabled'&&!horrorOn;
+    if(field.type==='checkbox')field.checked=Boolean(value);
+    else field.value=value;
+  }
   environmentStatus.textContent=config?(config.skyImage?'Panorama intégré au JSON de la carte.':'Ambiance enregistrée dans la carte.'):'La carte utilise les réglages d’ambiance du jeu.';
   previewArena.setEnvironment(config,applyEnvironmentPreview);
   applyEnvironmentPreview();
@@ -2058,6 +2068,13 @@ for(const field of environmentFields)field.onchange=()=>{
   }
   const value=field.type==='checkbox'?field.checked:field.type==='number'?field.valueAsNumber:field.value;
   changeEnvironment({...current,[key]:value});
+};
+for(const field of horrorFields)field.onchange=()=>{
+  const key=field.dataset.horror;
+  const current=map.environment??environmentPreset(0);
+  const value=field.type==='checkbox'?field.checked:field.type==='number'?field.valueAsNumber:field.value;
+  const nextHorror={...defaultHorrorEnvironment,...(current.horror??{}),[key]:value};
+  changeEnvironment({...current,horror:nextHorror});
 };
 $('environment-reset').onclick=()=>changeEnvironment(null);
 $('environment-aim-sun').onclick=()=>{
