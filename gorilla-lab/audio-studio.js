@@ -66,6 +66,7 @@ export function openAudioStudio({ initialName = 'Nouveau son', initialDataUrl = 
   let trimEnd = 1;
   let draggingHandle = null;
   let activeSource = null;
+  let playSessionId = 0;
   let mediaRecorder = null;
   let mediaStream = null;
   let recTimer = 0;
@@ -301,8 +302,10 @@ export function openAudioStudio({ initialName = 'Nouveau son', initialDataUrl = 
   }
 
   function stopPlayback() {
+    playSessionId += 1;
     if (activeSource) {
-      try { activeSource.stop(); } catch { /* already stopped */ }
+      try { activeSource.onended = null; activeSource.stop(); } catch { /* already stopped */ }
+      try { activeSource.disconnect(); } catch { /* already disconnected */ }
       activeSource = null;
     }
   }
@@ -507,9 +510,11 @@ export function openAudioStudio({ initialName = 'Nouveau son', initialDataUrl = 
   $('[data-play]').onclick = async () => {
     if (!sourceChannels.length) return;
     stopPlayback();
+    const session = playSessionId;
     try {
       const ctx = getCtx();
       await ctx.resume();
+      if (session !== playSessionId) return;
       const processed = processAudioPipeline(selectedChannels(), sourceRate, fx);
       const len = processed.channels[0]?.length ?? 0;
       if (!len) return;
@@ -519,8 +524,13 @@ export function openAudioStudio({ initialName = 'Nouveau son', initialDataUrl = 
       src.buffer = buf;
       const loopEl = $('[data-loop]');
       src.loop = Boolean(loopEl?.checked);
+      src.loopStart = 0;
+      src.loopEnd = buf.duration;
       src.connect(ctx.destination);
-      src.onended = () => { if (activeSource === src) activeSource = null; };
+      src.onended = () => {
+        try { src.disconnect(); } catch { /* ignore */ }
+        if (activeSource === src) activeSource = null;
+      };
       src.start();
       activeSource = src;
       statusEl.textContent = `Lecture du rendu traité${src.loop ? ' · en boucle' : ''} (${processed.sampleRate} Hz · ${fx.bitDepth}-bit · ${processed.channels.length === 1 ? 'mono' : 'stéréo'}).`;

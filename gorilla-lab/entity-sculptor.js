@@ -1425,6 +1425,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     setTracks(slot,[...tracks,{clip:fallback,volume:.85,mode:'animation',delay:0}]);
   };
   if($('clip-sound-studio'))$('clip-sound-studio').onclick=()=>{
+    stopAllTrackSounds();
     openAudioStudio({onSave:({name,dataUrl})=>{
       const asset={id:`audio-${safeUuid()}`,name,data:dataUrl};
       const next=normalizeSoundAssets([...(data.embeddedSounds??[]),asset]).slice(0,6);
