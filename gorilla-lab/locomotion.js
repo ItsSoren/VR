@@ -21,7 +21,9 @@ const MIN_SPEED_DURATION = .002;
 const RELEASE_SECONDS = .08;
 export const TRACKING_GAP_SECONDS = .12;
 const STICK_DISTANCE = .040;
+const FLOOR_SWEEP_MISS_STICK = .012;
 const UNSTICK_DISTANCE = .55;
+const FLOOR_UNSTICK_DISTANCE = .20;
 const REACH_STICK_MARGIN = .12;
 const CONTACT_SKIN = .003;
 const MAX_CONTACT_SPEED = 40;
@@ -231,8 +233,14 @@ export class GorillaLocomotion {
         if (contactReachAssist !== 0) difference.y += contactReachAssist;
         const liftDistance = difference.dot(normal);
         const tangentialSq = Math.max(0, difference.lengthSq() - liftDistance * liftDistance);
-        const overstretched = tangentialSq > UNSTICK_DISTANCE ** 2;
-        const nearAnchor = liftDistance <= STICK_DISTANCE && !overstretched &&
+        const onFloor = normal.y > .55;
+        const unstickDistance = onFloor ? FLOOR_UNSTICK_DISTANCE : UNSTICK_DISTANCE;
+        const overstretched = tangentialSq > unstickDistance ** 2;
+        // On floors, avoid keeping a hand magnetically glued when the actual sweep clears the surface
+        // during lateral/arm-swing motion; keep full stick tolerance for stationary vertical jitter.
+        const maxStickLift = (!surface && onFloor && !state.supportShape && tangentialSq > .015 ** 2)
+          ? FLOOR_SWEEP_MISS_STICK : STICK_DISTANCE;
+        const nearAnchor = liftDistance <= maxStickLift && !overstretched &&
           hand.anchor.distanceToSquared(head) <= (handReach + REACH_STICK_MARGIN) ** 2;
         if (nearAnchor && (!surface || (!state.supportShape && surface === previous && this.hitNormal.dot(normal) > .7))) {
           surface = previous;
@@ -502,7 +510,8 @@ export class GorillaLocomotion {
     const fastSlapSpeed = 4.2 + .06 * weight;
     const minOutwardBreakaway = 1.0 + .04 * weight;
     const horizontalFloorStroke = !hasWallContact &&
-      currentTangentialSpeed > currentOutwardSpeed * 2.4 && currentOutwardSpeed < 2.0;
+      currentTangentialSpeed > currentOutwardSpeed * 3.5 && currentOutwardSpeed < 1.6 &&
+      speed < fastSlapSpeed;
     const isWallRunLaunch = hasWallContact && wallOutwardOk && !isPinching && (
       (this.pushDuration >= FAST_SLAP_SECONDS && speed >= fastSlapSpeed && currentSpeed >= fastSlapSpeed * .75) ||
       (this.pushDuration >= BREAKAWAY_SECONDS && speed >= wallBreakawaySpeed && currentSpeed >= wallBreakawaySpeed * .75)
