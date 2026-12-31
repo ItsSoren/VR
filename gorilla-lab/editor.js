@@ -41,6 +41,11 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import {resizedCenter,scaleHandleSigns} from './editor-scale.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
+  EDITOR_SHELL_CLASSES,
+  mountTransformRailGroup,
+  syncTransformToolButtons,
+} from './editor-shell.js';
+import {
   parseMap, arenaMap, exampleMap, makePiece, mapMaterials, materialColors, surfacePresets,
   maxPieces, maxMapBytes, maxWorldReach, maxWorldHeight, maxObjectSize, maxTerrainSize, snapPlacement, downloadMap, storageKey,
 } from './map-format.js';
@@ -134,6 +139,11 @@ window.addEventListener('error',event=>{
 window.addEventListener('unhandledrejection',event=>editorTrace('promesse rejetée',
   {message:String(event.reason),stack:event.reason?.stack},'error'));
 const undoStack = [];
+const redoStack = [];
+function syncHistoryButtons() {
+  if ($('undo')) $('undo').disabled = undoStack.length === 0;
+  if ($('redo')) $('redo').disabled = redoStack.length === 0;
+}
 const screen = $('preview'), plan = $('plan'), context = plan.getContext('2d');
 function presetPiece(){
   const presets={
@@ -205,20 +215,27 @@ function buildWorkspaceShell(){
     if(text!==undefined)node.textContent=text;
     return node;
   };
-  const rail=make('nav','tool-rail');
+  const rail=make('nav','tool-rail '+EDITOR_SHELL_CLASSES.rail);
   rail.id='tool-rail';
   rail.setAttribute('aria-label','Outils de l’atelier');
   main.prepend(rail);
+  aside.classList.add(EDITOR_SHELL_CLASSES.sidebar);
+  const transformIds=new Set(['move','translate','rotate','scale']);
+  const transformBtns=toolButtons.filter(button=>transformIds.has(button.dataset.tool));
+  mountTransformRailGroup(rail,transformBtns,{useMapId:true});
   const toolIcons={move:'⌖',translate:'✣',rotate:'↻',scale:'⤢',
     view:'◉',block:'▣',ramp:'◩',wall:'▥',terrain:'▦',
     sculpt:'〰',model:'⬡',preset:'⊞',spawn:'⊕'};
-  const groups={translate:'transforms',block:'build',terrain:'terrain',model:'library',spawn:'spawn'};
+  const groups={view:'build',block:'build',terrain:'terrain',model:'library',spawn:'spawn'};
+  let addedBuildDivider=false;
   for(const button of toolButtons){
     const type=button.dataset.tool;
+    if(transformIds.has(type))continue;
     const name=button.textContent.trim().replace(/\s+[VG RSC1234]$/,'').trim();
-    if(groups[type]){
-      const divider=make('div','rail-divider');
-      divider.title={transforms:'Transformations',build:'Construction',terrain:'Terrain',library:'Bibliothèque',spawn:'Départ'}[groups[type]];
+    if(groups[type]&&!(groups[type]==='build'&&addedBuildDivider)){
+      if(groups[type]==='build')addedBuildDivider=true;
+      const divider=make('div','rail-divider '+EDITOR_SHELL_CLASSES.railDivider);
+      divider.title={build:'Construction',terrain:'Terrain',library:'Bibliothèque',spawn:'Départ'}[groups[type]];
       rail.append(divider);
     }
     button.classList.add('rail-tool');
@@ -376,7 +393,7 @@ function buildWorkspaceShell(){
   window.addEventListener('keydown',event=>{if(event.key==='Escape')showInsert('close');});
 
   // Scene hierarchy above the contextual inspector: the viewport never scrolls.
-  const outline=make('section','outliner');
+  const outline=make('section','outliner '+EDITOR_SHELL_CLASSES.outliner);
   outline.id='scene-outline';
   const outlineHead=make('header','side-section-head');
   outlineHead.append(make('strong','','Hiérarchie de la scène'));
@@ -385,7 +402,7 @@ function buildWorkspaceShell(){
   const pieceSection=aside.querySelector('#pieces').closest('.inspector-section');
   pieceSection.id='outline-content';
   outline.append(pieceSection);
-  const detailsPane=make('section','property-pane');
+  const detailsPane=make('section','property-pane '+EDITOR_SHELL_CLASSES.inspector);
   const quickBar=make('div','quick-create-bar');
   quickBar.setAttribute('aria-label','Création rapide');
   for(const [label,title,onClick] of [
@@ -1362,6 +1379,8 @@ gizmo.addEventListener('dragging-changed',({value})=>{
   editorTrace('transformation appliquée',{name:next?.name??'Départ',avant:pose(previous),après:pose(next),scaleSides:snapshot.scaleSides});
   if(undoStack.length>=35)undoStack.shift();
   undoStack.push(snapshot);
+  redoStack.length=0;
+  syncHistoryButtons();
   map=parseMap(map);
   sync();
   notice('Transformation appliquée.');
@@ -1492,7 +1511,8 @@ function notice(message) { $('editor-note').textContent = message; }
 function remember() {
   if (undoStack.length >= 35) undoStack.shift();
   undoStack.push({ map: structuredClone(map), selected, pieceViewIds:[...pieceViewIds] });
-  $('undo').disabled = false;
+  redoStack.length = 0;
+  syncHistoryButtons();
 }
 
 // Enregistre le brouillon local et signale les erreurs de stockage.
@@ -1769,7 +1789,7 @@ function updateInspector() {
   $('rotate').textContent=terrain?'Tourner +90°':'Tourner +45°';
   $('p-yaw').step=terrain?'90':'1';
   $('surface').value = '';
-  $('undo').disabled = undoStack.length === 0;
+  syncHistoryButtons();
   $('active-selection').textContent=piece?piece.name:'Aucune sélection';
   const tab=document.querySelector('#scene-sidebar').dataset.tab;
   if(tab==='props'&&!terrain||['behavior','material','textures','uv'].includes(tab)&&!piece)window.setInspectorTab('object');
@@ -2072,6 +2092,8 @@ function rotatePiece() {
 function undo() {
   const last = undoStack.pop();
   if (!last) return;
+  if (redoStack.length >= 35) redoStack.shift();
+  redoStack.push({ map: structuredClone(map), selected, pieceViewIds:[...pieceViewIds] });
   map = last.map;
   pieceViewIds=last.pieceViewIds;
   multiSelection.clear();
@@ -2079,6 +2101,21 @@ function undo() {
   showGhost(null);
   sync();
   notice('Dernière modification annulée.');
+}
+
+// Rétablit l’étape annulée la plus récente.
+function redo() {
+  const next = redoStack.pop();
+  if (!next) return;
+  if (undoStack.length >= 35) undoStack.shift();
+  undoStack.push({ map: structuredClone(map), selected, pieceViewIds:[...pieceViewIds] });
+  map = next.map;
+  pieceViewIds=next.pieceViewIds;
+  multiSelection.clear();
+  selected = next.selected;
+  showGhost(null);
+  sync();
+  notice('Modification rétablie.');
 }
 
 // Synchronise le mode actif, les entrées, les poignées et l’aide affichée.
@@ -2102,6 +2139,7 @@ function setTool(next) {
   attachGizmo();
   queueRender();
   for (const button of toolButtons) button.setAttribute('aria-pressed', String(button.dataset.tool === tool));
+  syncTransformToolButtons($('tool-rail'), tool);
 for (const canvas of [screen, plan]) {
     canvas.dataset.tool = tool;
     canvas.removeAttribute('data-hit');
@@ -2839,6 +2877,7 @@ $('add-mirror').onclick = () => addPiece(defaultMirrorPiece());
 $('delete').onclick = removePiece;
 $('rotate').onclick = rotatePiece;
 $('undo').onclick = undo;
+if ($('redo')) $('redo').onclick = redo;
 $('zoom-fit').onclick = fitViews;
 $('snap').onchange = () => showGhost(null);
 $('wall-finish').onclick=finishWallTrace;
@@ -3278,6 +3317,18 @@ function applyBrush(canvas,event){
   updateTerrainGeometry(mesh.geometry,piece);
   selectionBox?.update();paintPlan();queueRender();
 }
+if ($('view-front')) $('view-front').onclick=()=>{
+  const target=controls.target;
+  const distance=Math.max(10,camera.position.distanceTo(target));
+  camera.position.copy(target).add(new T.Vector3(0,0,-distance));
+  controls.update();queueRender();
+};
+if ($('view-side')) $('view-side').onclick=()=>{
+  const target=controls.target;
+  const distance=Math.max(10,camera.position.distanceTo(target));
+  camera.position.copy(target).add(new T.Vector3(distance,0,0));
+  controls.update();queueRender();
+};
 $('view-top').onclick=()=>{
   const target=controls.target;
   const distance=Math.max(10,camera.position.distanceTo(target));
@@ -3305,7 +3356,8 @@ document.addEventListener('keydown', event => {
   if(!event.ctrlKey&&!event.metaKey&&!event.altKey&&key==='m'){toggleWire();event.preventDefault();return;}
   if(key==='escape'&&entityEditor.cancelPlacement()){event.preventDefault();return;}
   if (event.ctrlKey || event.metaKey) {
-    if (key === 'z') undo();
+    if (key === 'z') { if (event.shiftKey) redo(); else undo(); }
+    else if (key === 'y') redo();
     else if (key === 'd') duplicatePiece();
     else return;
   } else if (event.altKey) return;
@@ -3435,7 +3487,7 @@ const worldEditor=createWorldEditor($('world-dialog'),{
     spawn:{x:0,y:.06,z:3},pieces:[makePiece({name:'Sol',x:0,y:-.2,z:0,w:28,h:.4,d:28,material:9})]}),
   load(next){
     loadMap(next,'Carte du projet ouverte.');
-    undoStack.length=0;$('undo').disabled=true;
+    undoStack.length=0;redoStack.length=0;syncHistoryButtons();
   },
   change(edit){remember();edit();sync();},
   suggestArrival(){

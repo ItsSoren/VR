@@ -589,9 +589,11 @@
   #world-dialog footer{margin-top:8px;color:#ffd2b8}
   @media(max-width:700px){#world-dialog .world-columns{grid-template-columns:1fr}}
 </style>
-<style>#stage label{display:flex;justify-content:space-between;align-items:center;margin:.45rem 0;gap:.45rem}#stage input[type=number]{width:6rem}#stage input[type=text]{min-width:0;width:70%}#stage p{color:#a5c6cf;font-size:.86rem}</style></head>
-<body>
-  <header class="header">
+<style>#stage label{display:flex;justify-content:space-between;align-items:center;margin:.45rem 0;gap:.45rem}#stage input[type=number]{width:6rem}#stage input[type=text]{min-width:0;width:70%}#stage p{color:#a5c6cf;font-size:.86rem}</style>
+<link rel="stylesheet" href="./editor-shell.css">
+</head>
+<body class="es-map-editor">
+  <header class="header es-topbar">
     <h1>Atelier des cartes <small style="font-size:11px;color:var(--muted)">Gorilla Lab {{LAB_RELEASE}}</small></h1>
     <a href="./">Retour au jeu</a>
     <a href="./model-editor.html" id="open-model-editor" title="Ouvrir GORILLA / FOUNDRY pour créer et modifier les modèles">✎ Atelier modèles</a>
@@ -647,7 +649,10 @@
             <label class="compact">Portée<select id="magnet-distance"><option value=".04">Faible · 4 cm</option><option value=".10" selected>Moyenne · 10 cm</option><option value=".25">Forte · 25 cm</option></select></label>
             <button id="zoom-fit">Cadrer <kbd>F</kbd></button>
             <button id="view-wire" aria-pressed="false" title="Afficher ou masquer les triangles (M)">Maillage</button>
-            <button id="undo">Annuler <kbd>Ctrl Z</kbd></button>
+            <span class="es-history-pair" role="group" aria-label="Historique">
+              <button id="undo" title="Annuler · Ctrl Z">↶ Annuler <kbd>Ctrl Z</kbd></button>
+              <button id="redo" disabled title="Rétablir · Ctrl Y / Ctrl Maj Z">↷ Rétablir <kbd>Ctrl Y</kbd></button>
+            </span>
             <label class="compact">Largeur 3D<input id="view-split" type="range" min="25" max="80" value="62" style="width:88px" title="Répartir les vues"></label>
           </div>
         </div>
@@ -664,13 +669,13 @@
       </div>
       <div class="views" id="editor-views" data-layout="split">
         <section class="panel view view-3d" aria-labelledby="preview-title">
-          <div class="view-header"><h2 id="preview-title">Vue 3D</h2><div class="actions"><details class="section-view"><summary>Coupe 3D</summary>
+          <div class="view-header es-viewport-head"><h2 id="preview-title">Vue 3D</h2><div class="actions es-viewport-controls"><details class="section-view"><summary>Coupe 3D</summary>
   <div class="section-view-fields">
     <label>Axe <select id="map-section-axis"><option value="">Aucune</option><option value="x">X · gauche / droite</option><option value="y">Y · bas / haut</option><option value="z">Z · avant / arrière</option></select></label>
     <label>Position <input type="number" step=".1" value="0" id="map-section-level" disabled></label>
     <label><input type="checkbox" id="map-section-reverse" disabled> Inverser le côté</label>
   </div>
-</details><button id="view-top">Dessus</button><button id="view-perspective">Perspective</button><button id="view-spawn">Au départ</button><button id="focus-3d" title="Afficher seulement la 3D">Agrandir</button></div></div>
+</details><span class="es-camera-presets" role="group" aria-label="Préréglages caméra"><button id="view-front" title="Vue avant">Avant</button><button id="view-side" title="Vue latérale">Côté</button><button id="view-top" title="Vue supérieure">Dessus</button><button id="view-perspective" title="Vue perspective">Perspective</button><button id="view-spawn" title="Caméra au point de départ">Au départ</button></span><button id="focus-3d" title="Afficher seulement la 3D">Agrandir</button></div></div>
           <canvas id="preview" aria-label="Vue 3D interactive" tabindex="0"></canvas>
           <div class="view-footer"><span>Clic droit + glisser · tourner<br>Molette · zoomer  ·  Clic molette + glisser · décaler</span></div>
         </section>

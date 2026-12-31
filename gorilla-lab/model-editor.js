@@ -26,6 +26,10 @@ import {modelFacePosition,modelGroupTransform,scaleHandleSigns} from './editor-s
 import {avatarJoints,avatarTemplateParts,avatarReady,createAvatarRig,normalizeAvatarJoint,normalizeAvatarRig} from './avatar-rig.js';
 import {applyMechanism,normalizeHinge} from './model-hinge.js';
 import {startingSketch} from './custom-shape.js';
+import {
+  upgradeTransformButton,
+  syncTransformToolButtons,
+} from './editor-shell.js';
 
 // GORILLA / FOUNDRY. Part transforms are authored in model coordinates.
 const $=id=>document.getElementById(id);
@@ -92,7 +96,8 @@ const zonePreview=new T.Group();
 scene.add(zonePreview);
 
 const material=createModelMaterial();
-scene.add(groupPivot,previews,referencePreviews,guide,selection,hitboxPreview,new T.HemisphereLight('#ecf7ff','#4c5960',2.4));
+const hemi=new T.HemisphereLight('#ecf7ff','#4c5960',2.4);
+scene.add(groupPivot,previews,referencePreviews,guide,selection,hitboxPreview,hemi);
 const sun=new T.DirectionalLight('#ffe5c2',2.05);
 sun.position.set(-2.5,4,-3);
 scene.add(sun);
@@ -1405,11 +1410,13 @@ function setTool(tool){
   viewMode=tool;
   for(const button of document.querySelectorAll('.rail-btn[data-tool]'))
     button.setAttribute('aria-pressed',String(button.dataset.tool===tool));
+  syncTransformToolButtons(document, tool);
   canvas.dataset.tool=tool;
   $('negative-scale-option').hidden=tool!=='scale'||hitboxEditing;
   attachGizmo();
 }
 for(const button of document.querySelectorAll('.rail-btn[data-tool]')){
+  upgradeTransformButton(button,button.dataset.tool);
   button.onclick=()=>setTool(button.dataset.tool);
 }
 
@@ -1719,10 +1726,15 @@ function centerPart(){
 }
 function setView(axis){
   if(!orbit)return;
-  const distance=camera.position.distanceTo(orbit.target);
+  const distance=Math.max(.6,camera.position.distanceTo(orbit.target));
+  if(axis==='perspective'){
+    const dir=new T.Vector3(1.8,1.4,-2.4).normalize();
+    camera.position.copy(orbit.target).addScaledVector(dir,distance);
+    orbit.update();render();return;
+  }
   const dir=axis==='front'?new T.Vector3(0,0,-1):
     axis==='side'?new T.Vector3(1,0,0):new T.Vector3(.0001,1,0);
-  camera.position.copy(orbit.target).addScaledVector(dir,Math.max(.6,distance));
+  camera.position.copy(orbit.target).addScaledVector(dir,distance);
   orbit.update();render();
 }
 function download(blob,name){
@@ -2292,6 +2304,7 @@ $('frame').onclick=()=>frameModel();
 $('view-front').onclick=()=>setView('front');
 $('view-side').onclick=()=>setView('side');
 $('view-top').onclick=()=>setView('top');
+if($('view-perspective'))$('view-perspective').onclick=()=>setView('perspective');
 $('grid-toggle').onchange=event=>{guide.visible=event.target.checked;render();};
 $('snap-step').onchange=attachGizmo;
 $('focus-toggle').onclick=()=>{

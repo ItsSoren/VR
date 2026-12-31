@@ -1,0 +1,440 @@
+/* Gorilla Lab · Shared Editor Design System (R149 / R150)
+ * Common visual tokens, topbar, left tool rail, transform group, viewport header,
+ * and right outliner/inspector split shared by Map Editor, Foundry, and (R151) Entity Sculptor.
+ */
+
+:root {
+  color-scheme: dark;
+  --es-bg: #151b20;
+  --es-panel: #22252b;
+  --es-panel-alt: #1d252c;
+  --es-head: #263038;
+  --es-border: #39424a;
+  --es-border-strong: #526474;
+  --es-text: #e6eaee;
+  --es-soft: #b2bcc4;
+  --es-muted: #8a97a2;
+  --es-field: #171f26;
+  --es-accent: #edac67;
+  --es-accent-soft: #57442d;
+  --es-blue: #77c7cc;
+  --es-active-bg: #3c5163;
+  --es-active-border: #6a91aa;
+  --es-topbar-h: 52px;
+  --es-rail-w: 108px;
+  --es-side-w: 320px;
+  --es-radius: 5px;
+  --es-radius-sm: 4px;
+  --es-btn-h: 28px;
+  --es-vp-btn-h: 26px;
+}
+
+/* Shared Topbar */
+.es-topbar {
+  min-height: var(--es-topbar-h);
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 6px 12px;
+  background: #20272d;
+  border-bottom: 1px solid var(--es-border);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.es-topbar-title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.es-topbar .brand {
+  min-width: 0;
+  flex: 0 0 auto;
+}
+
+/* Fix Foundry #models dropdown truncation ("[Avatar] Mon goril") at 1920px & standard desktop */
+header.topbar.es-topbar {
+  height: auto;
+  min-height: var(--es-topbar-h);
+  flex-wrap: nowrap;
+  gap: 10px;
+  padding: 6px 12px;
+}
+
+header.topbar.es-topbar .top-select {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: none;
+}
+
+header.topbar.es-topbar .top-select select#models {
+  width: auto;
+  min-width: 190px;
+  max-width: 280px;
+  flex: 0 1 auto;
+  height: 32px;
+  text-overflow: ellipsis;
+}
+
+header.topbar.es-topbar #model-title {
+  width: clamp(130px, 12vw, 240px);
+  min-width: 105px;
+  flex: 1 1 150px;
+  max-width: 260px;
+  height: 32px;
+}
+
+header.topbar.es-topbar .top-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+.es-history-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.es-history-pair button {
+  min-height: var(--es-vp-btn-h);
+  padding: 3px 7px;
+  font-size: 11px;
+}
+
+/* Shared Left Tool Rail (108px across Map Editor, Foundry, and Entity Sculptor R151 hook) */
+.es-rail {
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: #202830;
+  border: 1px solid var(--es-border);
+  border-radius: var(--es-radius);
+  padding: 5px 4px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+}
+
+/* Shared Transform Group: V Sélect. / G Déplacer / R Tourner / S Échelle */
+.es-transform-group {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  width: 100%;
+  padding: 2px 0 4px;
+  margin: 0;
+  flex-shrink: 0;
+  grid-column: 1 / -1;
+}
+
+.es-transform-group .es-transform-btn,
+.es-transform-btn {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 2px !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  min-height: 46px !important;
+  height: 46px;
+  padding: 4px 2px !important;
+  border-radius: var(--es-radius-sm) !important;
+  border: 1px solid transparent !important;
+  background: transparent !important;
+  color: #c6d0d7 !important;
+  text-align: center;
+  line-height: 1.05;
+  cursor: pointer;
+  white-space: nowrap;
+  position: relative;
+}
+
+.es-transform-btn:hover {
+  background: #2e3944 !important;
+  border-color: #4d5d6b !important;
+  color: #f3f7fa !important;
+}
+
+.es-transform-btn[aria-pressed="true"] {
+  background: var(--es-active-bg) !important;
+  border-color: var(--es-active-border) !important;
+  color: #ffffff !important;
+  box-shadow: inset 0 -2px 0 var(--es-accent);
+}
+
+.es-transform-btn .es-tool-svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+  display: block;
+}
+
+.es-transform-btn[aria-pressed="true"] .es-tool-svg {
+  stroke: #f6cfa0;
+}
+
+.es-transform-btn .es-tool-label {
+  font-size: 9px;
+  font-weight: 600;
+  color: inherit;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.1;
+}
+
+.es-transform-btn .es-tool-key {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  font: 700 8px/1 system-ui, sans-serif;
+  padding: 1px 2px;
+  border: 0;
+  opacity: 0.62;
+  pointer-events: none;
+}
+
+.es-transform-btn[aria-pressed="true"] .es-tool-key {
+  opacity: 0.9;
+  color: #f7d6a8;
+}
+
+.es-rail-divider {
+  grid-column: 1 / -1;
+  width: 82%;
+  height: 1px;
+  flex: 0 0 1px;
+  margin: 4px auto;
+  background: #44535b;
+  opacity: 0.85;
+}
+
+/* Map Editor unified 108px rail matching Foundry */
+body.es-map-editor main {
+  grid-template-columns: var(--es-rail-w) minmax(0, 1fr) var(--side-width, var(--es-side-w));
+}
+
+body.es-map-editor.inspector-hidden main {
+  grid-template-columns: var(--es-rail-w) minmax(0, 1fr);
+}
+
+body.es-map-editor #tool-rail {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  align-items: start;
+  gap: 3px;
+  padding: 5px 4px;
+}
+
+body.es-map-editor #tool-rail .rail-tool:not(.es-transform-btn) {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  height: 44px;
+  flex: none;
+  padding: 3px 1px;
+}
+
+body.es-map-editor #tool-rail .rail-tool .rail-glyph {
+  font-size: 18px;
+  line-height: 1.08;
+}
+
+body.es-map-editor #tool-rail .rail-tool .rail-caption {
+  font-size: 8.5px;
+  max-width: 100%;
+  white-space: nowrap;
+}
+
+body.es-map-editor #tool-rail .rail-divider {
+  grid-column: 1 / -1;
+  width: 82%;
+  margin: 4px auto;
+}
+
+body.es-map-editor .insert-palette {
+  left: calc(var(--es-rail-w) + 10px);
+}
+
+/* Foundry unified rail matching Map Editor */
+body.es-model-editor .layout {
+  height: calc(100dvh - var(--es-topbar-h));
+  grid-template-columns: var(--es-rail-w) minmax(0, 1fr) var(--es-side-w);
+}
+
+body.es-model-editor.preview-fullscreen .layout {
+  grid-template-columns: var(--es-rail-w) minmax(0, 1fr);
+}
+
+/* R151 hook: keep Entity Sculptor rail & grid visually aligned with Foundry & Map Editor */
+body.es-model-editor[data-workspace="sculpt"]:not([data-sculpt-panel]),
+body.es-model-editor[data-workspace="sculpt"][data-sculpt-panel="sculpt"] {
+  --es-sculpt-active: 1;
+}
+
+body.es-model-editor[data-workspace="sculpt"]:not([data-sculpt-panel]) .layout,
+body.es-model-editor[data-workspace="sculpt"][data-sculpt-panel="sculpt"] .layout {
+  grid-template-columns: var(--es-rail-w) minmax(0, 1fr) var(--es-side-w);
+}
+
+body.es-model-editor .tool-rail.sculpt-rail {
+  width: 100%;
+  padding: 5px 4px;
+}
+
+/* Shared Viewport Header Strip */
+.es-viewport-head {
+  min-height: 38px;
+  height: auto;
+  flex: 0 0 auto;
+  background: var(--es-head);
+  border-bottom: 1px solid #3d4852;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+  padding: 4px 9px;
+  flex-wrap: wrap;
+}
+
+.es-viewport-head h2,
+.es-viewport-head strong {
+  font-size: 11px;
+  font-weight: 650;
+  color: #dce7ec;
+  letter-spacing: 0.03em;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.es-viewport-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.es-viewport-controls button,
+.es-viewport-controls summary {
+  min-height: var(--es-vp-btn-h);
+  font-size: 11px;
+  padding: 3px 7px;
+  border-radius: var(--es-radius-sm);
+  background: #2b343c;
+  border: 1px solid #44505c;
+  color: #dce6ec;
+  line-height: 1.2;
+}
+
+.es-viewport-controls button:hover,
+.es-viewport-controls summary:hover {
+  background: #384550;
+  border-color: #6b7d8d;
+}
+
+.es-viewport-controls button[aria-pressed="true"] {
+  background: var(--es-active-bg);
+  border-color: var(--es-active-border);
+  color: #fff;
+}
+
+.es-camera-presets {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: 4px;
+  margin-left: 2px;
+  border-left: 1px solid #3f4b56;
+}
+
+/* Shared Right Sidebar Split */
+.es-sidebar {
+  min-width: 0;
+  min-height: 0;
+  gap: 5px;
+}
+
+.es-outliner,
+.es-inspector {
+  background: var(--es-panel);
+  border: 1px solid var(--es-border);
+  border-radius: var(--es-radius);
+}
+
+/* Responsive topbar rules */
+@media (min-width: 761px) and (max-width: 1620px) {
+  header.topbar.es-topbar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    gap: 5px 10px;
+  }
+  header.topbar.es-topbar .top-select {
+    max-width: none;
+    justify-self: stretch;
+  }
+  header.topbar.es-topbar .top-select select#models {
+    min-width: 165px;
+    max-width: 260px;
+  }
+  header.topbar.es-topbar .top-actions {
+    grid-column: 1 / -1;
+    margin-left: 0;
+    flex-wrap: wrap;
+  }
+  body.es-model-editor .layout {
+    height: calc(100dvh - 88px);
+  }
+}
+
+@media (max-width: 1150px) {
+  :root {
+    --es-rail-w: 100px;
+    --es-side-w: 275px;
+  }
+}
+
+@media (max-width: 760px) {
+  :root {
+    --es-rail-w: 92px;
+  }
+  header.topbar.es-topbar {
+    display: flex;
+    flex-wrap: wrap;
+    height: auto;
+  }
+  header.topbar.es-topbar .top-select {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+  }
+  header.topbar.es-topbar .top-select select#models {
+    min-width: 140px;
+    max-width: none;
+    flex: 1 1 140px;
+  }
+  body.es-map-editor main {
+    grid-template-columns: var(--es-rail-w) minmax(0, 1fr);
+  }
+  body.es-model-editor .layout {
+    height: auto;
+    grid-template-columns: var(--es-rail-w) minmax(0, 1fr);
+  }
+}

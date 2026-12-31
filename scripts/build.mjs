@@ -15,6 +15,7 @@ const release='R'+minor+(patch==='0'?'':'.'+patch);
 const out=process.argv[2]==='--out'&&process.argv[3]?resolve(process.argv[3]):root;
 await mkdir(out,{recursive:true});
 const pages=[['index.html','main.js'],['editor.html','editor.js'],['model-editor.html','model-editor.js']];
+const editorShellCss=await readFile(join(src,'editor-shell.css'),'utf8');
 
 for(const [page,entry] of pages){
   const html=await readFile(join(src,page),'utf8');
@@ -22,7 +23,9 @@ for(const [page,entry] of pages){
   if(!file)throw new Error('Bundle versionné introuvable dans '+page);
   await build({entryPoints:[join(src,entry)],outfile:join(out,file),bundle:true,format:'iife',target:'es2022',define:{__LAB_RELEASE__:JSON.stringify(release)},minify:true,legalComments:'inline',logLevel:'info'});
   // Match each published HTML page to the bundle from the same release in browser caches.
+  // Inline editor-shell.css so built editor pages stay self-contained without extra root files.
   const versionedHtml=html.replaceAll('{{LAB_RELEASE}}',release)
+    .replace('<link rel="stylesheet" href="./editor-shell.css">',()=>`<style data-editor-shell>\n${editorShellCss}\n</style>`)
     .replace('src="./'+file+'"','src="./'+file+'?v='+release+'"');
   await writeFile(join(out,page),versionedHtml);
 }
