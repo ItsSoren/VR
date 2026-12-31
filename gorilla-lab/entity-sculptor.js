@@ -788,8 +788,8 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
       ...models.filter(model=>model.id!==id).map(model=>option('model:'+model.id,model.name)));
     if(Array.from(part.options).some(option=>option.value===prior))part.value=prior;
   }
-  let clipAudioCtx=null,lastLoopCycle=-1;
-  const activeTrackNodes=new Set(),activeTrackTimers=new Set(),loopingTracks=new Map();
+  let clipAudioCtx=null,lastLoopCycle=-1,playSessionId=0;
+  const activeTrackNodes=new Set(),activeTrackTimers=new Set(),loopingTracks=new Map(),openVarTracks=new Set();
   function getTracks(slot=clipIndex()){
     const opts=data?.clipOptions?.[slot];
     if(Array.isArray(opts?.soundTracks))return opts.soundTracks;
@@ -808,6 +808,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     syncClipSoundUI();edit();
   }
   function stopAllTrackSounds(){
+    playSessionId++;
     for(const t of activeTrackTimers)clearTimeout(t);
     activeTrackTimers.clear();
     for(const src of activeTrackNodes){try{src.stop();}catch{}}
@@ -826,17 +827,21 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     }
     return synthesizeMapSound(clipAudioCtx,clipId)?.[0]??null;
   }
-  async function startTrack(track,trackKey=null){
+  async function startTrack(track,trackKey=null,session=playSessionId){
     if(!track?.clip)return;
     try{
       const buf=await decodeClipBuffer(track.clip);
-      if(!buf)return;
-      if(track.mode==='loop'&&trackKey!==null&&loopingTracks.has(trackKey))return;
+      if(!buf||session!==playSessionId)return;
+      const isLoop=track.mode==='loop'&&trackKey!==null;
+      const hasVariation=(track.pitchVariation??0)>0||(track.rateVariation??0)>0||(track.volumeVariation??0)>0;
+      if(isLoop&&loopingTracks.has(trackKey))return;
       const fire=()=>{
+        if(session!==playSessionId)return;
         const src=clipAudioCtx.createBufferSource(),gain=clipAudioCtx.createGain();
         src.buffer=buf;
-        src.loop=track.mode==='loop';
-        const jitter=(spread)=>spread>0?(Math.random()*2-1)*spread:0;
+        // Native src.loop freezes playbackRate/detune/gain forever; retrigger onended when random variation is enabled.
+        src.loop=isLoop&&!hasVariation;
+        const jitter=spread=>spread>0?(Math.random()*2-1)*spread:0;
         const rate=T.MathUtils.clamp((track.rate??1)+jitter(track.rateVariation??0),.25,3.2);
         const detune=T.MathUtils.clamp((track.pitch??0)+jitter(track.pitchVariation??0),-1800,1800);
         const vol=T.MathUtils.clamp((track.volume??.85)+jitter(track.volumeVariation??0),0,1);
@@ -845,11 +850,14 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
         gain.gain.value=vol;
         src.connect(gain).connect(clipAudioCtx.destination);
         activeTrackNodes.add(src);
-        if(track.mode==='loop'&&trackKey!==null)loopingTracks.set(trackKey,src);
+        if(isLoop)loopingTracks.set(trackKey,src);
         src.onended=()=>{
           activeTrackNodes.delete(src);
           if(trackKey!==null&&loopingTracks.get(trackKey)===src)loopingTracks.delete(trackKey);
           src.disconnect();gain.disconnect();
+          if(isLoop&&hasVariation&&session===playSessionId&&started!==null){
+            fire();
+          }
         };
         src.start();
       };
@@ -893,8 +901,9 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
       host.append(empty);return;
     }
     tracks.forEach((track,idx)=>{
+      const varKey=`${slot}:${idx}`;
       const card=document.createElement('div');
-      card.style.cssText='border:1px solid #3c4d5b;border-radius:4px;padding:5px;display:grid;gap:4px;background:#1d252d';
+      card.className='sound-track-card';
       const sel=document.createElement('select');
       for(const [id,label] of choices)sel.append(option(id,label));
       sel.value=track.clip??'';
@@ -904,21 +913,26 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
         setTracks(slot,next.filter(t=>t.clip));
       };
       const row=document.createElement('div');
-      row.style.cssText='display:grid;grid-template-columns:1fr 56px 56px;gap:4px;align-items:center';
+      row.className='sound-track-row';
+      const mkCell=(labelText,el)=>{
+        const wrap=document.createElement('label');
+        wrap.append(document.createTextNode(labelText),el);
+        return wrap;
+      };
       const mode=document.createElement('select');
-      mode.append(option('loop','Boucle libre'),option('once','Complet (sans cut)'),option('animation','Avec l’anim'));
+      mode.append(option('loop','Boucle libre'),option('once','Complet'),option('animation','Avec anim'));
       mode.value=track.mode??'animation';
       mode.onchange=()=>{const next=tracks.map(t=>({...t}));next[idx].mode=mode.value;setTracks(slot,next);};
       const vol=document.createElement('input');
-      vol.type='number';vol.min='0';vol.max='100';vol.step='5';vol.title='Volume (%)';vol.value=String(Math.round((track.volume??.85)*100));
+      vol.type='number';vol.min='0';vol.max='100';vol.step='5';vol.value=String(Math.round((track.volume??.85)*100));
       vol.onchange=()=>{const next=tracks.map(t=>({...t}));next[idx].volume=T.MathUtils.clamp((vol.valueAsNumber||0)/100,0,1);setTracks(slot,next);};
       const del=document.createElement('input');
-      del.type='number';del.min='0';del.max='10';del.step='0.05';del.title='Décalage (s)';del.value=String(Number((track.delay??0).toFixed(2)));
+      del.type='number';del.min='0';del.max='10';del.step='0.05';del.value=String(Number((track.delay??0).toFixed(2)));
       del.onchange=()=>{const next=tracks.map(t=>({...t}));next[idx].delay=T.MathUtils.clamp(del.valueAsNumber||0,0,10);setTracks(slot,next);};
-      row.append(mode,vol,del);
+      row.append(mkCell('Mode',mode),mkCell('Vol %',vol),mkCell('Délai s',del));
       const btns=document.createElement('div');btns.className='entity-actions';
-      const bPlay=document.createElement('button');bPlay.type='button';bPlay.textContent='▶';bPlay.title='Tester';
-      bPlay.onclick=()=>void startTrack({...track,mode:'once',delay:0});
+      const bPlay=document.createElement('button');bPlay.type='button';bPlay.textContent='▶';bPlay.title='Tester (avec variations aléatoires)';
+      bPlay.onclick=()=>void startTrack({...track,mode:'once',delay:0},null,playSessionId);
       const bEdit=document.createElement('button');bEdit.type='button';bEdit.textContent='✎';bEdit.title='Modifier dans Studio audio';
       bEdit.disabled=!embeddedIds.has(track.clip);
       bEdit.onclick=()=>{
@@ -932,26 +946,29 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
         }});
       };
       const bRm=document.createElement('button');bRm.type='button';bRm.textContent='⌫';bRm.title='Retirer cette piste';
-      bRm.onclick=()=>{stopAllTrackSounds();setTracks(slot,tracks.filter((_,i)=>i!==idx));};
+      bRm.onclick=()=>{stopAllTrackSounds();openVarTracks.delete(varKey);setTracks(slot,tracks.filter((_,i)=>i!==idx));};
       btns.append(bPlay,bEdit,bRm);
       const varDetails=document.createElement('details');
-      const varSum=document.createElement('summary');varSum.textContent='Pitch & variations aléatoires';varSum.style.fontSize='10.5px';varSum.style.color='#9eb5c4';
-      const varGrid=document.createElement('div');varGrid.style.cssText='display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:4px;font-size:10px';
+      varDetails.open=openVarTracks.has(varKey);
+      varDetails.ontoggle=()=>{if(varDetails.open)openVarTracks.add(varKey);else openVarTracks.delete(varKey);};
+      const varSum=document.createElement('summary');varSum.textContent='Pitch & variations aléatoires';
+      const varGrid=document.createElement('div');varGrid.className='sound-track-vars';
       const mkNum=(labelText,key,min,max,step,def,scale=1)=>{
-        const wrap=document.createElement('label');wrap.textContent=labelText;
+        const wrap=document.createElement('label');
         const inp=document.createElement('input');inp.type='number';inp.min=String(min);inp.max=String(max);inp.step=String(step);
         inp.value=String(Number(((track[key]??def)*scale).toFixed(2)));
         inp.onchange=()=>{
           const next=tracks.map(t=>({...t}));
           const raw=inp.valueAsNumber;
           next[idx][key]=Number.isFinite(raw)?T.MathUtils.clamp(raw/scale,min/scale,max/scale):def;
+          openVarTracks.add(varKey);
           setTracks(slot,next);
         };
-        wrap.append(inp);return wrap;
+        wrap.append(document.createTextNode(labelText),inp);return wrap;
       };
       varGrid.append(
         mkNum('Pitch (cents)','pitch',-1200,1200,25,0),
-        mkNum('± Pitch (cents)','pitchVariation',0,600,15,0),
+        mkNum('± Pitch','pitchVariation',0,600,15,0),
         mkNum('Vitesse (×)','rate',.4,2.5,.05,1),
         mkNum('± Vitesse','rateVariation',0,.5,.02,0),
         mkNum('± Volume (%)','volumeVariation',0,60,5,0,100),
