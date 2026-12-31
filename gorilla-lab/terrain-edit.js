@@ -449,6 +449,22 @@ export function applyTerrainProjection(material,piece){
     const varyings='varying vec3 terrainPoint; varying vec3 terrainNormal;\n';
     shader.vertexShader=varyings+shader.vertexShader.replace('#include <begin_vertex>',
       '#include <begin_vertex>\nterrainPoint=position; terrainNormal=normal;');
+    const normalChunk=T.ShaderChunk.normal_fragment_maps.replace(
+      'vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;',
+      `vec3 nWeight=pow(abs(normalize(terrainNormal)),vec3(4.0));
+      nWeight/=max(.0001,nWeight.x+nWeight.y+nWeight.z);
+      vec3 nPos=terrainPoint;
+      vec3 nX=texture2D(normalMap,terrainUv(vec2(nPos.z+terrainHalfSize.y,nPos.y))).xyz*2.0-1.0;
+      vec3 nY=texture2D(normalMap,terrainUv(vec2(nPos.x+terrainHalfSize.x,terrainHalfSize.y-nPos.z))).xyz*2.0-1.0;
+      vec3 nZ=texture2D(normalMap,terrainUv(vec2(nPos.x+terrainHalfSize.x,nPos.y))).xyz*2.0-1.0;
+      ${regolith?`
+      vec2 nMacro=nPos.xz;
+      vec2 nAlt=mat2(.79,.61,-.61,.79)*nMacro*.39;
+      float nVeins=smoothstep(-.85,.85,sin(nMacro.x*.073+sin(nMacro.y*.057))+sin(nMacro.y*.091-nMacro.x*.021)*.68);
+      vec3 nMixed=mix(nY,texture2D(normalMap,terrainUv(nAlt)+.371).xyz*2.0-1.0,.26+nVeins*.29);
+      vec3 mapN=nX*nWeight.x+nMixed*nWeight.y+nZ*nWeight.z;
+      `:'vec3 mapN=nX*nWeight.x+nY*nWeight.y+nZ*nWeight.z;'}`
+    );
     shader.fragmentShader=varyings+`
       uniform float terrainRepeat;
       uniform vec2 terrainUvBasis,terrainUvOffset,terrainHalfSize;
@@ -473,7 +489,7 @@ export function applyTerrainProjection(material,piece){
         diffuseColor*=xSample*weight.x+mixedDust*weight.y+zSample*weight.z;
         `:'diffuseColor*=xSample*weight.x+ySample*weight.y+zSample*weight.z;'}
       #endif
-    `);
+    `).replace('#include <normal_fragment_maps>',normalChunk);
     transform.call(this,shader,renderer);
   };
   material.customProgramCacheKey=()=>previousKey+(regolith?'|terrain-regolith':'|terrain-triplanar');

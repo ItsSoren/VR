@@ -2903,6 +2903,17 @@ for(const [id,height] of [['normal-map-file',false],['height-map-file',true]])$(
   }catch(error){notice(error.message);}
   finally{event.target.value='';}
 };
+$('normal-map-strength').oninput=()=>{
+  const value=$('normal-map-strength').valueAsNumber;
+  for(const index of selectedPieceIndices()){
+    const mesh=group.children[index];
+    if(!mesh||!map.pieces[index]?.normalMap)continue;
+    for(const mat of Array.isArray(mesh.material)?mesh.material:[mesh.material]){
+      if(mat?.normalScale)mat.normalScale.setScalar(value);
+    }
+  }
+  queueRender();
+};
 $('normal-map-strength').onchange=()=>{
   const targets=reliefTargets().filter(t=>t.normalMap);
   if(!targets.length)return;
