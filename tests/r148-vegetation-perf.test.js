@@ -16,6 +16,7 @@ import {
   terrainGeometry,
   terrainCollider,
   enforceCutoutFoliage,
+  simplifyVegetationMaterial,
 } from '../gorilla-lab/terrain-edit.js';
 
 const USER_MAP_PATH = 'd:/Downloads/ma-nouvelle-map.gorilla (7).json';
@@ -104,7 +105,7 @@ test('R148: resolveVegetationChunks upgrades auto grid on >=128m terrains while 
   assert.equal(resolveVegetationChunks({chunks: 4}, 327680, 256), 4);
   // Large terrain auto scaling
   assert.equal(resolveVegetationChunks({}, 5094, 256), 12);
-  assert.equal(resolveVegetationChunks({}, 327680, 256), 16);
+  assert.equal(resolveVegetationChunks({}, 327680, 256), 20);
   assert.equal(resolveVegetationChunks({}, 12000, 128), 10);
   assert.equal(resolveVegetationChunks({}, 3000, 128), 8);
   assert.equal(resolveVegetationChunks({}, 500, 128), 4);
@@ -276,6 +277,8 @@ test('R148: regolith fast-path drops texture fetches from 10 to 3 and full path 
   const full = compile({});
   const fast = compile({fast: true});
   assert.ok(full.shader.fragmentShader.includes('weight.x>0.02'), 'full path should slope-guard X triplanar fetch');
+  assert.ok(full.shader.fragmentShader.includes('textureGrad(map,uvX,dxX,dyX)'), 'full path must use explicit gradients inside divergent branch');
+  assert.ok(full.shader.fragmentShader.includes('textureGrad(normalMap,nUvX,nDxX,nDyX)'), 'full normal path must use explicit gradients inside divergent branch');
   assert.ok(full.shader.fragmentShader.includes('safeTint'));
   assert.ok(fast.key.includes('|terrain-regolith-fast'));
   assert.ok(fast.shader.fragmentShader.includes('safeTint'));
@@ -283,8 +286,19 @@ test('R148: regolith fast-path drops texture fetches from 10 to 3 and full path 
   const tangentBlock = (src) => src.split('USE_NORMALMAP_TANGENTSPACE')[1] ?? '';
   assert.equal(countFetches(fast.shader.fragmentShader, 'map'), 2, 'fast regolith should do 2 albedo fetches');
   assert.equal(countFetches(tangentBlock(fast.shader.fragmentShader), 'normalMap'), 1, 'fast regolith should do 1 tangent-space normalMap fetch');
-  assert.equal(countFetches(full.shader.fragmentShader, 'map'), 5, 'full regolith keeps 5 triplanar+3-layer albedo fetches');
-  assert.equal(countFetches(tangentBlock(full.shader.fragmentShader), 'normalMap'), 5, 'full regolith keeps 5 normalMap fetches (slope-guarded)');
+  // Full path: 3 unconditional texture2D + 2 slope-guarded textureGrad = 5 total per channel
+  const countAllFetches = (src, tex) => (src.match(new RegExp(`texture(?:2D|Grad)\\(\\s*${tex}\\s*,`, 'g')) ?? []).length;
+  assert.equal(countAllFetches(full.shader.fragmentShader, 'map'), 5, 'full regolith keeps 5 triplanar+3-layer albedo fetches');
+  assert.equal(countAllFetches(tangentBlock(full.shader.fragmentShader), 'normalMap'), 5, 'full regolith keeps 5 normalMap fetches (slope-guarded)');
+  // Explicit options.fast: false overrides regolith.quality: 'fast'
+  const pieceFastQuality = {
+    w: 256, d: 256,
+    terrain: {projection: 'regolith', regolith: {quality: 'fast'}},
+  };
+  const overrideMat = new T.MeshStandardMaterial();
+  applyTerrainProjection(overrideMat, pieceFastQuality, {fast: false});
+  assert.ok(!overrideMat.customProgramCacheKey().includes('|terrain-regolith-fast'));
+  overrideMat.dispose();
 });
 
 test('R148: enforceCutoutFoliage converts misclassified translucent grass to depth-writing cutout', async () => {
@@ -318,16 +332,105 @@ test('R148: enforceCutoutFoliage converts misclassified translucent grass to dep
   assert.equal(cached.depthWrite, true);
   assert.equal(cached.alphaTest, 0.45);
 
-  // Explicit opacity < 1 is preserved
+  // Explicit opacity < 1 and transmission > 0 are preserved
   const glass = new T.MeshStandardMaterial({transparent: true, depthWrite: false, alphaTest: 0.01, opacity: 0.4});
   glass.map = new T.Texture();
   enforceCutoutFoliage(glass, {parts: [{surfaceMaterial: {opacity: 0.4}}]});
   assert.equal(glass.transparent, true);
   assert.equal(glass.depthWrite, false);
 
+  const transmissive = new T.MeshPhysicalMaterial({transparent: true, depthWrite: false, alphaTest: 0.01, transmission: 0.9});
+  transmissive.map = new T.Texture();
+  enforceCutoutFoliage(transmissive, {parts: [{surfaceMaterial: {opacity: 1, transmission: 0.9}}]});
+  assert.equal(transmissive.transparent, true);
+  assert.equal(transmissive.depthWrite, false);
+
   mat.map.dispose(); mat.dispose();
   cached.map.dispose(); cached.dispose();
   glass.map.dispose(); glass.dispose();
+  transmissive.map.dispose(); transmissive.dispose();
+});
+
+test('R148: simplifyVegetationMaterial downgrades matte PBR vegetation to MeshLambertMaterial and preserves async cutout', async () => {
+  const treeMat = new T.MeshPhysicalMaterial({roughness: 1, metalness: 0, clearcoat: 0, opacity: 1});
+  treeMat.map = new T.Texture();
+  let resolveTree;
+  treeMat.userData.textureReady = new Promise(r => { resolveTree = r; });
+  const treeModel = {parts: [{surfaceMaterial: {roughness: 1, metalness: 0, clearcoat: 0, opacity: 1}}]};
+
+  enforceCutoutFoliage(treeMat, treeModel);
+  const simple = simplifyVegetationMaterial(treeMat, treeModel);
+  assert.equal(simple.isMeshLambertMaterial, true, 'matte MeshPhysicalMaterial should downgrade to MeshLambertMaterial');
+
+  // Simulate async translucent misclassification corrected by enforceCutoutFoliage before simplify sync
+  treeMat.transparent = true;
+  treeMat.depthWrite = false;
+  treeMat.alphaTest = 0.01;
+  treeMat.side = T.DoubleSide;
+  treeMat.shadowSide = T.DoubleSide;
+  resolveTree();
+  await simple.userData.textureReady;
+
+  assert.equal(simple.transparent, false);
+  assert.equal(simple.depthWrite, true);
+  assert.equal(simple.alphaTest, 0.45);
+  assert.equal(simple.side, T.DoubleSide);
+  assert.equal(simple.shadowSide, T.DoubleSide);
+
+  // Glossy / metallic / clearcoat / normalMap stay PBR
+  const glossy = new T.MeshStandardMaterial({roughness: 0.2, metalness: 0});
+  assert.equal(simplifyVegetationMaterial(glossy, {parts: [{}]}), glossy);
+  const metal = new T.MeshStandardMaterial({roughness: 0.8, metalness: 0.9});
+  assert.equal(simplifyVegetationMaterial(metal, {parts: [{}]}), metal);
+  const coated = new T.MeshPhysicalMaterial({roughness: 0.9, metalness: 0, clearcoat: 0.5});
+  assert.equal(simplifyVegetationMaterial(coated, {parts: [{}]}), coated);
+  const bumped = new T.MeshStandardMaterial({roughness: 0.9, normalMap: new T.Texture()});
+  assert.equal(simplifyVegetationMaterial(bumped, {parts: [{}]}), bumped);
+  const physBumped = new T.MeshPhysicalMaterial({roughness: 1, metalness: 0, clearcoat: 0, normalMap: new T.Texture()});
+  const physDown = simplifyVegetationMaterial(physBumped, {parts: [{surfaceMaterial: {roughness: 1, metalness: 0, clearcoat: 0}}]});
+  assert.equal(physDown.isMeshStandardMaterial, true);
+  assert.equal(physDown.isMeshPhysicalMaterial, undefined, 'feature-less MeshPhysicalMaterial with normalMap should downgrade to MeshStandardMaterial');
+  assert.equal(physDown.normalMap, physBumped.normalMap);
+
+  simple.map.dispose(); simple.dispose();
+  glossy.dispose(); metal.dispose(); coated.dispose();
+  bumped.normalMap.dispose(); bumped.dispose();
+  physDown.normalMap.dispose(); physDown.dispose();
+});
+
+test('R148: lazy scatter chunks store per-chunk Float32Array positions without retaining full positions array', () => {
+  const map = parseMap({
+    format: 'gorilla-lab-map',
+    version: 1,
+    pieces: [{
+      name: 'LazyScatter',
+      w: 256, h: 1, d: 256,
+      terrain: {
+        detail: 8,
+        rules: [{
+          kind: 'grass', density: 0.4, size: 0.5,
+          scatter: {minHeight: -300, maxHeight: 300, minX: 0, maxX: 100, minZ: 0, maxZ: 100, maxSlope: 85},
+        }],
+      },
+    }],
+  });
+  const group = terrainVegetation(map.pieces[0]);
+  assert.ok(group.children.length > 0);
+  for (const c of group.children) {
+    assert.equal(c.userData.built, false);
+    assert.equal(c.userData.rawPositions, undefined, 'must not retain shared full JS positions array');
+    assert.ok(c.userData.rawChunkPositions instanceof Float32Array);
+    assert.equal(c.userData.rawChunkPositions.length, c.userData.fullCount * 2);
+  }
+  updateVegetationVisibility(group, new T.Vector3(0, 2, 0), null, 25, null, 1, true);
+  const built = group.children.filter(c => c.userData.built);
+  assert.ok(built.length > 0);
+  for (const c of built) {
+    assert.equal(c.userData.rawChunkPositions, null);
+    assert.ok(c.userData.flatPositions instanceof Float32Array);
+    assert.equal(c.userData.flatPositions.length, c.userData.fullCount * 2);
+  }
+  disposeVegetation(group);
 });
 
 test('R148 benchmark: 256x256 map before/after metrics & detail 32 vs 16 slope check', () => {
@@ -402,6 +505,19 @@ test('R148 benchmark: 256x256 map before/after metrics & detail 32 vs 16 slope c
     assert.ok(maxEdge40 < 62, `expected tight fogFar=40 edge (<62m), got ${maxEdge40.toFixed(1)}m`);
     assert.ok(maxEdge25 < 50, `expected tight fogFar=25 edge (<50m), got ${maxEdge25.toFixed(1)}m`);
     assert.ok(stats25.instancesVisible < stats40.instancesVisible, 'fogFar=25 should cull more instances than fogFar=40');
+    const rule0 = group.children.find(c => c.userData.ruleIndex === 0);
+    const rule1 = group.children.find(c => c.userData.ruleIndex === 1);
+    if (rule0.material.normalMap) {
+      assert.equal(rule0.material.isMeshStandardMaterial, true, 'tree rule with normalMap should downgrade from MeshPhysicalMaterial to MeshStandardMaterial');
+      assert.equal(rule0.material.isMeshPhysicalMaterial, undefined);
+    } else {
+      assert.equal(rule0.material.isMeshLambertMaterial, true, 'matte tree rule without normalMap should simplify to MeshLambertMaterial');
+    }
+    assert.equal(rule1.material.isMeshLambertMaterial, true, 'matte grass rule should simplify to MeshLambertMaterial');
+    const maxGrassEdge25 = Math.max(...group.children.filter(c => c.visible && c.userData.isGrass).map(c =>
+      Math.hypot(Math.max(Math.abs(c.userData.chunkBounds.minX), Math.abs(c.userData.chunkBounds.maxX)),
+        Math.max(Math.abs(c.userData.chunkBounds.minZ), Math.abs(c.userData.chunkBounds.maxZ)))));
+    assert.ok(maxGrassEdge25 < 40, `expected tight fogFar=25 grass edge (<40m), got ${maxGrassEdge25.toFixed(1)}m`);
 
     // Verify detail 32 -> 16 slope flattening causes more trees (not a NaN/geometry bug)
     const raw16 = structuredClone(raw);

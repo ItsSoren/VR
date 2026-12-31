@@ -451,7 +451,7 @@ export function applyTerrainProjection(material,piece,options={}){
   const angle=T.MathUtils.degToRad(piece.uvRotation??0);
   const repeats=Math.sqrt(piece.terrain.textureDensity??defaultTerrainTextureDensity)/(piece.uvScale??1);
   const reg=piece.terrain?.regolith??{};
-  const fastRegolith=regolith&&(options?.fast===true||reg.quality==='fast');
+  const fastRegolith=regolith&&(options?.fast??(reg.quality==='fast'))===true;
   const regScale2=bounded(reg.scale2,.05,2,.39);
   const regScale3=bounded(reg.scale3,.02,1,.14);
   const regBlend=bounded(reg.blend,0,1,.26);
@@ -484,8 +484,11 @@ export function applyTerrainProjection(material,piece,options={}){
       nWeight/=max(.0001,nWeight.x+nWeight.y+nWeight.z);
       vec3 nPos=terrainPoint;
       vec3 nY=texture2D(normalMap,terrainUv(vec2(nPos.x+terrainHalfSize.x,terrainHalfSize.y-nPos.z))).xyz*2.0-1.0;
-      vec3 nX=nWeight.x>0.02?texture2D(normalMap,terrainUv(vec2(nPos.z+terrainHalfSize.y,nPos.y))).xyz*2.0-1.0:nY;
-      vec3 nZ=nWeight.z>0.02?texture2D(normalMap,terrainUv(vec2(nPos.x+terrainHalfSize.x,nPos.y))).xyz*2.0-1.0:nY;
+      vec2 nUvX=terrainUv(vec2(nPos.z+terrainHalfSize.y,nPos.y));
+      vec2 nUvZ=terrainUv(vec2(nPos.x+terrainHalfSize.x,nPos.y));
+      vec2 nDxX=dFdx(nUvX),nDyX=dFdy(nUvX),nDxZ=dFdx(nUvZ),nDyZ=dFdy(nUvZ);
+      vec3 nX=nWeight.x>0.02?textureGrad(normalMap,nUvX,nDxX,nDyX).xyz*2.0-1.0:nY;
+      vec3 nZ=nWeight.z>0.02?textureGrad(normalMap,nUvZ,nDxZ,nDyZ).xyz*2.0-1.0:nY;
       ${regolith?`
       vec2 nMacro=nPos.xz;
       vec2 nAlt=mat2(.79,.61,-.61,.79)*nMacro*regolithScale2;
@@ -530,8 +533,11 @@ export function applyTerrainProjection(material,piece,options={}){
         `:`
         vec3 weight=pow(abs(normalize(terrainNormal)),vec3(4.0));
         weight/=max(.0001,weight.x+weight.y+weight.z);
-        vec4 xSample=weight.x>0.02?texture2D(map,terrainUv(vec2(p.z+terrainHalfSize.y,p.y))):ySample;
-        vec4 zSample=weight.z>0.02?texture2D(map,terrainUv(vec2(p.x+terrainHalfSize.x,p.y))):ySample;
+        vec2 uvX=terrainUv(vec2(p.z+terrainHalfSize.y,p.y));
+        vec2 uvZ=terrainUv(vec2(p.x+terrainHalfSize.x,p.y));
+        vec2 dxX=dFdx(uvX),dyX=dFdy(uvX),dxZ=dFdx(uvZ),dyZ=dFdy(uvZ);
+        vec4 xSample=weight.x>0.02?textureGrad(map,uvX,dxX,dyX):ySample;
+        vec4 zSample=weight.z>0.02?textureGrad(map,uvZ,dxZ,dyZ):ySample;
         ${regolith?`
         vec2 macro=p.xz;
         vec2 alt=mat2(.79,.61,-.61,.79)*macro*regolithScale2;
@@ -855,7 +861,8 @@ export function enforceCutoutFoliage(material,model){
   mats.forEach((mat,i)=>{
     if(!mat||!mat.map)return;
     const part=parts.length===mats.length?parts[i]:parts[0];
-    const explicitOpacity=typeof part?.surfaceMaterial?.opacity==='number'&&part.surfaceMaterial.opacity<1;
+    const explicitOpacity=(typeof part?.surfaceMaterial?.opacity==='number'&&part.surfaceMaterial.opacity<1)||
+      (part?.surfaceMaterial?.transmission??0)>0||(mat.transmission??0)>0;
     if(explicitOpacity)return;
     const apply=()=>{
       // Guard against detectImageAlpha() downsampling thin foliage blades to 64x64 and
@@ -901,9 +908,105 @@ function collapseIdenticalModelMaterials(geometry,material,model){
   return kept;
 }
 
-function sortChunkIndices(indices,collisions,seed){
+function hasPhysicalOnlyFeature(mat,part){
+  if((part?.surfaceMaterial?.transmission??0)>0||(mat.transmission??0)>0)return true;
+  if((part?.surfaceMaterial?.clearcoat??0)>0||(mat.clearcoat??0)>0)return true;
+  if((part?.surfaceMaterial?.sheen??0)>0||(mat.sheen??0)>0)return true;
+  if((part?.surfaceMaterial?.iridescence??0)>0||(mat.iridescence??0)>0)return true;
+  if((part?.surfaceMaterial?.anisotropy??0)>0||(mat.anisotropy??0)>0)return true;
+  return false;
+}
+
+function canSimplifyToLambert(mat,part){
+  if(!mat||mat.isMeshLambertMaterial||mat.isMeshBasicMaterial||!mat.isMeshStandardMaterial)return false;
+  if(part?.effect||part?.paint||part?.stickers?.length||part?.normalMap)return false;
+  if(mat.normalMap||mat.emissiveMap||mat.roughnessMap||mat.metalnessMap||mat.aoMap||mat.bumpMap)return false;
+  if(mat.emissiveIntensity>0&&mat.emissive&&mat.emissive.getHex()>0)return false;
+  if((part?.surfaceMaterial?.opacity??1)<1||mat.opacity<1)return false;
+  if(hasPhysicalOnlyFeature(mat,part))return false;
+  if((mat.metalness??0)>=0.1)return false;
+  if((mat.roughness??0.7)<0.6)return false;
+  return true;
+}
+
+function canSimplifyPhysicalToStandard(mat,part){
+  if(!mat||!mat.isMeshPhysicalMaterial)return false;
+  if(part?.effect||part?.paint||part?.stickers?.length)return false;
+  if(hasPhysicalOnlyFeature(mat,part))return false;
+  return true;
+}
+
+export function simplifyVegetationMaterial(material,model){
+  const parts=model?.parts??[];
+  const convert=(mat,i)=>{
+    const part=parts.length===(Array.isArray(material)?material.length:1)?parts[i]:parts[0];
+    let next=null;
+    if(canSimplifyToLambert(mat,part)){
+      next=new T.MeshLambertMaterial({
+        color:mat.color?mat.color.clone():new T.Color('#ffffff'),
+        map:mat.map??null,
+        vertexColors:Boolean(mat.vertexColors),
+        side:mat.side,
+        shadowSide:mat.shadowSide,
+        alphaTest:mat.alphaTest,
+        transparent:mat.transparent,
+        depthWrite:mat.depthWrite,
+        opacity:mat.opacity,
+        fog:mat.fog,
+      });
+    }else if(canSimplifyPhysicalToStandard(mat,part)){
+      next=new T.MeshStandardMaterial({
+        color:mat.color?mat.color.clone():new T.Color('#ffffff'),
+        map:mat.map??null,
+        normalMap:mat.normalMap??null,
+        normalScale:mat.normalScale?mat.normalScale.clone():new T.Vector2(1,1),
+        emissive:mat.emissive?mat.emissive.clone():new T.Color('#000000'),
+        emissiveMap:mat.emissiveMap??null,
+        emissiveIntensity:mat.emissiveIntensity??1,
+        roughness:mat.roughness??1,
+        metalness:mat.metalness??0,
+        roughnessMap:mat.roughnessMap??null,
+        metalnessMap:mat.metalnessMap??null,
+        aoMap:mat.aoMap??null,
+        bumpMap:mat.bumpMap??null,
+        envMapIntensity:mat.envMapIntensity??1,
+        vertexColors:Boolean(mat.vertexColors),
+        side:mat.side,
+        shadowSide:mat.shadowSide,
+        alphaTest:mat.alphaTest,
+        transparent:mat.transparent,
+        depthWrite:mat.depthWrite,
+        opacity:mat.opacity,
+        fog:mat.fog,
+      });
+    }
+    if(!next)return mat;
+    next.userData={...mat.userData};
+    if(mat.userData?.textureReady){
+      next.userData.textureReady=mat.userData.textureReady.then(()=>{
+        next.map=mat.map??null;
+        if('normalMap' in next&&mat.normalMap)next.normalMap=mat.normalMap;
+        if('envMapIntensity' in next&&'envMapIntensity' in mat)next.envMapIntensity=mat.envMapIntensity;
+        if('roughness' in next&&'roughness' in mat)next.roughness=mat.roughness;
+        next.alphaTest=mat.alphaTest;
+        next.transparent=mat.transparent;
+        next.depthWrite=mat.depthWrite;
+        next.side=mat.side;
+        next.shadowSide=mat.shadowSide;
+        next.needsUpdate=true;
+        mat.dispose();
+      });
+    }else{
+      mat.dispose();
+    }
+    return next;
+  };
+  return Array.isArray(material)?material.map((m,i)=>convert(m,i)):convert(material,0);
+}
+
+function sortChunkIndicesWithOrder(indices,collisions,seed){
   const n=indices.length;
-  if(n<=2)return indices instanceof Int32Array?indices:Int32Array.from(indices);
+  if(n<=2)return {sorted:indices instanceof Int32Array?indices:Int32Array.from(indices),order:null};
   const keys=new Float64Array(n);
   for(let i=0;i<n;i++){
     const orig=indices[i];
@@ -914,7 +1017,11 @@ function sortChunkIndices(indices,collisions,seed){
   order.sort((a,b)=>keys[a]-keys[b]);
   const sorted=new Int32Array(n);
   for(let i=0;i<n;i++)sorted[i]=indices[order[i]];
-  return sorted;
+  return {sorted,order};
+}
+
+function sortChunkIndices(indices,collisions,seed){
+  return sortChunkIndicesWithOrder(indices,collisions,seed).sorted;
 }
 
 function populateChunkInstances(plants,piece,grid){
@@ -956,16 +1063,17 @@ function materializeVegetationChunk(plants,piece){
   const data=plants.userData;
   if(data.built||!piece)return;
   const fullCount=data.fullCount;
-  const sorted=sortChunkIndices(data.sourceIndices,data.collisionCount,data.seed);
+  const {sorted,order}=sortChunkIndicesWithOrder(data.sourceIndices,data.collisionCount,data.seed);
   data.sourceIndices=sorted;
-  if(data.rawPositions){
-    const flat=new Float64Array(fullCount*2);
+  if(data.rawChunkPositions){
+    const raw=data.rawChunkPositions;
+    const flat=new Float32Array(fullCount*2);
     for(let k=0;k<fullCount;k++){
-      const pair=data.rawPositions[sorted[k]];
-      flat[k*2]=pair[0];flat[k*2+1]=pair[1];
+      const src=order?order[k]:k;
+      flat[k*2]=raw[src*2];flat[k*2+1]=raw[src*2+1];
     }
     data.flatPositions=flat;
-    data.rawPositions=null;
+    data.rawChunkPositions=null;
   }
   const matAttr=new T.InstancedBufferAttribute(new Float32Array(fullCount*16),16);
   matAttr.setUsage(T.DynamicDrawUsage);
@@ -980,7 +1088,7 @@ export function resolveVegetationChunks(rule, count, terrainSize = 0) {
   if (Number.isInteger(rule?.chunks) && rule.chunks >= 1) return Math.min(12, rule.chunks);
   const auto = count >= 8000 ? 6 : count >= 2000 ? 4 : count >= 400 ? 2 : 1;
   if (terrainSize >= 128 && count >= 400) {
-    if (terrainSize >= 200 && count >= 50000) return 16;
+    if (terrainSize >= 200 && count >= 50000) return 20;
     if (terrainSize >= 200 && count >= 2000) return 12;
     if (count >= 8000) return Math.max(auto, 10);
     if (count >= 2000) return Math.max(auto, 8);
@@ -1053,12 +1161,12 @@ export function updateVegetationVisibility(group, cameraWorldPos, terrainObject,
         if (child.visible) child.visible = false;
         continue;
       }
-      // Keep the chunk the player stands in at 100%, then smoothly thin distant chunks by center
-      // distance so backing up across chunk boundaries does not pop or leave slabs at 100% density.
+      // Keep the chunk the player stands in at 100%, then smoothly thin distant chunks with a
+      // quadratic falloff starting at 28% of maxDist so fog-edge grass doesn't choke fillrate.
       const lodDist = edgeDist <= 0 ? 0 : Math.hypot(_cullLocal.x - center.x, _cullLocal.z - center.z);
-      if (lodDist > maxDist * 0.40) {
-        const t = Math.min(1, (lodDist - maxDist * 0.40) / Math.max(0.001, maxDist * 0.60));
-        ratio *= lerp(1, 0.12, smooth(t));
+      if (lodDist > maxDist * 0.28) {
+        const t = Math.min(1, (lodDist - maxDist * 0.28) / Math.max(0.001, maxDist * 0.72));
+        ratio *= 0.08 + 0.92 * (1 - t) * (1 - t);
       }
     }
     if (data.built === false) {
@@ -1111,6 +1219,7 @@ export function terrainVegetation(piece,options={}) {
     if(rule.model){
       material=collapseIdenticalModelMaterials(geometry,material,rule.model);
       enforceCutoutFoliage(material,rule.model);
+      material=simplifyVegetationMaterial(material,rule.model);
     }
     if(grass&&piece.terrain.grassTexture){
       const map=new T.TextureLoader().load(piece.terrain.grassTexture);
@@ -1147,11 +1256,19 @@ export function terrainVegetation(piece,options={}) {
         plants.name=rule.kind;
         plants.visible=false;
         plants.receiveShadow=!isGrass;
+        let rawChunkPositions=null;
+        if(positions){
+          rawChunkPositions=new Float32Array(chunkCount*2);
+          for(let k=0;k<chunkCount;k++){
+            const pair=positions[entry.list[k]];
+            rawChunkPositions[k*2]=pair[0];rawChunkPositions[k*2+1]=pair[1];
+          }
+        }
         plants.userData={
           ruleIndex:index,seed:rule.seed,variation:rule.variation,
           collidable:false,collisionCount:0,fullCount:chunkCount,
           requestedCount:requested,built:false,isGrass,colors,
-          rawPositions:positions,flatPositions:null,
+          rawChunkPositions,flatPositions:null,
           sourceIndices:Int32Array.from(entry.list),
           scatter:rule.scatter,viewDistance:rule.viewDistance??0,
           chunkCenter,chunkRadius,chunkBounds,
@@ -1166,7 +1283,7 @@ export function terrainVegetation(piece,options={}) {
       plants.name=rule.kind;
       let flatPositions=null;
       if(positions){
-        flatPositions=new Float64Array(chunkCount*2);
+        flatPositions=new Float32Array(chunkCount*2);
         for(let k=0;k<chunkCount;k++){
           const pair=positions[indices[k]];
           flatPositions[k*2]=pair[0];flatPositions[k*2+1]=pair[1];
