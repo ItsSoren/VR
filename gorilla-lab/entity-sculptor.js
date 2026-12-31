@@ -717,6 +717,11 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   function resetBodyVisualOffset(){
     mesh.position.set(0,0,0);mesh.quaternion.identity();mesh.scale.set(1,1,1);
     subPreviewGroup.position.set(0,0,0);subPreviewGroup.quaternion.identity();subPreviewGroup.scale.set(1,1,1);
+    if(sculptPreview?.object){
+      sculptPreview.object.position.set(0,0,0);
+      sculptPreview.object.quaternion.identity();
+      sculptPreview.object.scale.set(1,1,1);
+    }
   }
   function syncBodyGizmoProxy(){
     if(!mesh.geometry?.attributes?.position?.count){
@@ -889,6 +894,11 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
       subPreviewGroup.quaternion.copy(dq);
       subPreviewGroup.scale.copy(scaleVec);
       subPreviewGroup.position.copy(mesh.position);
+      if(sculptPreview?.object){
+        sculptPreview.object.quaternion.copy(dq);
+        sculptPreview.object.scale.copy(scaleVec);
+        sculptPreview.object.position.copy(mesh.position);
+      }
       requestRender();
       return;
     }
