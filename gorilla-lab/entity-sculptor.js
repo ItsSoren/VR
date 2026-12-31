@@ -836,7 +836,13 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
         const src=clipAudioCtx.createBufferSource(),gain=clipAudioCtx.createGain();
         src.buffer=buf;
         src.loop=track.mode==='loop';
-        gain.gain.value=track.volume??.85;
+        const jitter=(spread)=>spread>0?(Math.random()*2-1)*spread:0;
+        const rate=T.MathUtils.clamp((track.rate??1)+jitter(track.rateVariation??0),.25,3.2);
+        const detune=T.MathUtils.clamp((track.pitch??0)+jitter(track.pitchVariation??0),-1800,1800);
+        const vol=T.MathUtils.clamp((track.volume??.85)+jitter(track.volumeVariation??0),0,1);
+        src.playbackRate.value=rate;
+        if(src.detune)src.detune.value=detune;
+        gain.gain.value=vol;
         src.connect(gain).connect(clipAudioCtx.destination);
         activeTrackNodes.add(src);
         if(track.mode==='loop'&&trackKey!==null)loopingTracks.set(trackKey,src);
@@ -928,7 +934,30 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
       const bRm=document.createElement('button');bRm.type='button';bRm.textContent='⌫';bRm.title='Retirer cette piste';
       bRm.onclick=()=>{stopAllTrackSounds();setTracks(slot,tracks.filter((_,i)=>i!==idx));};
       btns.append(bPlay,bEdit,bRm);
-      card.append(sel,row,btns);
+      const varDetails=document.createElement('details');
+      const varSum=document.createElement('summary');varSum.textContent='Pitch & variations aléatoires';varSum.style.fontSize='10.5px';varSum.style.color='#9eb5c4';
+      const varGrid=document.createElement('div');varGrid.style.cssText='display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:4px;font-size:10px';
+      const mkNum=(labelText,key,min,max,step,def,scale=1)=>{
+        const wrap=document.createElement('label');wrap.textContent=labelText;
+        const inp=document.createElement('input');inp.type='number';inp.min=String(min);inp.max=String(max);inp.step=String(step);
+        inp.value=String(Number(((track[key]??def)*scale).toFixed(2)));
+        inp.onchange=()=>{
+          const next=tracks.map(t=>({...t}));
+          const raw=inp.valueAsNumber;
+          next[idx][key]=Number.isFinite(raw)?T.MathUtils.clamp(raw/scale,min/scale,max/scale):def;
+          setTracks(slot,next);
+        };
+        wrap.append(inp);return wrap;
+      };
+      varGrid.append(
+        mkNum('Pitch (cents)','pitch',-1200,1200,25,0),
+        mkNum('± Pitch (cents)','pitchVariation',0,600,15,0),
+        mkNum('Vitesse (×)','rate',.4,2.5,.05,1),
+        mkNum('± Vitesse','rateVariation',0,.5,.02,0),
+        mkNum('± Volume (%)','volumeVariation',0,60,5,0,100),
+      );
+      varDetails.append(varSum,varGrid);
+      card.append(sel,row,varDetails,btns);
       host.append(card);
     });
   }

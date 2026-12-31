@@ -63,15 +63,23 @@ export function createLarryAudio(audio){
         const moved=Math.hypot(pose.x-state.x,pose.z-state.z);
         state.x=pose.x;state.z=pose.z;
         if(moved<1)state.travel+=moved;
+        const trackProfile=t=>({
+          ...profile(t.clip,t.volume??.85,24),
+          rate:t.rate??1,
+          rateVariation:t.rateVariation??.04,
+          pitch:t.pitch??0,
+          pitchVariation:t.pitchVariation??55,
+          volumeVariation:t.volumeVariation??.07,
+        });
         if(pose.state!==state.state&&tracks.length){
           for(const t of tracks){
-            audio.playSurface(profile(t.clip,t.volume??.85,24),pose);
+            audio.playSurface(trackProfile(t),pose);
           }
           state.nextLoop=time+2200;
         }else if(tracks.length&&time>=state.nextLoop){
           const loopTracks=tracks.filter(t=>t.mode==='loop');
           if(loopTracks.length){
-            for(const t of loopTracks)audio.playSurface(profile(t.clip,t.volume??.85,24),pose);
+            for(const t of loopTracks)audio.playSurface(trackProfile(t),pose);
             state.nextLoop=time+2200;
           }
         }else if(pose.state===1&&state.state!==1){

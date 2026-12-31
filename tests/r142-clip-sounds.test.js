@@ -72,3 +72,38 @@ test('R143 multi-track soundTracks persist and trigger multiple sounds on the sa
   engine.update([{ id: 2, x: 0, z: 0, state: 1 }], [{ id: 2, look: 'sentinelle', sculpt }], 0);
   assert.deepEqual(played, ['audio-breath-1', 'audio-step-1']);
 });
+
+test('R144 per-track pitch, rate, and random variation fields persist and clamp cleanly', () => {
+  const sculpt = normalizeSculpt({
+    base: 'sphere',
+    vertices: new Array(2562 * 3).fill(0),
+    clips: [[], [], [], []],
+    clipOptions: {
+      0: {
+        soundTracks: [
+          { clip: 'audio-step-1', volume: 0.8, mode: 'animation', delay: 0.1, pitch: -200, pitchVariation: 180, rate: 0.9, rateVariation: 0.15, volumeVariation: 0.2 },
+          { clip: 'audio-roar-1', volume: 1, mode: 'once', pitch: 9999, pitchVariation: 9999, rate: 99, rateVariation: 99, volumeVariation: 99 },
+        ],
+      },
+    },
+  });
+  const [a, b] = sculpt.clipOptions[0].soundTracks;
+  assert.equal(a.pitch, -200);
+  assert.equal(a.pitchVariation, 180);
+  assert.equal(a.rate, 0.9);
+  assert.equal(a.rateVariation, 0.15);
+  assert.equal(a.volumeVariation, 0.2);
+  assert.equal(b.pitch, 1200);
+  assert.equal(b.pitchVariation, 600);
+  assert.equal(b.rate, 2.5);
+  assert.equal(b.rateVariation, 0.5);
+  assert.equal(b.volumeVariation, 0.6);
+
+  const captured = [];
+  const engine = createLarryAudio({ playSurface: profile => captured.push(profile) });
+  engine.update([{ id: 3, x: 0, z: 0, state: 0 }], [{ id: 3, look: 'sentinelle', sculpt }], 0);
+  assert.equal(captured[0].pitch, -200);
+  assert.equal(captured[0].pitchVariation, 180);
+  assert.equal(captured[0].rate, 0.9);
+  assert.equal(captured[0].volumeVariation, 0.2);
+});

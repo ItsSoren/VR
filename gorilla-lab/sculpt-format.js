@@ -195,6 +195,11 @@ export function normalizeSculpt(raw){
           volume:bounded(t.volume,0,1,.85),
           mode,
           delay:bounded(t.delay,0,10,0),
+          ...(Number.isFinite(t.pitch)&&t.pitch!==0?{pitch:bounded(t.pitch,-1200,1200,0)}:{}),
+          ...(Number.isFinite(t.pitchVariation)&&t.pitchVariation>0?{pitchVariation:bounded(t.pitchVariation,0,600,0)}:{}),
+          ...(Number.isFinite(t.rate)&&t.rate!==1?{rate:bounded(t.rate,.4,2.5,1)}:{}),
+          ...(Number.isFinite(t.rateVariation)&&t.rateVariation>0?{rateVariation:bounded(t.rateVariation,0,.5,0)}:{}),
+          ...(Number.isFinite(t.volumeVariation)&&t.volumeVariation>0?{volumeVariation:bounded(t.volumeVariation,0,.6,0)}:{}),
         }];
       });
       if(tracks.length)option.soundTracks=tracks;
