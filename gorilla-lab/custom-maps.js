@@ -596,8 +596,8 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     }
   }
   const flights=[],platforms=[],vegetationRows=[];let elapsed=0;
-  function updateVegetation(cameraPos){
-    for(const entry of vegetationRows)updateVegetationVisibility(entry.group,cameraPos,entry.mesh);
+  function updateVegetation(cameraPos,fogFar=0){
+    for(const entry of vegetationRows)updateVegetationVisibility(entry.group,cameraPos,entry.mesh,fogFar);
   }
   function updateFlights(time,dt,online){
     elapsed+=dt;

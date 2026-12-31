@@ -799,13 +799,8 @@ export function resolveVegetationChunks(rule, count) {
 }
 
 const _cullLocal = new T.Vector3();
-export function updateVegetationVisibility(group, cameraWorldPos, terrainObject) {
+export function updateVegetationVisibility(group, cameraWorldPos, terrainObject, fogFar = 0) {
   if (!group || !cameraWorldPos) return;
-  let hasDistance = false;
-  for (const child of group.children) {
-    if (child.userData.viewDistance > 0) { hasDistance = true; break; }
-  }
-  if (!hasDistance) return;
   const target = terrainObject ?? group.parent;
   if (target) {
     _cullLocal.copy(cameraWorldPos);
@@ -813,19 +808,31 @@ export function updateVegetationVisibility(group, cameraWorldPos, terrainObject)
   } else {
     _cullLocal.copy(cameraWorldPos);
   }
+  const hasFogLimit = Number.isFinite(fogFar) && fogFar > 0;
   for (const child of group.children) {
-    const maxDist = child.userData.viewDistance;
-    if (!maxDist || maxDist <= 0) {
+    const fullCount = child.userData.fullCount ?? child.count;
+    const ruleDist = child.userData.viewDistance ?? 0;
+    const maxDist = ruleDist > 0 ? ruleDist : (hasFogLimit ? fogFar + 1 : 0);
+    if (maxDist <= 0) {
       if (!child.visible) child.visible = true;
+      if (child.count !== fullCount) child.count = fullCount;
       continue;
     }
     const center = child.userData.chunkCenter;
     const radius = child.userData.chunkRadius ?? 0;
-    const limit = maxDist + radius;
     const dx = _cullLocal.x - center.x;
     const dz = _cullLocal.z - center.z;
-    const visible = dx * dx + dz * dz <= limit * limit;
-    if (child.visible !== visible) child.visible = visible;
+    const dist = Math.max(0, Math.hypot(dx, dz) - radius);
+    if (dist > maxDist) {
+      if (child.visible) child.visible = false;
+      continue;
+    }
+    if (!child.visible) child.visible = true;
+    // Uniform density LOD: 100% near -> 45% mid -> 15% far (zero allocation, keeps colliders active).
+    const ratio = dist <= maxDist * 0.40 ? 1 : dist <= maxDist * 0.72 ? 0.45 : 0.15;
+    const minCount = child.userData.collisionCount ?? 0;
+    const nextCount = ratio >= 1 ? fullCount : Math.max(minCount, Math.max(1, Math.round(fullCount * ratio)));
+    if (child.count !== nextCount) child.count = nextCount;
   }
 }
 
@@ -870,6 +877,15 @@ export function terrainVegetation(piece) {
       list.push(i);
     }
     for(const indices of chunkLists.values()){
+      // Deterministic spatial thinning: keep colliders first, shuffle remaining instances
+      // so LOD count reductions thin uniformly across the whole chunk without edge popping.
+      if(indices.length>2){
+        indices.sort((a,b)=>{
+          const ca=a<collisions?0:1,cb=b<collisions?0:1;
+          if(ca!==cb)return ca-cb;
+          return hash(a,97,rule.seed)-hash(b,97,rule.seed);
+        });
+      }
       const chunkCount=indices.length;
       const plants=new T.InstancedMesh(geometry,material,chunkCount);
       plants.name=rule.kind;
@@ -882,7 +898,7 @@ export function terrainVegetation(piece) {
       }
       plants.userData={
         ruleIndex:index,seed:rule.seed,variation:rule.variation,
-        collidable:rule.collidable,collisionCount:chunkCollisions,
+        collidable:rule.collidable,collisionCount:chunkCollisions,fullCount:chunkCount,
         requestedCount:requested,positions:chunkPositions,sourceIndices:indices,
         scatter:rule.scatter,viewDistance:rule.viewDistance??0,
         chunkCenter:new T.Vector3(),chunkRadius:0,

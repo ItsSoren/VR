@@ -971,7 +971,8 @@ function queueRender() {
     const restoreWaterView=editorWaterVision(scene,wet,depth,time/1000);
     const started=performance.now();
     try{
-    for(const mesh of group.children)if(mesh.userData.vegetation)updateVegetationVisibility(mesh.userData.vegetation,camera.position,mesh);
+    const activeFogFar=scene.fog?.far??0;
+    for(const mesh of group.children)if(mesh.userData.vegetation)updateVegetationVisibility(mesh.userData.vegetation,camera.position,mesh,activeFogFar);
     if(!previewBloom.render(scene,camera,$('environment-bloom-preview').checked&&previewArena.sunDisk.visible?previewArena.bloomProfile:null))renderer.render(scene,camera);
     }finally{restoreWaterView();}
     const elapsed=performance.now()-started;
@@ -3092,7 +3093,7 @@ function renderTerrainRules(piece){
       ['Auto (recommandé)','auto'],
       ['1×1 (aucun)','1'],['2×2 (4)','2'],['4×4 (16)','4'],['6×6 (36)','6'],['8×8 (64)','8'],
     ],rule.chunks?String(rule.chunks):'auto',val=>update({chunks:val==='auto'?undefined:Number(val)})));
-    add('Distance max (m · 0=auto)',numeric('viewDistance',0,500,5));
+    add('Distance max (m · 0=brouillard+1)',numeric('viewDistance',0,500,5));
     const collision=document.createElement('input');collision.type='checkbox';collision.checked=rule.collidable;
     collision.onchange=()=>update({collidable:collision.checked});add('Collision · boîte',collision);
     const filters=document.createElement('details');
