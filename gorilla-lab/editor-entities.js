@@ -50,8 +50,9 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
   const place=button('Placer au clic',()=>setPlacement('spawn'));
   const waypoint=button('Tracer la patrouille',()=>setPlacement('route'));
   const cancel=button('Annuler la pose',()=>{clearPlacement();refresh();render();});
+  const hubLinks=make('div');hubLinks.className='piece-actions';
   actions.append(add,drop,place,waypoint,cancel);
-  container.append(make('h3','Créatures de la carte'),desc,list,actions,form,route,message);
+  container.append(make('h3','Créatures de la carte'),desc,list,actions,hubLinks,form,route,message);
   const definitions=()=>getMap()?.entities??[];
   const current=()=>definitions()[selected];
   const routeLimit=d=>d?.look==='larry'?24:maxPatrolPoints;
@@ -98,7 +99,9 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
     const model=readSculpts(localStorage).find(item=>item.id===current()?.sculptId);
     if(model)commit(()=>{current().sculpt=model.sculpt;});
   });
-  sourceLabel.append(source);form.append(sourceLabel,sculptLink,avatarLink,editSculpt,updateSculpt);
+  sourceLabel.append(source);
+  hubLinks.append(sculptLink,avatarLink);
+  form.append(sourceLabel,editSculpt,updateSculpt);
   // Entity audio slots wired directly to Studio audio (map.soundAssets) + built-in clips.
   const audioBox=make('fieldset','');
   audioBox.className='entity-audio-slots';
