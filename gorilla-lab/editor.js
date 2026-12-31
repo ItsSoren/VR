@@ -430,14 +430,15 @@ function buildWorkspaceShell(){
   const textureOptions=make('section');textureOptions.id='texture-options';
   const textureGrid=make('div','fields');
   textureOptions.append(make('h3','','Textures et création'),textureGrid);
+  const surfaceRelief=$('surface-relief');
+  surfaceRelief.open=true;
   for(const node of [
     $('texture-file').closest('label'),
     $('texture-clear'),
     $('texture-paint'),
     $('normal-auto-generate').closest('label'),
-    $('surface-relief'),
+    surfaceRelief,
   ])textureGrid.append(node);
-  $('surface-relief').open=true;
   const uvOptions=make('section');uvOptions.id='uv-options';
   const uvGrid=make('div','fields');
   uvOptions.append(make('h3','','Projection et répétition UV'),uvGrid);
