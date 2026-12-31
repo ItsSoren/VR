@@ -55,8 +55,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     <button data-ui="sphere">Nouvelle sph&egrave;re</button><button data-ui="cube">Nouveau cube</button>
     <button class="strong" data-ui="save">Enregistrer l&rsquo;entit&eacute;</button>
     <button class="strong" type="button" data-ui="apply-map" hidden>Appliquer &agrave; la carte</button>
-    <button type="button" data-ui="place">Placer sur la carte</button>
-    <span class="es-sculpt-view-settings-slot"></span>`);
+    <button type="button" data-ui="place">Placer sur la carte</button>`);
   const brushes=[
     ['snakeHook','K','Allonger','Tire une corne ou un membre effilé dans la direction du trait'],
     ['grab','G','Déplacer','Déplace le volume sous la brosse'],
@@ -87,7 +86,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
         <div data-ui="sculpt">
           <nav class="es-sculpt-subtabs" aria-label="Sous-onglets Sculpture">
             <button type="button" data-ui="subtab-brush" data-subtab="brush" aria-pressed="true">Brosse</button>
-            <button type="button" data-ui="subtab-objects" data-subtab="objects" aria-pressed="false">Objets</button>
+            <button type="button" data-ui="subtab-objects" data-subtab="objects" aria-pressed="false">Objets / Kit</button>
             <button type="button" data-ui="subtab-mesh" data-subtab="mesh" aria-pressed="false">Maillage</button>
             <button type="button" data-ui="subtab-identity" data-subtab="identity" aria-pressed="false">Identité</button>
             <button type="button" data-ui="subtab-textures" data-subtab="textures" aria-pressed="false">Textures</button>
@@ -372,7 +371,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
         </div>
         <output data-ui="status" role="status"></output>
   `);
-  const views=make('div','sculpt-views','<button data-view="front">Avant</button><button data-view="side">Côté</button><button data-view="top">Dessus</button><button data-view="fit">Tout voir</button>');
+  const views=make('div','sculpt-views','<button data-view="front">Avant</button><button data-view="side">Côté</button><button data-view="top">Dessus</button><button data-view="fit">Tout voir</button><span class="es-sculpt-view-settings-slot"></span>');
   const layout=document.querySelector('main.layout'),head=layout.querySelector('.viewport-head');
   const timePanel=make('section','sculpt-time-panel',`
     <div class="sculpt-time-head">
@@ -419,6 +418,8 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   const grid=new T.GridHelper(6,24,'#c6d9e9','#748b9e');
   grid.material.toneMapped=false;
   scene.add(sky,light,fill,grid);
+  const material=new T.MeshStandardMaterial({color:'#62566b',roughness:.84,side:T.DoubleSide});
+  let anchorPicking=false,stretchTool=false,stretchDrag,sculptPreview,sculptPreviewDirty=false;
   function applyWorkLight(){
     const enabled=$('work-light').checked;
     scene.background.set(enabled?'#344350':'#182029');
@@ -449,7 +450,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     const btn=$('subtab-'+key);
     if(btn)btn.onclick=()=>setSculptSubtab(key);
   }
-  const viewSettingsSlot=toolbar.querySelector('.es-sculpt-view-settings-slot');
+  const viewSettingsSlot=views.querySelector('.es-sculpt-view-settings-slot');
   const viewSettings=createViewSettingsPopover({
     id:'sculpt-view-settings',
     title:'Paramètres de vue',
@@ -484,7 +485,6 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   const targetMarker=new T.Mesh(new T.SphereGeometry(.065,12,8),
     new T.MeshBasicMaterial({color:'#f9bb6c',wireframe:true,depthTest:false}));
   targetMarker.renderOrder=3;targetMarker.visible=false;scene.add(targetMarker);
-  const material=new T.MeshStandardMaterial({color:'#62566b',roughness:.84,side:T.DoubleSide});
   const hitboxVolume=new T.Mesh(new T.CylinderGeometry(1,1,1,20,1,true),
     new T.MeshBasicMaterial({color:'#ff9353',wireframe:true,transparent:true,opacity:.48,depthWrite:false}));
   hitboxVolume.visible=false;scene.add(hitboxVolume);
@@ -495,7 +495,6 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   const anchorMarker=new T.Mesh(new T.SphereGeometry(.022,12,8),
     new T.MeshBasicMaterial({color:'#fac46b',depthTest:false}));
   anchorMarker.visible=false;anchorMarker.renderOrder=4;scene.add(anchorMarker);
-  let anchorPicking=false,stretchTool=false,stretchDrag,sculptPreview,sculptPreviewDirty=false;
   const roundBrush=new T.RingGeometry(.978,1,44);
   const diamondBrush=new T.RingGeometry(.978,1,4);
   const squareBrush=new T.RingGeometry(.978,1,4).rotateZ(Math.PI/4).scale(Math.SQRT2,Math.SQRT2,1);

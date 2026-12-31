@@ -119,7 +119,7 @@ const toolHelp = {
   model: 'Choisis un modèle dans la bibliothèque, puis clique dans la vue 3D ou sur le plan pour le poser.',
 };
 const spawnSelection=-2;
-let map, selected = -1, tool = 'move', gesture = null, ghost = null, audioEditor, trafficEditor, entityEditor, generatorEditor;
+let map, selected = -1, tool = 'move', gesture = null, ghost = null, audioEditor, trafficEditor, entityEditor, generatorEditor, gizmoReady = false;
 let pieceMeshStats=[],sceneMeshStats=null;
 const editorEvents=[];
 function editorTrace(event,details={},level='info'){
@@ -794,6 +794,7 @@ const heading=new T.Mesh(new T.PlaneGeometry(.12,.2).rotateX(-Math.PI/2),spawnMa
 heading.position.set(0,0,-.39);
 spawn.add(heading);
 scene.add(spawn);
+gizmoReady = true;
 const ghostBox = new T.Mesh(sharedBox, new T.MeshBasicMaterial({
   color: '#8ee7fc', opacity: .44, transparent: true, depthWrite: false,
 }));
@@ -1273,6 +1274,7 @@ function updateSceneSelection() {
 
 // Terrain rotates in quarter turns around Y to preserve its heightfield.
 function attachGizmo() {
+  if(!gizmoReady||!map)return;
   const sidebarTab=$('scene-sidebar')?.dataset?.tab;
   const entityRoot=selected<0&&sidebarTab==='entities'?entityEditor?.getSelectedRoot?.():null;
   const mesh=selected===spawnSelection&&tool==='translate'?spawn:(selected>=0?group.children[selected]:entityRoot);

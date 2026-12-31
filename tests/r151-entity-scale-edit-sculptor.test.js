@@ -262,3 +262,25 @@ test('createStrokeSampler enforces lazy-mouse deadzone and world-space spacing',
   assert.ok(Math.abs(emitted[0].x - 0.05) < 1e-6);
   assert.ok(Math.abs(emitted[1].x - 0.10) < 1e-6);
 });
+
+test('R153.1 startup guards: editor attachGizmo safe before init, sculptor material/sculptPreviewDirty declared before viewSettings, popover in viewport header', () => {
+  const editorSrc = fs.readFileSync(path.resolve('gorilla-lab/editor.js'), 'utf8');
+  assert.match(editorSrc, /function attachGizmo\(\)\s*\{\s*if\(!gizmoReady\|\|!map\)return;/);
+  const readySetIdx = editorSrc.indexOf('gizmoReady = true;');
+  const spawnAddIdx = editorSrc.indexOf('scene.add(spawn);');
+  assert.ok(spawnAddIdx > 0 && readySetIdx > spawnAddIdx, 'gizmoReady must be enabled only after spawn/gizmo/group exist');
+
+  const sculptorSrc = fs.readFileSync(path.resolve('gorilla-lab/entity-sculptor.js'), 'utf8');
+  const matDeclIdx = sculptorSrc.indexOf('const material=new T.MeshStandardMaterial(');
+  const dirtyDeclIdx = sculptorSrc.indexOf('sculptPreviewDirty=false;');
+  const vsInitIdx = sculptorSrc.indexOf('const viewSettings=createViewSettingsPopover(');
+  const vsApplyIdx = sculptorSrc.indexOf('material.wireframe=Boolean(initialVs.wireframe);');
+  assert.ok(matDeclIdx > 0 && vsInitIdx > matDeclIdx, 'material must be declared before createViewSettingsPopover');
+  assert.ok(dirtyDeclIdx > 0 && vsInitIdx > dirtyDeclIdx, 'sculptPreviewDirty must be declared before createViewSettingsPopover');
+  assert.ok(vsApplyIdx > matDeclIdx, 'material must be declared before initialVs wireframe assignment');
+
+  assert.match(sculptorSrc, /views\.querySelector\('\.es-sculpt-view-settings-slot'\)/);
+  assert.doesNotMatch(sculptorSrc, /toolbar\.querySelector\('\.es-sculpt-view-settings-slot'\)/);
+  assert.match(sculptorSrc, /<button data-view="fit">Tout voir<\/button><span class="es-sculpt-view-settings-slot"><\/span>/);
+  assert.match(sculptorSrc, /data-subtab="objects"[^>]*>Objets \/ Kit<\/button>/);
+});
