@@ -20,7 +20,7 @@ import {avatarPartsToSculpt,equippedSculptAvatarKey,vrAvatarBudgetReport} from '
 import {readModelPack} from './model-pack.js';
 import {readLocalMap,writeLocalMap} from './map-storage.js';
 import {entityEditKey,safeUuid} from './editor-entities.js';
-import {createViewSettingsPopover} from './editor-shell.js';
+import {createViewSettingsPopover,createTransformToolGroup} from './editor-shell.js';
 import {
   sculptNeighbors,
   refineSculpt,
@@ -77,9 +77,56 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     ['refine','B','Densifier','Subdivise les grandes arêtes sous la brosse'],
     ['simplify','N','Simplifier','Réduit les triangles par décimation QEM sous la brosse'],
   ];
-  const rail=make('nav','tool-rail es-rail sculpt-rail es-sculpt-rail-compact',brushes.map(([key,letter,label,title])=>
-    `<button class="rail-btn" data-brush="${key}" title="${title} (${letter})"><span>${letter}</span><span>${label}</span></button>`).join(''));
-  rail.setAttribute('aria-label','Brosses de sculpture');
+  const brushBtn=key=>{
+    const [,letter,label,title]=brushes.find(([name])=>name===key);
+    return `<button type="button" class="rail-btn" data-brush="${key}" title="${title} (${letter})"><span>${letter}</span><span>${label}</span></button>`;
+  };
+  const railQuickShapes=[
+    ['sphere','Sphère','Sphère',{}],
+    ['box','Cube','Bloc',{}],
+    ['capsule','Capsule','Capsule / Tentacule',{scale:[.14,.42,.14]}],
+    ['cone','Cône','Cône / Corne',{scale:[.14,.36,.14]}],
+    ['torus','Tore','Tore / Paupière',{scale:[.36,.22,.22]}],
+    ['ring','Anneau','Anneau / Iris',{scale:[.28,.28,.12]}],
+  ];
+  const rail=make('nav','tool-rail es-rail sculpt-rail es-sculpt-rail-compact',`
+    <div class="rail-split es-rail-divider"></div>
+    <span class="es-rail-cat">FORMER</span>
+    ${['snakeHook','grab','draw','carve','clay','clayStrips','inflate'].map(brushBtn).join('')}
+    <span class="es-rail-cat">FINIR</span>
+    ${['flatten','crease','smooth','pinch'].map(brushBtn).join('')}
+    <span class="es-rail-cat">MAILLAGE</span>
+    ${['refine','simplify'].map(brushBtn).join('')}
+    <div class="rail-split es-rail-divider"></div>
+    <span class="es-rail-cat">FORMES</span>
+    ${railQuickShapes.map(([shape,label])=>`<button type="button" class="rail-btn" data-rail-add="${shape}" title="Ajouter un sous-objet : ${label}"><span>＋</span><span>${label}</span></button>`).join('')}
+  `);
+  const sculptTransformGroup=createTransformToolGroup({
+    active:'select',
+    onSelect(id){
+      if(id==='select'){
+        setSubGizmoMode('off');
+        sculptTransformGroup.setActive('select');
+        status('Mode brosse / sélection — clique une forme ou sculpte le corps.');
+        return;
+      }
+      const list=data?.subparts??[];
+      if(!list.length){
+        sculptTransformGroup.setActive('select');
+        status('Ajoute une forme dans FORMES (colonne gauche) pour utiliser ce gizmo.');
+        return;
+      }
+      if(activeSubIndex<0||activeSubIndex>=list.length){
+        activeSubIndex=0;
+        syncSubUI();
+      }
+      setSubGizmoMode(id);
+      sculptTransformGroup.setActive(id);
+      status('Gizmo '+id+' actif sur « '+(list[activeSubIndex]?.name??'forme')+' » — clique une brosse pour sculpter.');
+    },
+  });
+  rail.prepend(sculptTransformGroup.element);
+  rail.setAttribute('aria-label','Outils et brosses de sculpture');
   const inspector=make('aside','side sculpt-inspector',`
         <h2>Entit&eacute;s &amp; Avatars</h2>
         <div class="sculpt-tabs" aria-label="Mode de travail">
@@ -696,6 +743,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   function setSubGizmoMode(mode){
     subGizmoMode=mode;
     syncSubGizmoButtons();
+    sculptTransformGroup.setActive(mode==='off'?'select':mode);
     attachActiveSubGizmo();
     requestRender();
   }
@@ -884,7 +932,14 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   };
   selectBrush(activeBrush);
   $('spacing').oninput=()=>{$('spacing-value').textContent=$('spacing').value+' px';};
-  for(const button of rail.querySelectorAll('[data-brush]'))button.onclick=()=>selectBrush(button.dataset.brush);
+  for(const button of rail.querySelectorAll('[data-brush]'))button.onclick=()=>{
+    if(subGizmoMode!=='off')setSubGizmoMode('off');
+    selectBrush(button.dataset.brush);
+  };
+  for(const button of rail.querySelectorAll('[data-rail-add]'))button.onclick=()=>{
+    const spec=railQuickShapes.find(([shape])=>shape===button.dataset.railAdd);
+    if(spec)addSubpart(spec[0],{name:spec[2],...spec[3]});
+  };
   views.onclick=event=>{
     const view=event.target.dataset.view;if(!view)return;
     mesh.geometry.computeBoundingSphere();

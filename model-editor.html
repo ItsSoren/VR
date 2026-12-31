@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#191d23">
-<title>GORILLA / FOUNDRY · Atelier de modèles R155</title>
+<title>GORILLA / FOUNDRY · Atelier de modèles R156</title>
 <style>
 :root{color-scheme:dark;--ink:#e4e8eb;--soft:#a4adb5;--muted:#798790;--line:#39424a;
 --panel:#232a30;--panel-2:#1d252c;--bg:#151b20;--accent:#edac67;--blue:#77c7cc;
@@ -602,9 +602,125 @@ body.es-model-editor[data-workspace="sculpt"][data-sculpt-panel="sculpt"] .layou
   grid-template-columns: var(--es-rail-w) minmax(0, 1fr) var(--es-side-w);
 }
 
-body.es-model-editor .tool-rail.sculpt-rail {
-  width: 100%;
+body.es-model-editor .tool-rail.sculpt-rail,
+.tool-rail.sculpt-rail,
+.sculpt-rail {
+  width: var(--es-rail-w);
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  align-items: start;
+  gap: 3px;
   padding: 5px 4px;
+}
+
+.sculpt-rail .es-transform-grid,
+.sculpt-rail .es-transform-group {
+  grid-column: 1 / -1;
+}
+
+.es-rail-cat {
+  grid-column: 1 / -1;
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--es-muted);
+  padding: 8px 2px 2px;
+  line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+}
+
+.tool-rail.sculpt-rail .rail-btn:not(.es-transform-btn),
+.sculpt-rail .rail-btn:not(.es-transform-btn),
+.sculpt-rail .es-rail-btn {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  height: 40px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 3px 2px;
+  border-radius: var(--es-radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: #c6d0d7;
+  text-align: center;
+  line-height: 1.05;
+  overflow: hidden;
+  position: relative;
+  cursor: pointer;
+}
+
+.tool-rail.sculpt-rail .rail-btn:not(.es-transform-btn):hover,
+.sculpt-rail .rail-btn:not(.es-transform-btn):hover,
+.sculpt-rail .es-rail-btn:hover {
+  background: #2e3944;
+  border-color: #4d5d6b;
+  color: #f3f7fa;
+}
+
+.tool-rail.sculpt-rail .rail-btn:not(.es-transform-btn)[aria-pressed="true"],
+.sculpt-rail .rail-btn:not(.es-transform-btn)[aria-pressed="true"],
+.sculpt-rail .es-rail-btn[aria-pressed="true"] {
+  background: var(--es-active-bg);
+  border-color: var(--es-active-border);
+  color: #ffffff;
+  box-shadow: inset 0 -2px 0 var(--es-accent);
+}
+
+.tool-rail.sculpt-rail .rail-btn:not(.es-transform-btn) span:first-child,
+.sculpt-rail .rail-btn:not(.es-transform-btn) .glyph,
+.sculpt-rail .es-rail-btn .es-tool-glyph {
+  font-size: 14px;
+  line-height: 1;
+  color: inherit;
+}
+
+.tool-rail.sculpt-rail .rail-btn:not(.es-transform-btn) span:last-child,
+.sculpt-rail .rail-btn:not(.es-transform-btn) .es-tool-label,
+.sculpt-rail .es-rail-btn .es-tool-label {
+  font-size: 8.5px;
+  font-weight: 600;
+  color: inherit;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.1;
+}
+
+.sculpt-rail .rail-btn .es-tool-key,
+.sculpt-rail .es-rail-btn .es-tool-key {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  font: 700 7.5px/1 system-ui, sans-serif;
+  padding: 0;
+  border: 0;
+  opacity: 0.58;
+  pointer-events: none;
+}
+
+.sculpt-rail .es-rail-divider,
+.sculpt-rail .rail-split {
+  grid-column: 1 / -1;
+  width: 82%;
+  height: 1px;
+  flex: 0 0 1px;
+  margin: 4px auto;
+  background: #44535b;
+  opacity: 0.85;
 }
 
 /* Shared Viewport Header Strip */
@@ -923,8 +1039,10 @@ body.es-model-editor .tool-rail.sculpt-rail {
 
 .es-sculpt-rail-compact {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 3px;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .es-vs-row.es-vs-range {
@@ -1661,7 +1779,7 @@ body.es-map-editor:has(.es-suite-header) aside.panel {
       <div class="es-suite-brand">
         <span class="es-suite-brand-glyph" aria-hidden="true">G</span>
         <strong>Gorilla Lab</strong>
-        <span class="es-suite-version">R155</span>
+        <span class="es-suite-version">R156</span>
       </div>
       <span id="foundry-file-menu-slot"></span>
       <div class="es-props-popover" id="foundry-props-wrap">
@@ -2178,6 +2296,6 @@ body.es-map-editor:has(.es-suite-header) aside.panel {
   <button data-action="mirror">⥊ Miroir X</button><button data-action="ground">⤓ Poser sur la grille</button>
   <button data-action="focus">⊡ Cadrer</button><button data-action="delete">✕ Supprimer</button>
 </div>
-<script defer src="./gorilla-model-editor-r39.js?v=R155"></script>
+<script defer src="./gorilla-model-editor-r39.js?v=R156"></script>
 </body>
 </html>
