@@ -851,6 +851,12 @@
               <label>Projection du relief<select id="terrain-projection"><option value="flat">Vue de dessus</option><option value="triplanar">Sur les pentes et parois</option><option value="regolith">Régolithe à deux échelles</option></select></label>
               <label>Texture de terrain (motifs/m²)<input id="terrain-textureDensity" type="number" min=".0001" max="10000" step="any"></label>
               <label>Densité après échelle UV <output id="terrain-texture-effective">–</output></label>
+              <div id="terrain-regolith-fields" class="wide fields" hidden>
+                <label>Échelle 2e couche<input id="regolith-scale2" type="number" min=".05" max="2" step=".02" value=".39"></label>
+                <label>Mélange (0–1)<input id="regolith-blend" type="number" min="0" max="1" step=".05" value=".26"></label>
+                <label>Contraste zones<input id="regolith-contrast" type="number" min="0" max="1" step=".05" value=".43"></label>
+                <label>Fréquence zones<input id="regolith-veinScale" type="number" min=".01" max=".5" step=".01" value=".073"></label>
+              </div>
             </div>
             <label id="texture-scale-label">Échelle de la texture<input id="p-uvScale" type="number" min=".05" max="100" step=".05" title="1 = densité standard ; 2 = motifs deux fois plus grands"></label>
             <label>Rotation de texture (°)<input id="p-uvRotation" type="number" min="-360" max="360" step="5"></label>
