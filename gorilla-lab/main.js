@@ -123,8 +123,8 @@ const steps=createStepSound(),mapAudio=createMapAudio(()=>steps.context),larryAu
 const waterFx=createWaterContactFx(scene,()=>steps.context);
 const waterHandPoints=new WeakMap();
 const heldItems=createHeldItems(scene,()=>steps.context,showGameHint,renderer);
-const desktopLamp=new T.Group(),desktopLampAim=new T.Vector3(),lampAxis=new T.Vector3(0,1,0);
-let desktopLampOn=false;
+const desktopLamp=new T.Group(),desktopLampAim=new T.Vector3(),desktopLampTargetPos=new T.Vector3(),desktopLampTargetQuat=new T.Quaternion(),lampAxis=new T.Vector3(0,1,0);
+let desktopLampOn=false,desktopLampWasVisible=false;
 desktopLamp.visible=false;scene.add(desktopLamp);
 const phoneUI=createPhoneUI(scene,renderer,showGameHint,hand=>pulseHand(hand,.19,24),sendPhonePhoto,togglePhonePower,()=>avatarHead);
 const micOption=document.querySelector('#radio-monitor');
@@ -3147,11 +3147,20 @@ function runGameFrame(time,frame){
   desktopLamp.visible=desktopLampOn&&!inVR&&!spectating;
   if(desktopLamp.visible){
     camera.getWorldDirection(desktopLampAim);
-    desktopLamp.position.copy(worldHead).addScaledVector(desktopLampAim,.12);
-    desktopLamp.position.y-=.13;
-    desktopLamp.quaternion.setFromUnitVectors(lampAxis,desktopLampAim);
+    desktopLampTargetPos.copy(worldHead).addScaledVector(desktopLampAim,.12);
+    desktopLampTargetPos.y-=.13;
+    desktopLampTargetQuat.setFromUnitVectors(lampAxis,desktopLampAim);
+    if(!desktopLampWasVisible){
+      desktopLamp.position.copy(desktopLampTargetPos);
+      desktopLamp.quaternion.copy(desktopLampTargetQuat);
+    }else{
+      const smoothDt=Math.min(.05,Math.max(0,actual||1/60));
+      desktopLamp.position.lerp(desktopLampTargetPos,1-Math.exp(-18*smoothDt));
+      desktopLamp.quaternion.slerp(desktopLampTargetQuat,1-Math.exp(-10*smoothDt));
+    }
     heldItems.considerLight(desktopLamp,true,worldHead);
   }
+  desktopLampWasVisible=desktopLamp.visible;
   beamObjectBoxes.length=0;
   if(settings.objects){
     if(remoteWorld)spectator.forEachReplica(mesh=>{

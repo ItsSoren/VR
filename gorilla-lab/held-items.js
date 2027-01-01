@@ -35,13 +35,47 @@ export function phoneKeyAt(point){
 
 const lensGeometry=new T.CircleGeometry(.043,24).rotateX(-Math.PI/2);
 const lensMaterial=new T.MeshBasicMaterial({color:0xfff2c9,toneMapped:false});
-const beamGeometry=new T.CylinderGeometry(.86,.042,3.2,24,1,true).translate(0,1.6,0);
+const beamGeometry=new T.CylinderGeometry(1.72,.042,3.2,24,1,true).translate(0,1.6,0);
 const beamMaterial=new T.ShaderMaterial({
-  uniforms:{tint:{value:new T.Color(0xffdda3)}},
+  uniforms:{tint:{value:new T.Color(0xffe1aa)}},
   transparent:true,depthWrite:false,blending:T.AdditiveBlending,side:T.DoubleSide,
   vertexShader:'varying float along; varying vec3 viewDirection; varying vec3 surfaceNormal; void main(){along=position.y/3.2;vec4 mv=modelViewMatrix*vec4(position,1.0);viewDirection=-mv.xyz;surfaceNormal=normalMatrix*normal;gl_Position=projectionMatrix*mv;}',
-  fragmentShader:'uniform vec3 tint; varying float along; varying vec3 viewDirection; varying vec3 surfaceNormal; void main(){float edge=abs(dot(normalize(surfaceNormal),normalize(viewDirection)));float alpha=smoothstep(0.0,0.035,along)*pow(max(0.0,1.0-along),2.4)*pow(edge,1.8)*0.028;gl_FragColor=vec4(tint,alpha);}'
+  fragmentShader:'uniform vec3 tint; varying float along; varying vec3 viewDirection; varying vec3 surfaceNormal; void main(){float edge=abs(dot(normalize(surfaceNormal),normalize(viewDirection)));float alpha=smoothstep(0.0,0.04,along)*pow(max(0.0,1.0-along),2.2)*pow(edge,1.7)*0.038;gl_FragColor=vec4(tint,alpha);}'
 });
+// Real flashlight projector cookie (hotspot core + subtle reflector ring + soft outer spill)
+// baked once into a 128x128 CanvasTexture — zero extra draw calls on PC and Quest 3.
+function createFlashlightMap(){
+  if(typeof document==='undefined')return null;
+  const size=128,canvas=document.createElement('canvas');
+  canvas.width=canvas.height=size;
+  const ctx=canvas.getContext?.('2d');
+  if(!ctx)return null;
+  const c=size/2,g=ctx.createRadialGradient(c,c,0,c,c,c);
+  g.addColorStop(0.00,'#ffffff');
+  g.addColorStop(0.18,'#fff6e2');
+  g.addColorStop(0.30,'#e8d9be');
+  g.addColorStop(0.42,'#a89d8b');
+  g.addColorStop(0.56,'#c2b6a1'); // faint reflector ring
+  g.addColorStop(0.68,'#6a6359');
+  g.addColorStop(0.86,'#1f1c18');
+  g.addColorStop(1.00,'#000000');
+  ctx.fillStyle=g;
+  ctx.fillRect(0,0,size,size);
+  // Subtle organic lens variation so the beam feels like real glass & reflector optics.
+  for(let i=0;i<18;i++){
+    const a=i*0.349+((i*7)%5)*0.06,r=c*(0.38+((i*13)%9)*0.045);
+    const sg=ctx.createRadialGradient(c+Math.cos(a)*r,c+Math.sin(a)*r,0,c+Math.cos(a)*r,c+Math.sin(a)*r,c*0.18);
+    sg.addColorStop(0,'rgba(0,0,0,0.08)');
+    sg.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.fillStyle=sg;
+    ctx.beginPath();ctx.arc(c+Math.cos(a)*r,c+Math.sin(a)*r,c*0.18,0,Math.PI*2);ctx.fill();
+  }
+  const tex=new T.CanvasTexture(canvas);
+  tex.colorSpace=T.SRGBColorSpace;
+  tex.needsUpdate=true;
+  return tex;
+}
+const flashlightMap=createFlashlightMap();
 
 const beamProbe=boxCollider(new T.Vector3(.004,.004,.004));
 export function createHeldItems(scene,getContext,notify,renderer=null){
@@ -50,11 +84,12 @@ export function createHeldItems(scene,getContext,notify,renderer=null){
   const beamRotation=new T.Quaternion(),blockers=[];
   let shadowClock=0;
   function addLight(){
-    const light=new T.SpotLight(0xffe5b5,0,15,.32,.50,1.65);
+    const light=new T.SpotLight(0xffe5b5,0,22,.62,.58,1.45);
+    if(flashlightMap)light.map=flashlightMap;
     light.castShadow=true;
     light.shadow.mapSize.set(192,192);
     light.shadow.camera.near=.045;
-    light.shadow.camera.far=15;
+    light.shadow.camera.far=22;
     light.shadow.normalBias=.006;
     light.shadow.bias=-.00015;
     light.shadow.autoUpdate=false;
@@ -188,7 +223,7 @@ export function createHeldItems(scene,getContext,notify,renderer=null){
           light.shadow.needsUpdate=true;
           if(renderer)renderer.shadowMap.needsUpdate=true;
         }
-        light.intensity=25;
+        light.intensity=38;
         const model=lampModels.get(lamp);
         model.beam.visible=true;
         if(shadowClock<model.refreshAt)continue;
