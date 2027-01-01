@@ -1170,20 +1170,20 @@ export function updateVegetationVisibility(group, cameraWorldPos, terrainObject,
         continue;
       }
       // Explicit per-rule LOD checkbox (`data.lod`), falling back to grass-only auto LOD when unset.
-      // Stepped distance density tiers matching player expectation:
-      // 0..25% range (5m) -> 100%, 25..50% (10m) -> 75%, 50..75% (15m) -> 50%, 75..100% (20m) -> 25%, >range -> 0%.
+      // Continuous per-blade ramp (no chunk/packet popping) using shuffled chunk instance order:
+      // 0..5m (0..0.25): 100%, 10m (0.50): 75%, 15m (0.75): 50%, 20m (1.00): 25%, >=25m (1.25): 0%.
       const applyLod = enableLod && (typeof data.lod === 'boolean' ? data.lod : isGrass);
       if (applyLod) {
         const lodRange = Number.isFinite(data.lodRange) && data.lodRange > 0 ? data.lodRange : 20;
         const lodDist = edgeDist <= 0 ? 0 : Math.hypot(_cullLocal.x - center.x, _cullLocal.z - center.z);
-        if (lodDist > lodRange) {
+        const frac = lodDist / lodRange;
+        if (frac >= 1.25) {
           if (child.visible) child.visible = false;
           continue;
         }
-        const frac = lodDist / lodRange;
-        if (frac > 0.75) ratio *= 0.25;
-        else if (frac > 0.50) ratio *= 0.50;
-        else if (frac > 0.25) ratio *= 0.75;
+        if (frac > 0.25) {
+          ratio *= Math.max(0, Math.min(1, 1.25 - frac));
+        }
       }
     }
     if (data.built === false) {
