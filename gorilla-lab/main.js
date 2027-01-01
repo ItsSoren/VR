@@ -975,7 +975,10 @@ function resetHorrorAtmosphere(){
   const [atmoAmbient,atmoSun,,atmoDisk]=arena.lighting;
   if(horrorBaseBg!==null)scene.background=horrorBaseBg;
   if(horrorBaseEnvIntensity!==null)scene.environmentIntensity=horrorBaseEnvIntensity;
-  if(horrorBaseDiskVisible!==null&&atmoDisk)atmoDisk.visible=horrorBaseDiskVisible;
+  if(horrorBaseDiskVisible!==null&&atmoDisk){
+    atmoDisk.visible=horrorBaseDiskVisible;
+    if(atmoDisk.material)atmoDisk.material.opacity=1;
+  }
   if(horrorEnvRef){
     if(atmoAmbient)atmoAmbient.intensity=horrorEnvRef.ambientPower;
     if(atmoSun)atmoSun.intensity=horrorEnvRef.sunPower;
@@ -3163,16 +3166,15 @@ function runGameFrame(time,frame){
   desktopLamp.visible=desktopLampOn&&!inVR&&!spectating;
   if(desktopLamp.visible){
     camera.getWorldDirection(desktopLampAim);
-    desktopLampTargetPos.copy(worldHead).addScaledVector(desktopLampAim,.12);
-    desktopLampTargetPos.y-=.13;
+    // Keep position locked to the player head so jumping/sprinting never leaves the lamp behind.
+    desktopLamp.position.copy(worldHead).addScaledVector(desktopLampAim,.12);
+    desktopLamp.position.y-=.13;
     desktopLampTargetQuat.setFromUnitVectors(lampAxis,desktopLampAim);
     if(!desktopLampWasVisible){
-      desktopLamp.position.copy(desktopLampTargetPos);
       desktopLamp.quaternion.copy(desktopLampTargetQuat);
     }else{
       const smoothDt=Math.min(.05,Math.max(0,actual||1/60));
-      desktopLamp.position.lerp(desktopLampTargetPos,1-Math.exp(-18*smoothDt));
-      desktopLamp.quaternion.slerp(desktopLampTargetQuat,1-Math.exp(-10*smoothDt));
+      desktopLamp.quaternion.slerp(desktopLampTargetQuat,1-Math.exp(-12*smoothDt));
     }
     heldItems.considerLight(desktopLamp,true,worldHead);
   }
@@ -3239,11 +3241,18 @@ function runGameFrame(time,frame){
     if(weight>0.01){
       scene.background=horrorBgColor.set(scene.fog?h.fogColor:h.skyColor);
       scene.environmentIntensity=(horrorBaseEnvIntensity??scene.environmentIntensity)*Math.max(0.08,1-weight*0.88);
-      if(atmoDisk)atmoDisk.visible=h.sunPower>=0.35&&Boolean(horrorBaseDiskVisible);
+      if(atmoDisk){
+        const sunFade=Math.max(0,Math.min(1,h.sunPower/Math.max(0.01,horrorEnv.sunPower||1)));
+        if(atmoDisk.material)atmoDisk.material.opacity=sunFade;
+        atmoDisk.visible=sunFade>0.005&&Boolean(horrorBaseDiskVisible);
+      }
     }else{
       if(horrorBaseBg!==null)scene.background=horrorBaseBg;
       if(horrorBaseEnvIntensity!==null)scene.environmentIntensity=horrorBaseEnvIntensity;
-      if(atmoDisk&&horrorBaseDiskVisible!==null)atmoDisk.visible=horrorBaseDiskVisible;
+      if(atmoDisk&&horrorBaseDiskVisible!==null){
+        atmoDisk.visible=horrorBaseDiskVisible;
+        if(atmoDisk.material)atmoDisk.material.opacity=1;
+      }
     }
     const vOpacity=!inVR&&h.chaseWeight>0.01?Math.min(0.85,Math.max(0,h.vignette)):0;
     horrorVignette.style.display=vOpacity>0.01?'block':'none';
