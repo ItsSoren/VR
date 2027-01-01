@@ -77,6 +77,8 @@ export function normalizeTerrainRule(rule={}){
     ...(Number.isInteger(rule.chunks)&&rule.chunks>=1?{chunks:Math.min(12,rule.chunks)}:{}),
     ...(Number.isFinite(rule.viewDistance)&&rule.viewDistance>0?{viewDistance:bounded(rule.viewDistance,1,500,0)}:{}),
     ...(typeof rule.lod==='boolean'?{lod:rule.lod}:{}),
+    ...(Number.isFinite(rule.lodRange)&&rule.lodRange>0?{lodRange:bounded(rule.lodRange,4,200,20)}:{}),
+    ...(typeof rule.optional==='boolean'?{optional:rule.optional}:{}),
     ...(rule.scatter?{scatter:normalizeTerrainScatter(rule.scatter)}:{}),
   };
 }
@@ -1099,7 +1101,7 @@ export function resolveVegetationChunks(rule, count, terrainSize = 0) {
 }
 
 const _cullLocal = new T.Vector3();
-export function updateVegetationVisibility(group, cameraWorldPos, terrainObject, fogFar = 0, stats = null, lodScale = 1, inVR = false, maxChunkBuilds = Infinity) {
+export function updateVegetationVisibility(group, cameraWorldPos, terrainObject, fogFar = 0, stats = null, lodScale = 1, inVR = false, maxChunkBuilds = Infinity, showOptional = true, enableLod = true) {
   if (!group || !cameraWorldPos) return;
   const target = terrainObject ?? group.parent;
   if (target) {
@@ -1122,6 +1124,11 @@ export function updateVegetationVisibility(group, cameraWorldPos, terrainObject,
     }
     const ruleDist = data.viewDistance ?? 0;
     const isGrass = data.isGrass ?? (child.name === 'grass');
+    const isOptional = typeof data.optional === 'boolean' ? data.optional : isGrass;
+    if (isOptional && !showOptional) {
+      if (child.visible) child.visible = false;
+      continue;
+    }
     let maxDist = ruleDist > 0 ? ruleDist : fogCap;
     // In VR, tiny grass blades past 28m vanish into sub-pixel shimmer while wasting Adreno fillrate;
     // the 3-layer regolith ground texture carries distant grass cleanly.
@@ -1163,14 +1170,20 @@ export function updateVegetationVisibility(group, cameraWorldPos, terrainObject,
         continue;
       }
       // Explicit per-rule LOD checkbox (`data.lod`), falling back to grass-only auto LOD when unset.
-      // Non-grass (trees/rocks) stay 100% inside fog by default so they never pop in beside the player.
-      const applyLod = typeof data.lod === 'boolean' ? data.lod : isGrass;
+      // Stepped distance density tiers matching player expectation:
+      // 0..25% range (5m) -> 100%, 25..50% (10m) -> 75%, 50..75% (15m) -> 50%, 75..100% (20m) -> 25%, >range -> 0%.
+      const applyLod = enableLod && (typeof data.lod === 'boolean' ? data.lod : isGrass);
       if (applyLod) {
+        const lodRange = Number.isFinite(data.lodRange) && data.lodRange > 0 ? data.lodRange : 20;
         const lodDist = edgeDist <= 0 ? 0 : Math.hypot(_cullLocal.x - center.x, _cullLocal.z - center.z);
-        if (lodDist > maxDist * 0.28) {
-          const t = Math.min(1, (lodDist - maxDist * 0.28) / Math.max(0.001, maxDist * 0.72));
-          ratio *= 0.08 + 0.92 * (1 - t) * (1 - t);
+        if (lodDist > lodRange) {
+          if (child.visible) child.visible = false;
+          continue;
         }
+        const frac = lodDist / lodRange;
+        if (frac > 0.75) ratio *= 0.25;
+        else if (frac > 0.50) ratio *= 0.50;
+        else if (frac > 0.25) ratio *= 0.75;
       }
     }
     if (data.built === false) {
@@ -1274,7 +1287,7 @@ export function terrainVegetation(piece,options={}) {
           requestedCount:requested,built:false,isGrass,colors,
           rawChunkPositions,flatPositions:null,
           sourceIndices:Int32Array.from(entry.list),
-          scatter:rule.scatter,viewDistance:rule.viewDistance??0,lod:rule.lod,
+          scatter:rule.scatter,viewDistance:rule.viewDistance??0,lod:rule.lod,lodRange:rule.lodRange??20,optional:rule.optional,
           chunkCenter,chunkRadius,chunkBounds,
         };
         group.add(plants);
@@ -1298,7 +1311,7 @@ export function terrainVegetation(piece,options={}) {
         collidable:rule.collidable,collisionCount:entry.collisions,fullCount:chunkCount,
         requestedCount:requested,built:true,isGrass,colors,
         flatPositions,sourceIndices:indices,
-        scatter:rule.scatter,viewDistance:rule.viewDistance??0,lod:rule.lod,
+        scatter:rule.scatter,viewDistance:rule.viewDistance??0,lod:rule.lod,lodRange:rule.lodRange??20,optional:rule.optional,
         chunkCenter,chunkRadius,chunkBounds,
       };
       plants.instanceMatrix.setUsage(T.DynamicDrawUsage);

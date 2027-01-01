@@ -3394,6 +3394,12 @@ function renderTerrainRules(piece){
     const lodCheck=document.createElement('input');lodCheck.type='checkbox';
     lodCheck.checked=typeof rule.lod==='boolean'?rule.lod:isGrassLikeRule(rule,0);
     lodCheck.onchange=()=>update({lod:lodCheck.checked});add('Alléger la densité au loin (LOD)',lodCheck);
+    const lodRangeInput=numeric('lodRange',4,200,1);
+    if(!Number.isFinite(rule.lodRange))lodRangeInput.value='20';
+    add('Portée densité (m · 100/75/50/25%)',lodRangeInput);
+    const optionalCheck=document.createElement('input');optionalCheck.type='checkbox';
+    optionalCheck.checked=typeof rule.optional==='boolean'?rule.optional:isGrassLikeRule(rule,0);
+    optionalCheck.onchange=()=>update({optional:optionalCheck.checked});add('Prop optionnel (herbe / décor)',optionalCheck);
     const collision=document.createElement('input');collision.type='checkbox';collision.checked=rule.collidable;
     collision.onchange=()=>update({collidable:collision.checked});add('Collision · boîte',collision);
     const filters=document.createElement('details');

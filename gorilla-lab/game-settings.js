@@ -20,6 +20,7 @@ export function createSettings(mobileScreen){
     post:false, rayTrace:false, focus:true,
     focusStrength:5, focusSize:5, textures:true,
     reflections:true, mirrorQuality:2, shadows:true, bloom:true,
+    optionalProps:true, grassLod:true,
     // Outils et carte
     blasterActive:false, toolMode:1, toolActive:false,
     mapEdit:false, mapMode:1, mapShape:1,
@@ -48,6 +49,7 @@ const screenRenderSettings={
   saturation:[1,10],warmth:[1,10],shadowQuality:[1,10],lightQuality:[1,10],
   mirrorQuality:[1,3],quality:[1,10],texturePower:[1,12],preset:[1,Object.keys(visualPresets).length],
   auto:null,lightmap:null,textures:null,reflections:null,shadows:null,bloom:null,
+  optionalProps:null,grassLod:null,
 };
 const screenRenderKey=mobile=>'gorilla-lab-screen-render-v1-'+(mobile?'mobile':'pc');
 function screenPreferenceValues(source){

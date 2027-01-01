@@ -155,10 +155,17 @@ test('R148: custom model grass gets VR auto-culling capped at 28m and respects t
   const visGrass60 = grassChunks.filter(c => c.visible).length;
   assert.ok(visGrass60 < visTree60, `expected VR grass (${visGrass60}) < trees (${visTree60}) at fogFar=60`);
 
-  // With fogFar=25 in VR, grass tightens strictly below the 28m cap.
-  updateVegetationVisibility(group, new T.Vector3(0, 2, 0), null, 25, null, 1, true);
-  const visGrass25 = grassChunks.filter(c => c.visible).length;
-  assert.ok(visGrass25 > 0 && visGrass25 < visGrass60, `expected fogFar=25 grass (${visGrass25}) < fogFar=60 grass (${visGrass60})`);
+  // With fogFar=25 in VR and enableLod=false, grass strictly tightens below fogFar=60.
+  updateVegetationVisibility(group, new T.Vector3(0, 2, 0), null, 60, null, 1, true, Infinity, true, false);
+  const visGrass60Full = grassChunks.filter(c => c.visible).length;
+  updateVegetationVisibility(group, new T.Vector3(0, 2, 0), null, 25, null, 1, true, Infinity, true, false);
+  const visGrass25Full = grassChunks.filter(c => c.visible).length;
+  assert.ok(visGrass25Full > 0 && visGrass25Full < visGrass60Full, `expected fogFar=25 full grass (${visGrass25Full}) < fogFar=60 full grass (${visGrass60Full})`);
+
+  // With R166 showOptional=false, grass hides completely while trees stay visible.
+  updateVegetationVisibility(group, new T.Vector3(0, 2, 0), null, 60, null, 1, true, Infinity, false, true);
+  assert.equal(grassChunks.filter(c => c.visible).length, 0);
+  assert.ok(treeChunks.filter(c => c.visible).length > 0);
 
   disposeVegetation(group);
 });

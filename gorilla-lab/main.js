@@ -490,7 +490,8 @@ const renderGroups=[
   ['Lumière',[['Ombres','shadows'],['Qualité des ombres','shadowQuality'],['Qualité des lumières','lightQuality'],
     ['Carte de lumière','lightmap'],['Reflets','reflections'],['Qualité miroir','mirrorQuality']]],
   ['Performance',[['Préréglage','preset'],['Qualité automatique','auto'],['Qualité manuelle','quality'],
-    ['Résolution XR','resolution'],['Textures','textures'],['Max. textures','texturePower']]],
+    ['Résolution XR','resolution'],['Textures','textures'],['Max. textures','texturePower'],
+    ['Décors optionnels (herbe)','optionalProps'],['Densité herbe (LOD)','grassLod']]],
   ['Effets',[['Bloom HDR (PC)','bloom'],['Ray tracing VR','rayTrace'],['Activer le focus','focus'],
     ['Intensité du focus','focusStrength'],['Zone nette du focus','focusSize']]],
 ];
@@ -2983,7 +2984,7 @@ function runGameFrame(time,frame){
   setModelEffectTime(time*.001);
   maps.updateFlights(time*.001,simDt,Boolean(spectator.role));
   const vegLodScale=inVR&&settings.auto?Math.min(1,Math.max(.35,autoQuality.detail*.12)):1;
-  maps.updateVegetation?.(worldHead,scene.fog?.far??0,vegLodScale,inVR);
+  maps.updateVegetation?.(worldHead,scene.fog?.far??0,vegLodScale,inVR,settings.optionalProps!==false,settings.grassLod!==false);
   const support=walkingSupport.surface;
   if(grounded&&support?.travel&&walkingSupport.normal.y>.62&&settings.collisions&&!riddenVehicle&&
     spectator.role!=='pc'&&arena.boxes.includes(support))carry(support,rig,previousHead,locomotion.hands);

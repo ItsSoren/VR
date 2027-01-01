@@ -597,9 +597,9 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
   }
   const flights=[],platforms=[],vegetationRows=[];let elapsed=0;
   const vegetationStats={chunksVisible:0,chunksTotal:0,instancesVisible:0,instancesTotal:0};
-  function updateVegetation(cameraPos,fogFar=0,lodScale=1,inVR=false){
+  function updateVegetation(cameraPos,fogFar=0,lodScale=1,inVR=false,showOptional=true,enableLod=true){
     vegetationStats.chunksVisible=vegetationStats.chunksTotal=vegetationStats.instancesVisible=vegetationStats.instancesTotal=0;
-    for(const entry of vegetationRows)updateVegetationVisibility(entry.group,cameraPos,entry.mesh,fogFar,vegetationStats,lodScale,inVR);
+    for(const entry of vegetationRows)updateVegetationVisibility(entry.group,cameraPos,entry.mesh,fogFar,vegetationStats,lodScale,inVR,Infinity,showOptional,enableLod);
   }
   function updateFlights(time,dt,online){
     elapsed+=dt;
