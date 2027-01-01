@@ -171,6 +171,7 @@ test('blood-red chase overrides night with fast attack, slow release, and pulsin
     {
       enabled: true,
       nightEvents: false,
+      nightFade: 6,
       chaseEffect: true,
       chaseFadeIn: 0.5,
       chaseFadeOut: 2.0,

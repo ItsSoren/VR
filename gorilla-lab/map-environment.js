@@ -20,7 +20,7 @@ const color=(value,fallback)=>typeof value==='string'&&/^#[0-9a-f]{6}$/i.test(va
 const number=(value,min,max,fallback)=>Number.isFinite(value)?Math.min(max,Math.max(min,value)):fallback;
 export const defaultHorrorEnvironment={
   enabled:false,
-  nightEvents:true,nightIntervalMin:28,nightIntervalMax:65,nightDuration:24,nightFade:6,
+  nightEvents:true,nightIntervalMin:28,nightIntervalMax:65,nightDuration:36,nightFade:18,
   nightSkyColor:'#06080f',nightFogColor:'#05060b',nightFogNear:2,nightFogFar:20,
   nightSunPower:.12,nightAmbientPower:.18,
   chaseEffect:true,chaseFadeIn:.7,chaseFadeOut:2.6,
@@ -40,7 +40,7 @@ export function normalizeHorrorEnvironment(raw){
     nightIntervalMin,
     nightIntervalMax:Math.max(nightIntervalMin,number(raw.nightIntervalMax,5,600,d.nightIntervalMax)),
     nightDuration:number(raw.nightDuration,5,180,d.nightDuration),
-    nightFade:number(raw.nightFade,1,30,d.nightFade),
+    nightFade:number(raw.nightFade,1,90,d.nightFade),
     nightSkyColor:color(raw.nightSkyColor,d.nightSkyColor),
     nightFogColor:color(raw.nightFogColor,d.nightFogColor),
     nightFogNear,
