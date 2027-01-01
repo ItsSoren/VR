@@ -204,7 +204,7 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
   const fly=make('input');fly.type='checkbox';
   const flyLabel=make('label','Peut voler ');flyLabel.className='check';flyLabel.append(fly);form.append(flyLabel);
   fly.onchange=()=>commit(()=>{current().flying=fly.checked;});
-  input('speed','Vitesse (m/s)','number',.5,4,.05);input('sight','Portée horizontale (m)','number',2,20,.25);
+  input('speed','Vitesse (m/s)','number',.5,4,.05);input('sight','Portée horizontale (m)','number',2,120,.5);
   input('sightVertical','Portée verticale (m)','number',.2,28,.25);
   const blockedPolicy=make('select');
   blockedPolicy.append(new Option('Recalculer et poursuivre','retry'),new Option('Abandonner la poursuite','abandon'));
@@ -242,8 +242,8 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
     form.append(label);
   }
   input('chaseSpeed','Multiplicateur de poursuite','number',.5,3,.05);
-  input('leash','Rayon de détection depuis le départ · 0 = libre','number',0,100,1);
-  input('hearing','Ouïe (m)','number',0,20,.5);
+  input('leash','Rayon de détection depuis le départ · 0 = libre','number',0,512,1);
+  input('hearing','Ouïe (m)','number',0,120,.5);
   const wander=make('input');wander.type='checkbox';
   const wanderLabel=make('label','Errer sans parcours ');wanderLabel.className='check';
   wanderLabel.append(wander);form.append(wanderLabel);
@@ -251,7 +251,7 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
     if(wander.checked)current().wanderRadius=6;
     else delete current().wanderRadius;
   });
-  input('wanderRadius','Rayon autour du départ (m)','number',.5,100,.5);
+  input('wanderRadius','Rayon autour du départ (m)','number',.5,512,1);
   list.onchange=()=>{selected=Number(list.value);clearPlacement();refresh();render();onSelectionChange?.(current()??null);};
   function refreshPreviews(data){
     if(data===displayedDefinitions)return;

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Atelier Gorilla Lab R164</title>
+<title>Atelier Gorilla Lab R165</title>
 <style>
   :root{color-scheme:dark;--page:#101b22;--panel:#192932;--border:#334b58;--text:#f5efdf;--muted:#b4cbd1;--accent:#ffda90;--field:#12232c}
   *{box-sizing:border-box}
@@ -2081,7 +2081,7 @@ body.es-map-editor:has(.es-suite-header) aside.panel {
         <div class="es-suite-brand">
           <span class="es-suite-brand-glyph" aria-hidden="true">G</span>
           <strong>Gorilla Lab</strong>
-          <span class="es-suite-version">R164</span>
+          <span class="es-suite-version">R165</span>
         </div>
         <span id="suite-file-anchor"></span>
         <button type="button" class="es-suite-menu-btn" id="sidebar-toggle" title="Masquer ou afficher le panneau de propriétés">Propriétés</button>
@@ -2480,6 +2480,9 @@ body.es-map-editor:has(.es-suite-header) aside.panel {
               <label>Ambiante poursuite<input data-horror="chaseAmbientPower" type="number" min="0" max="12" step=".05"></label>
               <label>Impulsion (0–1)<input data-horror="chasePulse" type="number" min="0" max="1" step=".05"></label>
               <label>Désaturation (0–1)<input data-horror="analogDesat" type="number" min="0" max="1" step=".05"></label>
+              <label>Scintill. lampe (0–1)<input data-horror="torchFlicker" type="number" min="0" max="1" step=".05"></label>
+              <label class="compact wide"><input data-horror="vhsEffect" type="checkbox"> Effet VHS / scanlines (PC)</label>
+              <label>Intensité VHS (0–1)<input data-horror="vhsStrength" type="number" min="0" max="1" step=".05"></label>
             </div>
           </details>
         </div>
@@ -2769,7 +2772,7 @@ body.es-map-editor:has(.es-suite-header) aside.panel {
     <button data-context-action="focus">Cadrer</button>
     <button data-context-action="delete">Supprimer</button>
   </div>
-  <script defer src="./gorilla-editor-r39.js?v=R164"></script>
+  <script defer src="./gorilla-editor-r39.js?v=R165"></script>
 </body>
 </html>
 

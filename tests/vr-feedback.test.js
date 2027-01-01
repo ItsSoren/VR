@@ -142,7 +142,7 @@ test('entity exercise survives map export with a bounded route and stable ids',a
   assert.equal(clean.length,16);
   assert.equal(clean.at(-1).id,16);
   assert.equal(clean[0].speed,4);
-  assert.equal(clean[0].sight,20);
+  assert.equal(clean[0].sight,120);
   assert.equal(clean[0].route.length,12);
   assert.equal(clean[0].route[0].x,1024);
 });

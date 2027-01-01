@@ -959,6 +959,17 @@ horrorVignette.style.opacity='0';
 horrorVignette.style.display='none';
 horrorVignette.style.background='radial-gradient(circle at center, rgba(120,0,8,0) 42%, rgba(110,4,10,0.82) 100%)';
 document.body.appendChild(horrorVignette);
+const horrorVhs=document.createElement('div');
+horrorVhs.setAttribute('aria-hidden','true');
+horrorVhs.style.position='fixed';
+horrorVhs.style.inset='0';
+horrorVhs.style.pointerEvents='none';
+horrorVhs.style.zIndex='1';
+horrorVhs.style.opacity='0';
+horrorVhs.style.display='none';
+horrorVhs.style.backgroundImage='repeating-linear-gradient(0deg, rgba(0,0,0,0.22) 0px, rgba(0,0,0,0.22) 1px, rgba(255,255,255,0.03) 2px, rgba(0,0,0,0) 3px)';
+document.body.appendChild(horrorVhs);
+let lastHorrorFilter='';
 function resetHorrorAtmosphere(){
   const [atmoAmbient,atmoSun,,atmoDisk]=arena.lighting;
   if(horrorBaseBg!==null)scene.background=horrorBaseBg;
@@ -977,6 +988,10 @@ function resetHorrorAtmosphere(){
   horrorBaseBg=null;horrorBaseEnvIntensity=null;horrorBaseDiskVisible=null;
   horrorVignette.style.opacity='0';
   horrorVignette.style.display='none';
+  horrorVhs.style.opacity='0';
+  horrorVhs.style.display='none';
+  if(lastHorrorFilter){renderer.domElement.style.filter='';lastHorrorFilter='';}
+  heldItems.setLightScale?.(1);
 }
 const queuedEntityEffects=[],reactionPush=new T.Vector3(),reactionCamera=new T.Quaternion();
 const creatureSimulation=createEntitySimulation((player,entity)=>{if(player.id!==0&&entity.definition.hostKiller)showGameHint('Joueur attrapé');if(player.id===0)pendingCreatureCapture={
@@ -3232,6 +3247,21 @@ function runGameFrame(time,frame){
     const vOpacity=!inVR&&h.chaseWeight>0.01?Math.min(0.85,Math.max(0,h.vignette)):0;
     horrorVignette.style.display=vOpacity>0.01?'block':'none';
     horrorVignette.style.opacity=vOpacity.toFixed(3);
+    const vhsOpacity=!inVR&&(h.vhs??0)>0.01?Math.min(0.75,h.vhs*0.85):0;
+    horrorVhs.style.display=vhsOpacity>0.01?'block':'none';
+    horrorVhs.style.opacity=vhsOpacity.toFixed(3);
+    if(vhsOpacity>0.01){
+      const yOff=Math.floor((time*0.06)%3);
+      horrorVhs.style.backgroundPosition=`0 ${yOff}px`;
+    }
+    const nextFilter=!inVR&&(Math.abs((h.desat??1)-1)>0.01||Math.abs((h.contrast??1)-1)>0.01)
+      ?`saturate(${(h.desat??1).toFixed(2)}) contrast(${(h.contrast??1).toFixed(2)})`
+      :'';
+    if(nextFilter!==lastHorrorFilter){
+      renderer.domElement.style.filter=nextFilter;
+      lastHorrorFilter=nextFilter;
+    }
+    heldItems.setLightScale?.(h.torchGain??1);
   }else if(horrorCtrl){
     resetHorrorAtmosphere();
   }

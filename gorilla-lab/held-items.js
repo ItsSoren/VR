@@ -82,7 +82,7 @@ export function createHeldItems(scene,getContext,notify,renderer=null){
   const lights=[],lamps=[],lampModels=new WeakMap();
   const aim=new T.Vector3(),origin=new T.Vector3(),end=new T.Vector3(),hit=new T.Vector3(),normal=new T.Vector3();
   const beamRotation=new T.Quaternion(),blockers=[];
-  let shadowClock=0;
+  let shadowClock=0,lightScale=1;
   function addLight(){
     const light=new T.SpotLight(0xffe5b5,0,22,.62,.58,1.45);
     if(flashlightMap)light.map=flashlightMap;
@@ -205,6 +205,9 @@ export function createHeldItems(scene,getContext,notify,renderer=null){
       else if(lamps.length<lightBudget)lamps.push({mesh,distance});
       if(lamps.length>lightBudget)lamps.pop();
     },
+    setLightScale(scale){
+      lightScale=Number.isFinite(scale)?Math.max(0.2,Math.min(1.5,scale)):1;
+    },
     update(dt,worldBoxes=[],objectBoxes=[]){
       shadowClock+=dt;
       for(let i=0;i<lights.length;i++){
@@ -213,17 +216,16 @@ export function createHeldItems(scene,getContext,notify,renderer=null){
           light.intensity=0;slot.mesh=null;light.shadow.needsUpdate=false;
           continue;
         }
-        // Each active lamp's depth map is refreshed at most every 85 ms.
-        // Keep its pose in sync with the map so stale shadows don't slide across walls.
+        // Move the beam smoothly every frame; only throttle shadow-map rasterization to ~12 Hz.
+        aim.set(0,1,0).applyQuaternion(lamp.quaternion);
+        light.position.copy(lamp.position).addScaledVector(aim,.14);
+        light.target.position.copy(light.position).add(aim);
         if(slot.mesh!==lamp||shadowClock>=slot.refreshAt){
           slot.mesh=lamp;slot.refreshAt=shadowClock+.085;
-          aim.set(0,1,0).applyQuaternion(lamp.quaternion);
-          light.position.copy(lamp.position).addScaledVector(aim,.14);
-          light.target.position.copy(light.position).add(aim);
           light.shadow.needsUpdate=true;
           if(renderer)renderer.shadowMap.needsUpdate=true;
         }
-        light.intensity=38;
+        light.intensity=38*lightScale;
         const model=lampModels.get(lamp);
         model.beam.visible=true;
         if(shadowClock<model.refreshAt)continue;

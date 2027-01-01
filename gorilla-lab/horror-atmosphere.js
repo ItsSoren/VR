@@ -171,6 +171,14 @@ export function createHorrorAtmosphere(config, baseEnv, options = {}) {
     const sunPower = lerp(lerp(baseSunPower, cfg.nightSunPower, nightWeight), cfg.chaseSunPower, chaseWeight);
     const ambientPower = lerp(lerp(baseAmbientPower, cfg.nightAmbientPower, nightWeight), chaseAmbientMod, chaseWeight);
     const vignette = clamp01(chaseWeight * (0.55 + pulse * 0.45) + nightWeight * cfg.analogDesat * 0.25);
+    const desatStrength = clamp01(cfg.analogDesat * (0.45 + 0.55 * Math.max(nightWeight, chaseWeight)));
+    const desat = 1 - desatStrength * 0.65;
+    const contrast = 1 + desatStrength * 0.22 + chaseWeight * 0.08;
+    const flickerAmount = clamp01(cfg.torchFlicker ?? 0.32) * (chaseWeight * 0.85 + nightWeight * 0.15);
+    const flickerWave = 0.5 + 0.5 * Math.sin(elapsed * 19.3) * Math.sin(elapsed * 7.7 + 1.1);
+    const flickerDip = flickerWave < 0.12 ? (0.12 - flickerWave) / 0.12 : 0;
+    const torchGain = Math.max(0.65, 1 - flickerAmount * flickerDip * 0.38);
+    const vhs = cfg.vhsEffect ? clamp01(cfg.vhsStrength ?? 0.4) : 0;
 
     current = {
       active: nightWeight > 0 || chaseWeight > 0,
@@ -185,6 +193,10 @@ export function createHorrorAtmosphere(config, baseEnv, options = {}) {
       sunPower,
       ambientPower,
       vignette,
+      desat,
+      contrast,
+      torchGain,
+      vhs,
     };
     return { ...current };
   }
@@ -224,6 +236,10 @@ export function createHorrorAtmosphere(config, baseEnv, options = {}) {
       sunPower: baseSunPower,
       ambientPower: baseAmbientPower,
       vignette: 0,
+      desat: 1,
+      contrast: 1,
+      torchGain: 1,
+      vhs: 0,
     };
   }
 

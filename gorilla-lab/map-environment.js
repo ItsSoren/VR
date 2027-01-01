@@ -26,7 +26,7 @@ export const defaultHorrorEnvironment={
   chaseEffect:true,chaseFadeIn:.7,chaseFadeOut:2.6,
   chaseSkyColor:'#090102',chaseFogColor:'#5e0508',chaseFogNear:1.5,chaseFogFar:17,
   chaseSunPower:.08,chaseAmbientPower:.24,chasePulse:.45,
-  analogDesat:.35,
+  analogDesat:.35,torchFlicker:.32,vhsEffect:false,vhsStrength:.4,
 };
 export function normalizeHorrorEnvironment(raw){
   if(!raw||typeof raw!=='object'||Array.isArray(raw))return null;
@@ -58,6 +58,9 @@ export function normalizeHorrorEnvironment(raw){
     chaseAmbientPower:number(raw.chaseAmbientPower,0,12,d.chaseAmbientPower),
     chasePulse:number(raw.chasePulse,0,1,d.chasePulse),
     analogDesat:number(raw.analogDesat,0,1,d.analogDesat),
+    torchFlicker:number(raw.torchFlicker,0,1,d.torchFlicker),
+    vhsEffect:raw.vhsEffect===true,
+    vhsStrength:number(raw.vhsStrength,0,1,d.vhsStrength),
   };
 }
 export function normalizeEnvironment(value){
