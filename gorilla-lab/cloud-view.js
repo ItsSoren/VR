@@ -10,6 +10,7 @@ import {createEntityReplicas} from './entity-replicas.js';
 import {createCloudClient,mapCode,roomCode,createObjectFeed,publicRooms,maxRoomSourceLength,maxRoomPlayers,optimalRoomPlayers} from './cloud-link.js';
 
 import {createDirectMapSession,decodeMapSignal} from './direct-map.js';
+import {createDirectSync,directSyncPrefix} from './direct-sync.js';
 import {splitRoomMap,receiveMapFragment} from './room-map-link.js';
 import {createProximityChat,voiceSignalPrefix} from './proximity-chat.js';
 
@@ -83,9 +84,10 @@ function makeAvatar(localColor){
     remotePanel.position.copy(panelAnchor).sub(model.position).applyQuaternion(relative);
     remotePanel.quaternion.copy(relative).multiply(panelRotation);
   }
+  const predictedHand=new T.Vector3();
   const relative=new T.Quaternion(),torsoRelative=new T.Quaternion(),goal=new T.Quaternion();
   const toolState={mode:0,position:new T.Vector3(),quaternion:new T.Quaternion(),end:new T.Vector3()};
-  function draw(pose,time,dt,speaking=false){
+  function draw(pose,time,dt,speaking=false,prediction=0,handMotion=null,headTarget=pose){
     const data=pose.avatar,smooth=1-Math.exp(-dt*32);
     voiceRing.visible=Boolean(speaking);
     if(speaking)voiceRing.material.opacity=.72+Math.sin(time*.016)*.18;
@@ -116,7 +118,9 @@ function makeAvatar(localColor){
       const h=hands[i],state=data.hands[i];
       handPoses[i]=state?h:null;
       if(!state){h.tracked=false;continue;}
-      handPoint.copy(state.position).sub(pose).applyQuaternion(relative).sub(body.position).applyQuaternion(torsoRelative);
+      predictedHand.copy(state.position);
+      if(prediction>0&&handMotion?.[i])predictedHand.addScaledVector(handMotion[i],prediction);
+      handPoint.copy(predictedHand).sub(headTarget).applyQuaternion(relative).sub(body.position).applyQuaternion(torsoRelative);
       goal.copy(state.quaternion).premultiply(relative).premultiply(torsoRelative);
       if(h.tracked){h.position.lerp(handPoint,smooth);h.quaternion.slerp(goal,smooth);}
       else {h.position.copy(handPoint);h.quaternion.copy(goal);}
@@ -172,7 +176,8 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
   }
   let replicaHost=0,replicaMap=-1,replicaLight=-1,hasInitialWorld=false;
   let sharedSourceMap=-1,sharedSource=null,sourceAt=-Infinity,mapFragments=null,fragmentIndex=0,sourceGeneration=0;
-  let directSource=null,directDownload=null,directAttempt='',signalledAt=-Infinity,signallingSlot=0,voiceTurn=true;
+  let directSource=null,directDownload=null,directAttempt='',signalledAt=-Infinity,signallingSlot=0,voiceTurn=true,signalBurst=0;
+  const listenerQuatScratch=new T.Quaternion();
   const directUploads=new Map(),peerPoseMap=new Map();
   let cachedMap='',cachedId=0;
   function localMap(){
@@ -253,10 +258,10 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
         replicas.set(record.id,r);scene.add(mesh);
       }
       const difference=(pose.time-r.time)/1000;
-      if(difference>.06&&difference<.65&&!(record.flags&6))r.velocity.copy(record.position).sub(r.target).multiplyScalar(1/difference).clampLength(0,23);
+      if(difference>.016&&difference<.65&&!(record.flags&6))r.velocity.copy(record.position).sub(r.target).multiplyScalar(1/difference).clampLength(0,23);
       else r.velocity.set(0,0,0);
       r.target.copy(record.position);r.quaternion.copy(record.rotation);r.time=pose.time;r.flags=record.flags;
-      r.frequent=difference>.06&&difference<.16;
+      r.frequent=difference>.016&&difference<.16;
       r.received=pose.arrival;
       r.mesh.userData.netFlags=record.flags;r.mesh.userData.held=Boolean(record.flags&1);
       r.mesh.userData.itemState=record.itemState??0;
@@ -294,6 +299,7 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
     onStatus:()=>refreshVoiceUI(true),
     onError:()=>refreshVoiceUI(true),
   });
+  let directSync=null;
   function formatVoicePeers(vs){
     const label=vs.peerCount===1?'1 pair':vs.peerCount+' pairs';
     return vs.connectedCount+'/'+label;
@@ -331,6 +337,7 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
     return voiceChat.getState().enabled;
   }
   function setVoiceMuted(muted){voiceChat.setMuted(Boolean(muted));refreshVoiceUI(true);}
+  function setVoiceMode(mode){voiceChat.setMode(mode==='ptt'?'ptt':'open');refreshVoiceUI(true);}
   function setVoicePtt(active){voiceChat.setPttActive(Boolean(active));refreshVoiceUI(true);}
   function setLocalRadio(active){voiceChat.setLocalRadio?.(Boolean(active));}
   function setPeerRadio(peerId,active){voiceChat.setPeerRadio?.(peerId,Boolean(active));}
@@ -377,8 +384,10 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
   modeButton.onclick=cycleCamera;
   const phoneShare=createPhoneShare();
   let photoScope='';
+  const netConfig=globalThis.GORILLA_NET_CONFIG??{};
   const client=createCloudClient({
     adaptive:true,
+    relayUrl:netConfig.relayUrl||undefined,
     onStatus(text){networkCaption=text;status.textContent=text;onStatus?.();},
     onPose(pose){if(client.role!=='vr')takeObjects(pose);},
     onPeer(pose,previous){
@@ -393,7 +402,11 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
       if(client.role==='vr'&&readyHere(pose)&&(!readyHere(prior)||entry.inactive)){
         feed.requestFull();phoneShare.resend(pose.arrival);
       }
-      if(pose.roomSource?.startsWith(voiceSignalPrefix)){
+      if(pose.roomSource?.startsWith(directSyncPrefix)){
+        if(client.role!=='pc'&&pose.role!=='pc'&&readyHere(pose)){
+          directSync?.receiveSignal(pose.id,pose.roomSource);
+        }
+      }else if(pose.roomSource?.startsWith(voiceSignalPrefix)){
         if(client.role!=='pc'&&pose.role!=='pc'&&readyHere(pose)){
           voiceChat.receiveSignal(pose.id,pose.roomSource);
         }
@@ -419,7 +432,7 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
       for(const motion of entry.handMotion)motion.set(0,0,0);
       if(prior&&prior.map===pose.map){
         const seconds=(pose.time-prior.time)/1000;
-        if(seconds>=.055&&seconds<=.65){
+        if(seconds>=.016&&seconds<=.65){
           entry.motion.set(pose.x-prior.x,pose.y-prior.y,pose.z-prior.z).multiplyScalar(1/seconds);
           if(entry.motion.lengthSq()>=18**2)entry.motion.set(0,0,0);
           for(let i=0;i<2;i++){
@@ -431,6 +444,10 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
       entry.pose=pose;entry.inactive=false;
     },
     onAction,onShot,
+  });
+  directSync=createDirectSync({
+    onPacket:(peerId,value)=>client.receiveDirect(peerId,value),
+    iceServers:Array.isArray(netConfig.iceServers)&&netConfig.iceServers.length?netConfig.iceServers:undefined,
   });
   const roomFromURL=roomCode(new URLSearchParams(location.search).get('room')??'');
   function privateCode(){
@@ -526,6 +543,7 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
   resumeButton.onclick=resumeMapLoad;
   function leave(){
     stopMapLoad();stopDirectDownload();closeDirectUploads();resumeMapLoad();
+    directSync?.syncPeers(0,[]);
     voiceChat.setEnabled(false);voiceChat.syncPeers(0,[]);refreshVoiceUI(true);
     client.leave();phoneShare.clear();photoScope='';
     resumeButton.hidden=true;
@@ -620,7 +638,7 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
     copyUntil=performance.now()+3500;
     }finally{copyButton.disabled=false;copyButton.textContent=label;}
   };
-  addEventListener('pagehide',()=>{voiceChat.dispose();client.leave();});
+  addEventListener('pagehide',()=>{directSync?.dispose();voiceChat.dispose();client.leave();});
   function showInvitation(){
     document.querySelectorAll('[data-page]')[5]?.click();
   }
@@ -665,7 +683,7 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
       const turn=pose.yaw-model.rotation.y;
       model.rotation.y=model.visible?model.rotation.y+Math.atan2(Math.sin(turn),Math.cos(turn))*(1-Math.exp(-dt*18)):pose.yaw;
       model.visible=true;if(toolRoot)toolRoot.visible=true;
-      entry.art.draw(pose,time,dt,pose.role!=='pc'&&voiceChat.isPeerSpeaking(id));
+      entry.art.draw(pose,time,dt,pose.role!=='pc'&&voiceChat.isPeerSpeaking(id),prediction,entry.handMotion,target);
     }
   }
   function updateStatus(localReady,now){
@@ -722,6 +740,12 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
     }
     const ready=client.role!=='pc'||!inVR,now=performance.now();
     const map=localMap(),host=client.role!=='vr'?client.remote:null;
+    if(ready&&client.state==='open'){
+      const directPeerIds=client.peers.filter(p=>readyHere(p)&&p.role!=='pc').map(p=>p.id);
+      directSync?.syncPeers(client.id,directPeerIds);
+    }else{
+      directSync?.syncPeers(0,[]);
+    }
     const scope=client.code+':'+map+':'+(host?.id??client.id);
     if(photoScope!==scope){phoneShare.clear();photoScope=scope;}
     if(roomMapPending&&(host?.id!==roomMapPending.id||host?.map!==roomMapPending.map))stopMapLoad();
@@ -795,7 +819,8 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
         peerPoseMap.set(p.id,{x:pos.x,y:pos.y,z:pos.z});
       }
       voiceChat.syncPeers(client.id,readyPeerIds);
-      voiceChat.updateSpatial({x:position.x,y:position.y,z:position.z,yaw},peerPoseMap,dt);
+      const listenerQuat=avatar?.head??(camera?.getWorldQuaternion?camera.getWorldQuaternion(listenerQuatScratch):null);
+      voiceChat.updateSpatial({x:position.x,y:position.y,z:position.z,yaw,quaternion:listenerQuat},peerPoseMap,dt);
     }else if(voiceState.peerCount>0){
       voiceChat.syncPeers(0,[]);
     }
@@ -805,38 +830,46 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
     const signal=signals.length&&now-signalledAt>=200?signals[signallingSlot%signals.length]:null;
     if(hosting&&bodies)phoneShare.retain(new Set(bodies.filter(body=>body.spec?.id==='phone').map(body=>body.netId)));
     const allowVoiceSignal=voiceActive&&!(directDownload&&!directDownload.images);
+    const allowDirectSignal=Boolean(ready&&client.state==='open'&&client.role!=='pc'&&!(directDownload&&!directDownload.images));
+    const dsSignal=allowDirectSignal?directSync?.peekSignal(now):null;
+    const vcSignal=allowVoiceSignal?voiceChat.peekSignal(now):null;
+    const pendingPhoto=phoneShare.frame(now);
     let roomSource=null,sourceKind='';
-    if(signal&&allowVoiceSignal){
-      if(voiceTurn){
-        const vc=voiceChat.nextSignal(now);
-        if(vc){roomSource=vc;sourceKind='voice';}
+    const yieldForData=(signalBurst>=2)&&Boolean(share||pendingPhoto);
+    if(!yieldForData){
+      if(signal&&vcSignal){
+        if(voiceTurn){roomSource=vcSignal;sourceKind='voice';}
         else {roomSource=signal;sourceKind='rtc';}
-      }else{
+      }else if(signal){
         roomSource=signal;sourceKind='rtc';
+      }else if(dsSignal&&vcSignal){
+        if(voiceTurn){roomSource=vcSignal;sourceKind='voice';}
+        else {roomSource=dsSignal;sourceKind='ds';}
+      }else if(dsSignal){
+        roomSource=dsSignal;sourceKind='ds';
+      }else if(vcSignal){
+        roomSource=vcSignal;sourceKind='voice';
       }
-    }else if(signal){
-      roomSource=signal;sourceKind='rtc';
-    }else if(allowVoiceSignal){
-      const vc=voiceChat.nextSignal(now);
-      if(vc){roomSource=vc;sourceKind='voice';}
     }
     if(!roomSource){
       if(share){roomSource=mapFragments?.[fragmentIndex]??sharedSource;sourceKind='share';}
-      else{
-        const photo=phoneShare.frame(now);
-        if(photo){roomSource=photo;sourceKind='photo';}
-      }
+      else if(pendingPhoto){roomSource=pendingPhoto;sourceKind='photo';}
+      else if(signal){roomSource=signal;sourceKind='rtc';}
+      else if(dsSignal){roomSource=dsSignal;sourceKind='ds';}
+      else if(vcSignal){roomSource=vcSignal;sourceKind='voice';}
     }
     const sent=client.tick({x:position.x,y:position.y,z:position.z,yaw,map,ready:ready&&!mapPaused,avatar:ready&&client.role!=='pc'?avatar:null,
       roomSource,hinges:hosting?hingeSnapshot?.():null,
       entities:hosting?entities:null,
+      direct:directSync,
       objectFeed:hosting&&bodies&&client.peers.length?t=>feed.capture(t,bodies,true):null});
     if(sent){
-      if(sourceKind==='voice')voiceTurn=false;
-      else if(sourceKind==='rtc'){voiceTurn=true;signalledAt=now;signallingSlot++;}
-      else if(sourceKind==='photo')phoneShare.sent(now);
+      if(sourceKind==='voice'){voiceChat.markSignalSent(now);voiceTurn=false;signalBurst++;}
+      else if(sourceKind==='ds'){directSync?.markSignalSent(now);voiceTurn=true;signalBurst++;}
+      else if(sourceKind==='rtc'){voiceTurn=true;signalledAt=now;signallingSlot++;signalBurst++;}
+      else if(sourceKind==='photo'){phoneShare.sent(now);signalBurst=0;}
       else if(sourceKind==='share'){
-        sourceAt=now;
+        sourceAt=now;signalBurst=0;
         if(mapFragments)fragmentIndex=(fragmentIndex+1)%mapFragments.length;
       }
     }
@@ -847,13 +880,14 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
       const room=client.stats.roomTiming;
       if(output)output.textContent=client.role?
         room.count+'/'+maxRoomPlayers+' joueurs · recommandé : '+optimalRoomPlayers+
+        (room.count>1?(room.transport==='p2p'?' · P2P direct':' · Relais TurboWarp'):'')+
         ' · Aller-retour p95 : '+(room.count===1?'0 ms (solo)':room.p95Ms===null?'en attente':room.p95Ms+' ms ('+room.measuredPeers+'/'+(room.count-1)+' pairs)')+
         ' · Cible : '+room.targetMs+' ms'+(timing?' · Intervalle des paquets : '+timing.intervalMs+' ms':''):'Hors ligne';
     }
   }
   function getPeer(id){const pose=peers.get(id)?.pose;return readyHere(pose)?pose:null;}
   return {update,getPeer,connect,leave,cancelMapLoad,resumeMapLoad,
-    voiceChat,toggleVoice,setVoiceMuted,getVoiceState,setVoicePtt,setLocalRadio,setPeerRadio,
+    voiceChat,toggleVoice,setVoiceMuted,setVoiceMode,getVoiceState,setVoicePtt,setLocalRadio,setPeerRadio,
     get peerCount(){return client.peers.filter(readyHere).length;},
     entityPlayers(){return client.peers.filter(p=>p.role==='player'&&readyHere(p));},
     entityPoses(now=performance.now()){return client.role&&readyHere(client.remote)?entityReplicas.update(now):[];},

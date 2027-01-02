@@ -104,9 +104,9 @@ test('R147.1: main.js decouples head pitch from horizontal feet/torso hitbox off
 
 test('R147.2: visual hand clamp keeps un-anchored hands above floors, thin decks, and sloped heightfields during releaseTime', () => {
   const mainSrc = readFileSync(new URL('../gorilla-lab/main.js', import.meta.url), 'utf8');
-  assert.match(mainSrc, /const freeVisual=!onSurface&&!h\.held&&!h\.remoteHeld;/);
+  assert.match(mainSrc, /const freeVisual=!onSurface&&\(!h\.held\|\|lightTool\|\|h\.hasSupport\)&&!h\.remoteHeld;/);
   assert.match(mainSrc, /if\(freeVisual&&settings\.collisions\)/);
-  assert.match(mainSrc, /solve\(point,\.036,activeBoxes,null\);/);
+  assert.match(mainSrc, /solve\(point,\.036,activeBoxes,null,0,0,0,null,handRef\);/);
 
   // 1. Thick floor during releaseTime with reachAssist pushing hand -0.27m below floor
   const floor = makeBox(new T.Vector3(0, -.5, 0), new T.Vector3(5, .5, 5));
@@ -319,26 +319,34 @@ test('R147.6: resting stability prevents accidental gentle-lift launches and cal
   const floor = makeBox(new T.Vector3(0, -.5, 0), new T.Vector3(5, .5, 5), 1.0);
   const rate = 90;
 
-  // 1. Small 2.5cm resting lift stays anchored with zero slip/release
+  // 1. Small 1.2cm resting lift stays anchored with zero slip/release
   const restRig = makeRig([floor], rate, {size: 3, arms: 5}, .35);
   assert.equal(restRig.step(0, .036, 0).contacts, 1);
-  const jitter = restRig.step(0, .061, 0);
-  assert.equal(jitter.contacts, 1, 'tiny 2.5cm jitter must stay planted 1:1');
+  const jitter = restRig.step(0, .048, 0);
+  assert.equal(jitter.contacts, 1, 'tiny 1.2cm jitter must stay planted 1:1');
   assert.equal(jitter.launched, false);
 
-  // 2. Gentle ~1.22 m/s release (above old 1.15, below new 1.30 releaseMinSpeed at weight=5) does not phantom-launch
+  // 2. Tiny ~0.30 m/s micro-release (below 0.55 releaseMinSpeed at weight=5) does not phantom-launch;
+  //    deliberate ~1.22 m/s push DOES launch smoothly.
+  const microRig = makeRig([floor], rate, {size: 3, arms: 5, weight: 5}, .35);
+  microRig.step(0, .036, 0);
+  let y = .036;
+  for (let i = 0; i < 4; i++) {
+    y -= .30 / rate;
+    microRig.step(0, y, 0);
+  }
+  const microLift = microRig.step(0, y + .15, 0);
+  assert.equal(microLift.launched, false, 'tiny 0.30 m/s micro-release must not phantom-launch');
+
   const gentleRig = makeRig([floor], rate, {size: 3, arms: 5, weight: 5}, .35);
   gentleRig.step(0, .036, 0);
-  let y = .036;
+  y = .036;
   for (let i = 0; i < 4; i++) {
     y -= 1.22 / rate;
     gentleRig.step(0, y, 0);
   }
   const gentleLift = gentleRig.step(0, y + .15, 0);
-  const gentleSpeed = gentleRig.engine.average.length();
-  assert.ok(gentleSpeed >= 1.15 && gentleSpeed < 1.30,
-    `expected measured release speed in [1.15, 1.30), got ${gentleSpeed.toFixed(3)}`);
-  assert.equal(gentleLift.launched, false, 'gentle 1.22 m/s release must not phantom-launch');
+  assert.equal(gentleLift.launched, true, 'deliberate 1.22 m/s Gorilla Tag push must launch smoothly');
 
   // 3. Calm idle wall drift (~0.068m over 0.5s, strictly less than previous 0.095m)
   const wall = makeBox(new T.Vector3(.42, .65, 0), new T.Vector3(.02, 1, 2));

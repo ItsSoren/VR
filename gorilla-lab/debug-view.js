@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {palmCenter,palmHalfExtent} from './hand-skin.js';
+import {palmCenter,palmHalfExtent,palmContactRadius} from './hand-skin.js';
 
 // All gizmos are render-only. Read the same colliders used by physics.js and
 // emit their edges into one draw call. Nothing is added to the collision list.
@@ -61,6 +61,28 @@ export function createDebugView(scene){
       }
     }
   }
+  function triMeshGrid(box,color,headPos,maxRange){
+    const {worldPos,indices,triCount}=box;
+    if(!worldPos||!indices||!triCount)return;
+    const rangeSq=Number.isFinite(maxRange)&&maxRange>0?maxRange*maxRange:Infinity;
+    const hx=headPos?.x??0,hy=headPos?.y??0,hz=headPos?.z??0;
+    for(let t=0;t<triCount;t++){
+      if(count+6>budget){stats.truncated=true;return;}
+      const i0=indices[t*3]*3,i1=indices[t*3+1]*3,i2=indices[t*3+2]*3;
+      if(Number.isFinite(rangeSq)){
+        const cx=(worldPos[i0]+worldPos[i1]+worldPos[i2])/3-hx;
+        const cy=(worldPos[i0+1]+worldPos[i1+1]+worldPos[i2+1])/3-hy;
+        const cz=(worldPos[i0+2]+worldPos[i1+2]+worldPos[i2+2])/3-hz;
+        if(cx*cx+cy*cy+cz*cz>rangeSq)continue;
+      }
+      a.set(worldPos[i0],worldPos[i0+1],worldPos[i0+2]);
+      b.set(worldPos[i1],worldPos[i1+1],worldPos[i1+2]);
+      c.set(worldPos[i2],worldPos[i2+1],worldPos[i2+2]);
+      line(a,b,color);
+      line(b,c,color);
+      line(c,a,color);
+    }
+  }
   function vector(origin,value,scale,color){
     if(value.lengthSq()<1e-8)return;
     center.copy(origin).addScaledVector(value,scale);
@@ -112,6 +134,7 @@ export function createDebugView(scene){
         }
         if(visible?!settings.debugHitboxes:!settings.debugInvisible)continue;
         if(box.shape)collider(box.shape,box.position,box.quaternion,visible?palette.solid:palette.proxy);
+        else if(box.triMesh) triMeshGrid(box,visible?palette.solid:palette.proxy,head,range+4);
         else if(box.heightfield) terrainGrid(box,visible?palette.solid:palette.proxy);
       }
     }
@@ -145,7 +168,8 @@ export function createDebugView(scene){
             vector(hand.gripPosition,axis,1,palette.grip);
           }
           center.copy(hand.mesh.position).add(offset);
-          wire(palm,center,hand.mesh.quaternion,unit,palette.palm);
+          if(hand.hasSupport)wire(palm,center,hand.mesh.quaternion,unit,palette.palm);
+          else wire(sphere,center,rotation,d.setScalar(palmContactRadius),palette.palm);
           line(hand.gripPosition,center,palette.grip);
           if(hand.hasSupport){
             center.copy(palmCenter).applyQuaternion(hand.mesh.quaternion).add(hand.mesh.position);

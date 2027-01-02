@@ -780,8 +780,9 @@ function thinPalmCrossing(from,to,field,out,hitNormal,offsetCount){
     const plane=field.thickness>0&&start<=-field.thickness?-field.thickness:0;
     start-=plane;end-=plane;
     if(field.thickness>0&&(plane===0?start<0:start>0))continue;
+    if(!(field.thickness>0)&&field.solidGround&&(start<0||end>0))continue;
     if(start*end>0||start===end)continue;
-    const approach=Math.sign(start)||-Math.sign(end);
+    const approach=!(field.thickness>0)&&field.solidGround?1:(Math.sign(start)||-Math.sign(end));
     let low=enter,high=exit;
     for(let k=0;k<9;k++){
       const t=(low+high)*.5;
@@ -813,8 +814,15 @@ function thinPalmTriCrossing(from,to,field,out,hitNormal,offsetCount,sphereRadiu
   if(sphereRadius>0){
     const t=triMeshSweep(from,to,sphereRadius,field,triSweepOut,triSweepNormal);
     if(t<0)return -1;
-    out.copy(triSweepOut).addScaledVector(triSweepNormal,.0005);
-    hitNormal.copy(triSweepNormal);
+    out.copy(triSweepOut);
+    const overlap=triMeshContact(out,sphereRadius,field,tempNormal,from);
+    if(overlap>0){
+      out.addScaledVector(tempNormal,overlap+.0005);
+      hitNormal.copy(tempNormal);
+    }else{
+      out.addScaledVector(triSweepNormal,.0005);
+      hitNormal.copy(triSweepNormal);
+    }
     return t;
   }
   let bestT=Infinity;
@@ -840,7 +848,7 @@ function thinPalmTriCrossing(from,to,field,out,hitNormal,offsetCount,sphereRadiu
 }
 const sphereDirections=[new T.Vector3(1,0,0),new T.Vector3(-1,0,0),new T.Vector3(0,1,0),
   new T.Vector3(0,-1,0),new T.Vector3(0,0,1),new T.Vector3(0,0,-1)];
-export function palmContact(from,to,rotation,boxes,out,hitNormal,shape=palmHull,previousRotation=rotation){
+export function palmContact(from,to,rotation,boxes,out,hitNormal,shape=palmHull,previousRotation=rotation,ignoreContact=null){
   const startRotation=previousRotation??rotation;
   const distance=from.distanceTo(to);
   const hasMotion=distance>1e-8;
@@ -897,7 +905,7 @@ export function palmContact(from,to,rotation,boxes,out,hitNormal,shape=palmHull,
       // toute la surface fine entre deux échantillons.
       if(box.heightfield){
         const tCross=thinPalmCrossing(palmPrevious,center,box,candOut,candNormal,vertices.length);
-        if(tCross>=0){
+        if(tCross>=0&&!(ignoreContact&&ignoreContact(box,candNormal))){
           const score=1e6+(1-tCross)*10;
           if(!bestBox||!bestUnoccluded||!bestNotBackface||score>bestScore){
             bestBox=box;bestUnoccluded=true;bestNotBackface=true;bestScore=score;
@@ -908,7 +916,7 @@ export function palmContact(from,to,rotation,boxes,out,hitNormal,shape=palmHull,
       }
       if(box.triMesh){
         const tCross=thinPalmTriCrossing(palmPrevious,center,box,candOut,candNormal,vertices.length,shape.sphereRadius);
-        if(tCross>=0){
+        if(tCross>=0&&!(ignoreContact&&ignoreContact(box,candNormal))){
           const score=1e6+(1-tCross)*10;
           if(!bestBox||!bestUnoccluded||!bestNotBackface||score>bestScore){
             bestBox=box;bestUnoccluded=true;bestNotBackface=true;bestScore=score;
@@ -921,7 +929,7 @@ export function palmContact(from,to,rotation,boxes,out,hitNormal,shape=palmHull,
         const minHalf=Math.min(box.half.x,box.half.y,box.half.z);
         if(stepDist>minHalf+thickness*.4){
           const enter=thinBoxCrossing(palmPrevious,center,box,candOut,candNormal);
-          if(enter>=0&&!isContactFaceOccluded(candOut,candNormal,box,sweepCandidates)){
+          if(enter>=0&&!isContactFaceOccluded(candOut,candNormal,box,sweepCandidates)&&!(ignoreContact&&ignoreContact(box,candNormal))){
             const score=1e6+(1-enter)*10+thinTestDepth;
             if(!bestBox||!bestUnoccluded||!bestNotBackface||score>bestScore){
               bestBox=box;bestUnoccluded=true;bestNotBackface=true;bestScore=score;
@@ -931,10 +939,12 @@ export function palmContact(from,to,rotation,boxes,out,hitNormal,shape=palmHull,
           }
         }
       }
-      const allowUnderside=Boolean(box.heightfield&&!(box.thickness>0)&&hasMotion&&sweepDir.y>0
+      const allowUnderside=Boolean(box.heightfield&&!(box.thickness>0)&&!box.solidGround&&hasMotion&&sweepDir.y>0
         &&from.y<box.height(T.MathUtils.clamp(from.x,box.xMin,box.xMax),T.MathUtils.clamp(from.z,box.zMin,box.zMax)));
-      const depth=object?sat(palmBody,object,candNormal):shapeContact(palmBody,box,candNormal,undefined,allowUnderside);
-      if(depth<=0)continue;
+      const depth=object?sat(palmBody,object,candNormal)
+        :box.triMesh?(shape.sphereRadius?triMeshContact(center,shape.sphereRadius,box,candNormal,from):triMeshContact(center,r,box,candNormal,from))
+        :shapeContact(palmBody,box,candNormal,undefined,allowUnderside);
+      if(depth<=0||(ignoreContact&&ignoreContact(box,candNormal)))continue;
       const unoccluded=object?true:!isContactFaceOccluded(center,candNormal,box,sweepCandidates);
       const notBackface=!hasMotion||candNormal.dot(sweepDir)<.35;
       const better=!bestBox

@@ -2019,7 +2019,7 @@ export function triMeshSweep(from, to, radius, field, outHit, outNormal) {
 
     const s0 = (from.x - ax) * ufx + (from.y - ay) * ufy + (from.z - az) * ufz;
     const s1 = (to.x - ax) * ufx + (to.y - ay) * ufy + (to.z - az) * ufz;
-    const side = Math.abs(s0) > 1e-6 ? (s0 >= 0 ? 1 : -1) : (s1 < 0 ? 1 : -1);
+    const side = Math.abs(s0) > 1e-6 ? (s0 >= 0 ? 1 : -1) : (s1 < 0 ? 1 : (s1 > 0 ? -1 : 1));
     const fnx = ufx * side, fny = ufy * side, fnz = ufz * side;
     const d0 = s0 * side, d1 = s1 * side;
     if (d0 > r && d1 > r) return;
@@ -2041,15 +2041,16 @@ export function triMeshSweep(from, to, radius, field, outHit, outNormal) {
             bnx = fnx; bny = fny; bnz = fnz;
           }
         }
-      } else if (d0 < r && d0 >= -1e-5 && d1 <= 0) {
-        // Already inside skin radius and crossing zero-thickness plane: stop before crossing!
-        const tPlane = Math.max(0, -d0 / vn);
-        if (tPlane <= capT) {
-          const hx = from.x + mx * tPlane;
-          const hy = from.y + my * tPlane;
-          const hz = from.z + mz * tPlane;
-          if (pointInTriangle(hx, hy, hz, ax, ay, az, bx, by, bz, cx, cy, cz)) {
-            bestT = tPlane;
+      } else if (d0 < r && d0 >= -1e-5) {
+        // Already inside skin radius and approaching the plane: stop immediately on the approach side.
+        const tPlane = d1 <= 0 ? Math.max(0, -d0 / vn) : 0;
+        const hx = d1 <= 0 ? from.x + mx * tPlane : from.x - fnx * d0;
+        const hy = d1 <= 0 ? from.y + my * tPlane : from.y - fny * d0;
+        const hz = d1 <= 0 ? from.z + mz * tPlane : from.z - fnz * d0;
+        if (pointInTriangle(hx, hy, hz, ax, ay, az, bx, by, bz, cx, cy, cz)) {
+          const stopT = 0;
+          if (stopT < bestT) {
+            bestT = stopT;
             bnx = fnx; bny = fny; bnz = fnz;
           }
         }

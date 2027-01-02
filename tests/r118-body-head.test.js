@@ -239,5 +239,5 @@ test('VR head tracking stays drift-free in roomscale, smooth under low ceilings,
   assert.match(mainSrc,/updateArmReachCalibration\(bodyCalibration,worldHead,/);
   assert.match(mainSrc,/computeBodyProportions\(bodyCalibration,settings\.size,settings\.arms,true,bodyProportions\)/);
   assert.match(mainSrc,/updateCeilingCrouch\(/);
-  assert.equal(vrTorsoStretch,0.27);
+  assert.equal(vrTorsoStretch,0.48);
 });

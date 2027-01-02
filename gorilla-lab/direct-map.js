@@ -1,15 +1,22 @@
 import {roomMapImportBytes,isEncodedRoomMap,bytesFromBase64,bytesToBase64} from './room-map-link.js';
+import {compactDirectSyncSdp,defaultIceServers} from './direct-sync.js';
 
 const maxChars=Math.ceil(roomMapImportBytes*1.36);
 const chunkSize=16_384;
 const bufferLimit=262_144;
 const signalLimit=4096;
-const iceServers=[{urls:'stun:stun.l.google.com:19302'}];
 
 export function encodeMapSignal(target,map,description){
   const type=description.type==='offer'?'o':'a';
-  const encoded='rtc:'+target+':'+map+':'+type+':'+btoa(description.sdp);
-  return encoded.length<=signalLimit?encoded:null;
+  const tryEncode=sdp=>{
+    try{
+      const encoded='rtc:'+target+':'+map+':'+type+':'+btoa(sdp);
+      return encoded.length<=signalLimit?encoded:null;
+    }catch{return null;}
+  };
+  return tryEncode(description.sdp)
+    ??tryEncode(compactDirectSyncSdp(description.sdp,{aggressive:false}))
+    ??tryEncode(compactDirectSyncSdp(description.sdp,{aggressive:true}));
 }
 export function decodeMapSignal(value){
   const match=/^rtc:(\d{7}):(\d{1,6}):([oa]):([A-Za-z0-9+/=]+)$/.exec(value);
@@ -43,7 +50,7 @@ export function createMapReceiver(validate=isEncodedRoomMap){
   };
 }
 
-export function createDirectMapSession({target,map,upload,onProgress,onSource,onClose}){
+export function createDirectMapSession({target,map,upload,onProgress,onSource,onClose,iceServers=defaultIceServers}){
   const connection=new RTCPeerConnection({iceServers});
   let receiver=upload?null:createMapReceiver();
   let section='full',remainingImages=0;

@@ -33,7 +33,7 @@ import * as T from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { addSpectator } from './cloud-view.js';
 import {normalizeTerrain} from './terrain-edit.js';
-import {triMeshSweep} from './free-mesh.js';
+import {triMeshContact,triMeshSweep} from './free-mesh.js';
 import {texturePresets,seamlessTexture} from './seamless-texture.js';
 import {createFlatControls,createKeyboardState} from './flat-controls.js';
 import {createMobileGame} from './mobile-game.js';
@@ -1615,11 +1615,26 @@ function drawPanel(){
       item(325,486,287,40,'Reprendre le chargement',spectator.resumeMapLoad);
     }
     const vs=spectator.getVoiceState();
-    item(25,533,138,36,vs.enabled?'Quitter vocal':'Vocal',()=>{void spectator.toggleVoice().then(()=>{hudDirty=true;});},vs.enabled?'#356f5f':'#294856');
-    item(171,533,140,36,vs.muted?'Micro coupé':'Micro',()=>{spectator.setVoiceMuted(!vs.muted);hudDirty=true;},vs.muted?'#754738':vs.enabled&&!vs.receiveOnly?'#356f5f':'#294856');
-    item(325,533,287,36,'Capturer le rapport',captureReport);
+    const voicePeers=vs.connectedCount+'/'+(vs.peerCount===1?'1 pair':vs.peerCount+' pairs');
+    const voiceLine=!vs.enabled?(vs.error?'Vocal coupé · '+vs.error:'Vocal coupé'):
+      vs.receiveOnly?(vs.error?'Écoute seule · '+vs.error:'Écoute seule · '+voicePeers):
+      vs.muted?'Micro coupé · '+voicePeers:
+      vs.mode==='ptt'?(vs.pttActive?'PTT actif · '+voicePeers:'PTT prêt · '+voicePeers):
+      'Micro actif · '+voicePeers;
+    if(!spectator.downloadCaption&&!spectator.canResumeMap){
+      item(25,486,186,38,vs.mode==='ptt'?'Mode : PTT':'Mode : Libre',()=>{spectator.setVoiceMode?.(vs.mode==='ptt'?'open':'ptt');hudDirty=true;},vs.mode==='ptt'?'#546947':'#294856');
+      item(221,486,186,38,vs.pttActive?'Relâcher PTT':'Parler (PTT)',()=>{spectator.setVoicePtt?.(!vs.pttActive);hudDirty=true;},vs.pttActive?'#356f5f':'#294856');
+      item(417,486,195,38,vs.enabled?'Quitter vocal':'Activer vocal',()=>{void spectator.toggleVoice().then(()=>{hudDirty=true;});},vs.enabled?'#356f5f':'#294856');
+      item(25,533,286,36,vs.muted?'Micro coupé':'Couper micro',()=>{spectator.setVoiceMuted(!vs.muted);hudDirty=true;},vs.muted?'#754738':vs.enabled&&!vs.receiveOnly?'#356f5f':'#294856');
+      item(325,533,287,36,'Capturer le rapport',captureReport);
+    }else{
+      item(25,533,138,36,vs.enabled?'Quitter vocal':'Vocal',()=>{void spectator.toggleVoice().then(()=>{hudDirty=true;});},vs.enabled?'#356f5f':'#294856');
+      item(171,533,140,36,vs.muted?'Micro coupé':'Micro',()=>{spectator.setVoiceMuted(!vs.muted);hudDirty=true;},vs.muted?'#754738':vs.enabled&&!vs.receiveOnly?'#356f5f':'#294856');
+      item(325,533,287,36,'Capturer le rapport',captureReport);
+    }
     item(25,579,286,44,'Déconnecter',()=>spectator.leave());
     item(325,579,287,44,'Fermer',()=>menu=false);
+    c.fillStyle=vs.error?'#f09a88':'#c4d5d8';c.font='17px system-ui';c.fillText(voiceLine,25,645,587);
     panel.texture.needsUpdate=true;
     return;
   }
@@ -2475,9 +2490,9 @@ function character(frame,space,pose,dt,inputDt=dt,strokeDt=dt){
       const proxyDrag=i===0?(inVR&&settings.vrTravel===1&&swimming?0:3+settings.grip):0;
       let solveDrag=proxyDrag;
       if(i===0&&solveDrag>0&&inVR&&settings.vrTravel===1){
-        let launching=velocity.y>.15;
+        let launching=velocity.y>.12||Math.hypot(velocity.x,velocity.z)>.85;
         if(!launching)for(let k=0;k<locomotion.hands.length;k++)if(locomotion.hands[k].releaseTime>0){launching=true;break;}
-        if(launching)solveDrag=0;
+        solveDrag=launching?0:1.2+settings.grip*.18;
       }
       const supported=solve(point,radius,arena.boxes,velocity,0,solveDrag,dt,i===0?walkingSupport:null);
       grounded=grounded||i===0&&supported;
@@ -2552,13 +2567,15 @@ function character(frame,space,pose,dt,inputDt=dt,strokeDt=dt){
     const h=hands[hi];
     if(inVR&&h.valid){
       const onSurface=h.surface||h.groundContact;
-      const freeVisual=!onSurface&&!h.held&&!h.remoteHeld;
-      h.mesh.position.copy(onSurface?h.anchor:h.held||h.remoteHeld?h.target:h.locomotionTarget).addScaledVector(appliedMove,onSurface?0:1);
+      const lightTool=Boolean(h.held?.toolHold);
+      const freeVisual=!onSurface&&(!h.held||lightTool||h.hasSupport)&&!h.remoteHeld;
+      h.mesh.position.copy(onSurface?h.anchor:(h.held&&!lightTool&&!h.hasSupport)||h.remoteHeld?h.target:h.locomotionTarget).addScaledVector(appliedMove,onSurface?0:1);
       if(freeVisual&&settings.collisions){
         scratch.copy(palmCenter).applyQuaternion(h.mesh.quaternion);
         point.copy(h.mesh.position).add(scratch);
         let clamped=false;
         const state=locomotion.hands[hi];
+        const handRef=state?.tracked&&state.previousPalm?state.previousPalm:worldHead;
         const reachPad=Math.max(.65,(state?.reachAssist||0)+.40);
         if(state&&state.releaseTime>0&&state.releaseSurface&&!state.releaseSurface.heightfield&&activeBoxes.includes(state.releaseSurface)){
           locomotion.supportBoxes[0]=state.releaseSurface;
@@ -2569,8 +2586,11 @@ function character(frame,space,pose,dt,inputDt=dt,strokeDt=dt){
         }
         for(const field of activeBoxes){
           if(field.triMesh){
-            if(state?.tracked&&state.previousPalm&&triMeshSweep(state.previousPalm,point,.036,field,prior,playerNormal)>=0){
-              point.copy(prior).addScaledVector(playerNormal,.002);
+            if(triMeshSweep(handRef,point,.036,field,prior,playerNormal)>=0){
+              point.copy(prior);
+              const overlap=triMeshContact(point,.036,field,candidate,handRef);
+              if(overlap>0)point.addScaledVector(playerNormal,overlap);
+              point.addScaledVector(playerNormal,.002);
               clamped=true;
             }
             continue;
@@ -2590,7 +2610,7 @@ function character(frame,space,pose,dt,inputDt=dt,strokeDt=dt){
           if(worldHead.y>=top-.036&&point.y<top&&point.y>=top-Math.max(reachPad,(field.thickness||0)+.1)){point.y=top;clamped=true;}
         }
         prior.copy(point);
-        solve(point,.036,activeBoxes,null);
+        solve(point,.036,activeBoxes,null,0,0,0,null,handRef);
         if(clamped||point.distanceToSquared(prior)>1e-12)h.mesh.position.copy(point).sub(scratch);
       }
       h.gripPosition.add(appliedMove);

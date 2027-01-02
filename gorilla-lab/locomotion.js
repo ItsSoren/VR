@@ -13,15 +13,15 @@ const BARE_PALM_SHAPE = Object.freeze({
   thickness: palmContactRadius * 2,
 });
 
-const HISTORY_SECONDS = .065;
-const IDLE_RESET_SECONDS = .028;
+const HISTORY_SECONDS = .085;
+const IDLE_RESET_SECONDS = .050;
 const BREAKAWAY_SECONDS = .027;
 const FAST_SLAP_SECONDS = .0115;
 const MIN_SPEED_DURATION = .002;
 const RELEASE_SECONDS = .08;
 export const TRACKING_GAP_SECONDS = .12;
-const STICK_DISTANCE = .040;
-const FLOOR_SWEEP_MISS_STICK = .012;
+const STICK_DISTANCE = .016;
+const FLOOR_SWEEP_MISS_STICK = .006;
 const UNSTICK_DISTANCE = .55;
 const FLOOR_UNSTICK_DISTANCE = .20;
 const REACH_STICK_MARGIN = .12;
@@ -101,22 +101,28 @@ export class GorillaLocomotion {
 
   sweep(state, from, to) {
     let boxes = this.boxes;
+    let ignoreContact = null;
+    const motionAlong = this.handMotion.subVectors(to, from).dot(state.normal);
     if (state.releaseTime > 0 && boxes.includes(state.releaseSurface) &&
-        (this.handMotion.subVectors(to, from).dot(state.normal) >= 0 ||
-         this.flight.dot(state.normal) > 0)) {
-      this.castBoxes.length = 0;
-      for (const box of boxes) if (box !== state.releaseSurface) this.castBoxes.push(box);
-      boxes = this.castBoxes;
+        (motionAlong >= 0 || (this.flight.dot(state.normal) > 0 && motionAlong > -.12))) {
+      const surface = state.releaseSurface;
+      if (surface.triMesh || surface.heightfield) {
+        ignoreContact = (box, normal) => box === surface && normal.dot(state.normal) > .7;
+      } else {
+        this.castBoxes.length = 0;
+        for (const box of boxes) if (box !== surface) this.castBoxes.push(box);
+        boxes = this.castBoxes;
+      }
     }
-    return this.cast(state, from, to, boxes);
+    return this.cast(state, from, to, boxes, true, ignoreContact);
   }
 
-  cast(state, from, to, boxes, rotate = true) {
+  cast(state, from, to, boxes, rotate = true, ignoreContact = null) {
     const {hand, supportShape, previousRotation} = state;
     const rotation = supportShape ? hand.supportRotation : hand.mesh.quaternion;
     const shape = supportShape ?? BARE_PALM_SHAPE;
     return this.palmContact(from, to, rotation, boxes, this.hit, this.hitNormal, shape,
-      rotate && supportShape && state.tracked ? previousRotation : rotation);
+      rotate && supportShape && state.tracked ? previousRotation : rotation, ignoreContact);
   }
 
   move({head, dt, inputDt = dt, gravity, settings, boxes, velocity, movement, reach, inWater = false}) {
@@ -154,7 +160,8 @@ export class GorillaLocomotion {
       hand.surface = null;
       hand.groundContact = false;
       state.releaseTime = Math.max(0, state.releaseTime - dt);
-      state.eligible = hand.valid && ((!hand.held && !hand.remoteHeld) || hand.hasSupport) && settings.movement !== false;
+      const lightTool = Boolean(hand.held?.toolHold);
+      state.eligible = hand.valid && ((!hand.held && !hand.remoteHeld) || hand.hasSupport || lightTool) && settings.movement !== false;
       if (!state.eligible) {
         if (state.tracked && (state.hadContact || previous || state.releaseSurface)) this.clearHistory();
         state.releaseSurface = null;
@@ -173,7 +180,7 @@ export class GorillaLocomotion {
         palmTarget.subVectors(hand.target, head);
       }
       let reachAssist = 0, statureReach = 0, handReach = reach;
-      if (state.eligible && !hand.held && !hand.remoteHeld) {
+      if (state.eligible && ((!hand.held && !hand.remoteHeld) || lightTool)) {
         const rawPalmY = palmTarget.y;
         // Map the lowered controller to the longer virtual arm while keeping horizontal reach intact.
         const lower = Math.min(1, Math.max(0, (-palmTarget.y - .39) / .33));
@@ -504,7 +511,7 @@ export class GorillaLocomotion {
     const jump = this.settings.jump ?? 5;
     const weight = this.settings.weight ?? 5;
     const speed = this.average.length();
-    const releaseMinSpeed = 1.15 + .03 * weight;
+    const releaseMinSpeed = .45 + .02 * weight;
     const breakawaySpeed = 2.2 + .04 * weight;
     const wallBreakawaySpeed = 3.2 + .04 * weight;
     const fastSlapSpeed = 4.2 + .06 * weight;

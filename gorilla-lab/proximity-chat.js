@@ -198,11 +198,28 @@ function setAudioParam(param, value, ctx) {
   }
 }
 
-function setListenerTransform(listener, x, y, z, yaw, ctx) {
+function setListenerTransform(listener, x, y, z, yaw, ctx, quaternion) {
   if (!listener) return;
-  const fx = -Math.sin(yaw);
-  const fy = 0;
-  const fz = -Math.cos(yaw);
+  let fx, fy, fz, ux, uy, uz;
+  if (quaternion && Number.isFinite(quaternion.x) && Number.isFinite(quaternion.y) &&
+      Number.isFinite(quaternion.z) && Number.isFinite(quaternion.w)) {
+    const qx = quaternion.x, qy = quaternion.y, qz = quaternion.z, qw = quaternion.w;
+    // Rotate forward (0, 0, -1) by quaternion.
+    fx = -2 * (qx * qz + qw * qy);
+    fy = -2 * (qy * qz - qw * qx);
+    fz = -(1 - 2 * (qx * qx + qy * qy));
+    // Rotate up (0, 1, 0) by quaternion.
+    ux = 2 * (qx * qy - qw * qz);
+    uy = 1 - 2 * (qx * qx + qz * qz);
+    uz = 2 * (qy * qz + qw * qx);
+  } else {
+    fx = -Math.sin(yaw);
+    fy = 0;
+    fz = -Math.cos(yaw);
+    ux = 0;
+    uy = 1;
+    uz = 0;
+  }
   if ('positionX' in listener && listener.positionX) {
     setAudioParam(listener.positionX, x, ctx);
     setAudioParam(listener.positionY, y, ctx);
@@ -214,11 +231,11 @@ function setListenerTransform(listener, x, y, z, yaw, ctx) {
     setAudioParam(listener.forwardX, fx, ctx);
     setAudioParam(listener.forwardY, fy, ctx);
     setAudioParam(listener.forwardZ, fz, ctx);
-    setAudioParam(listener.upX, 0, ctx);
-    setAudioParam(listener.upY, 1, ctx);
-    setAudioParam(listener.upZ, 0, ctx);
+    setAudioParam(listener.upX, ux, ctx);
+    setAudioParam(listener.upY, uy, ctx);
+    setAudioParam(listener.upZ, uz, ctx);
   } else if (typeof listener.setOrientation === 'function') {
-    listener.setOrientation(fx, fy, fz, 0, 1, 0);
+    listener.setOrientation(fx, fy, fz, ux, uy, uz);
   }
 }
 
@@ -349,9 +366,11 @@ export function createProximityChat({
   let selfId = 0;
 
   let localStream = null;
+  let pendingMicPromise = null;
   let localSource = null;
   let localAnalyser = null;
   const localSampleHolder = {floatSamples: null, byteSamples: null};
+  const maxIceRestarts = 3;
 
   let audioContext = null;
   let ownsAudioContext = false;
@@ -462,28 +481,40 @@ export function createProximityChat({
 
   function attachLocalTracksToPeer(peer) {
     const pc = peer.pc;
-    if (!pc) return;
+    if (!pc) return false;
     const tracks = localStream?.getAudioTracks?.() || [];
     if (tracks.length) {
       const senders = typeof pc.getSenders === 'function' ? pc.getSenders() : [];
+      const transceivers = typeof pc.getTransceivers === 'function' ? pc.getTransceivers() : [];
       const audioSender = senders.find(s => !s?.track || s.track.kind === 'audio');
+      const audioTx = transceivers.find(t => t?.sender === audioSender || t?.receiver?.track?.kind === 'audio');
+      let changed = false;
       for (const track of tracks) {
-        if (audioSender && typeof audioSender.replaceTrack === 'function' && senders.some(s => s?.track === track) === false && peer.attachedTrack) {
+        if (senders.some(s => s?.track === track)) continue;
+        if (audioSender && typeof audioSender.replaceTrack === 'function') {
           try { audioSender.replaceTrack(track)?.catch?.(() => {}); } catch {}
+          if (audioTx && audioTx.direction && audioTx.direction !== 'sendrecv') {
+            try { audioTx.direction = 'sendrecv'; } catch {}
+            changed = true;
+          }
           peer.attachedTrack = true;
         } else if (typeof pc.addTrack === 'function' && !peer.attachedTrack) {
           try {
             pc.addTrack(track, localStream);
             peer.attachedTrack = true;
+            changed = true;
           } catch {}
         }
       }
+      return changed;
     } else if (typeof pc.addTransceiver === 'function' && !peer.addedTransceiver && !peer.attachedTrack) {
       try {
-        pc.addTransceiver('audio', {direction: 'recvonly'});
+        const direction = receiveOnly ? 'recvonly' : 'sendrecv';
+        pc.addTransceiver('audio', {direction});
         peer.addedTransceiver = true;
       } catch {}
     }
+    return false;
   }
 
   function detachPeerAudio(peer) {
@@ -597,6 +628,30 @@ export function createProximityChat({
     }
   }
 
+  function scheduleIceRestart(peer) {
+    if (peer.disposed || !peer.pc || peer.iceRestarts >= maxIceRestarts) return;
+    if (peer.iceRestartTimer) return;
+    if (!peer.initiator) return;
+    const delay = 1500 * (2 ** peer.iceRestarts);
+    peer.iceRestartTimer = setTimeout(() => {
+      peer.iceRestartTimer = null;
+      if (peer.disposed || !peer.pc || peer.connected) return;
+      peer.iceRestarts++;
+      peer.answerAccepted = false;
+      peer.renegotiating = true;
+      peer.pendingSignal = null;
+      createAndQueueOffer(peer, {iceRestart: true});
+    }, delay);
+    peer.iceRestartTimer?.unref?.();
+  }
+
+  function clearIceRestartTimer(peer) {
+    if (peer.iceRestartTimer) {
+      clearTimeout(peer.iceRestartTimer);
+      peer.iceRestartTimer = null;
+    }
+  }
+
   function updatePeerConnectionState(peer) {
     const pc = peer.pc;
     if (!pc) return;
@@ -605,10 +660,21 @@ export function createProximityChat({
     const isConnected = state === 'connected' || iceState === 'connected' || iceState === 'completed';
     if (isConnected) {
       peer.connected = true;
+      peer.iceRestarts = 0;
+      clearIceRestartTimer(peer);
       peer.pendingSignal = null;
       emitStatus('connected');
-    } else if (state === 'failed' || state === 'closed' || state === 'disconnected' || iceState === 'failed' || iceState === 'closed') {
+    } else if (state === 'failed' || iceState === 'failed' || state === 'disconnected' || iceState === 'disconnected') {
       peer.connected = false;
+      if (state === 'failed' || iceState === 'failed') {
+        clearIceRestartTimer(peer);
+        scheduleIceRestart(peer);
+      } else {
+        scheduleIceRestart(peer);
+      }
+    } else if (state === 'closed' || iceState === 'closed') {
+      peer.connected = false;
+      clearIceRestartTimer(peer);
     }
   }
 
@@ -616,6 +682,7 @@ export function createProximityChat({
     const peer = peers.get(peerId);
     if (!peer) return;
     peer.disposed = true;
+    clearIceRestartTimer(peer);
     peer.pendingSignal = null;
     peer.connected = false;
     detachPeerAudio(peer);
@@ -665,6 +732,9 @@ export function createProximityChat({
       lastRemoteAnswerSdp: null,
       pendingSignal: null,
       connected: false,
+      renegotiating: false,
+      iceRestarts: 0,
+      iceRestartTimer: null,
       chain: Promise.resolve(),
       remoteStream: null,
       audioEl: null,
@@ -699,18 +769,22 @@ export function createProximityChat({
     return peer;
   }
 
-  function createAndQueueOffer(peer) {
+  function createAndQueueOffer(peer, {iceRestart = false} = {}) {
     peer.initiatedOffer = true;
     peer.makingOffer = true;
     peer.chain = peer.chain.then(async () => {
-      if (peer.disposed || !peer.pc || peer.answerAccepted) return;
+      if (peer.disposed || !peer.pc || (!iceRestart && peer.answerAccepted)) return;
       try {
+        if (pendingMicPromise) {
+          try { await pendingMicPromise; } catch {}
+          if (peer.disposed || !peer.pc || (!iceRestart && peer.answerAccepted)) return;
+        }
         attachLocalTracksToPeer(peer);
-        const offer = await peer.pc.createOffer();
+        const offer = iceRestart ? await peer.pc.createOffer({iceRestart: true}) : await peer.pc.createOffer();
         if (peer.disposed || !peer.pc) return;
         await peer.pc.setLocalDescription(offer);
         await waitForIceGathering(peer.pc);
-        if (peer.disposed || !peer.pc || peer.answerAccepted || peer.connected) return;
+        if (peer.disposed || !peer.pc || (!iceRestart && !peer.renegotiating && (peer.answerAccepted || peer.connected))) return;
         const localDesc = peer.pc.localDescription || offer;
         const encoded = encodeVoiceSignal(peer.id, localDesc);
         if (encoded) peer.pendingSignal = encoded;
@@ -748,14 +822,16 @@ export function createProximityChat({
 
     if (!localStream) {
       if (mediaDevices && typeof mediaDevices.getUserMedia === 'function') {
+        const request = mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+        pendingMicPromise = request.then(() => {}, () => {});
         try {
-          const stream = await mediaDevices.getUserMedia({
-            audio: {
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true,
-            },
-          });
+          const stream = await request;
           if (!enabled) {
             const tracks = stream?.getTracks?.() || stream?.getAudioTracks?.() || [];
             for (const track of tracks) {
@@ -769,7 +845,13 @@ export function createProximityChat({
           applyTrackGating();
           attachLocalAnalyser();
           for (const peer of peers.values()) {
-            attachLocalTracksToPeer(peer);
+            const hadTrack = peer.attachedTrack;
+            const changed = attachLocalTracksToPeer(peer);
+            if ((changed || (!hadTrack && peer.attachedTrack)) && peer.initiator && (peer.answerAccepted || peer.connected)) {
+              peer.answerAccepted = false;
+              peer.renegotiating = true;
+              createAndQueueOffer(peer, {iceRestart: false});
+            }
           }
           emitStatus('ready');
         } catch (err) {
@@ -777,6 +859,8 @@ export function createProximityChat({
           receiveOnly = true;
           emitError(err?.message || 'Microphone unavailable');
           emitStatus('receive-only');
+        } finally {
+          pendingMicPromise = null;
         }
       } else {
         micReady = false;
@@ -928,6 +1012,7 @@ export function createProximityChat({
         await peer.pc.setRemoteDescription(description);
         peer.remoteDescSet = true;
         peer.answerAccepted = true;
+        peer.renegotiating = false;
         peer.pendingSignal = null;
       } catch (err) {
         if (!peer.disposed) {
@@ -939,22 +1024,33 @@ export function createProximityChat({
     return true;
   }
 
-  function nextSignal(time = now()) {
+  function peekSignal(time = now()) {
     const current = Number.isFinite(time) ? time : now();
     if (current - lastSignalAt < signalIntervalMs) return null;
 
     const pending = [];
     for (const peer of peers.values()) {
-      if (peer.pendingSignal && !peer.connected && !peer.answerAccepted) {
+      if (peer.pendingSignal && (!peer.connected || peer.renegotiating) && !peer.answerAccepted) {
         pending.push(peer);
       }
     }
     if (!pending.length) return null;
 
     const index = rrIndex % pending.length;
-    rrIndex = (index + 1) % pending.length;
-    lastSignalAt = current;
     return pending[index].pendingSignal;
+  }
+
+  function markSignalSent(time = now()) {
+    const current = Number.isFinite(time) ? time : now();
+    rrIndex = (rrIndex + 1) % maxRemotePeers;
+    lastSignalAt = current;
+  }
+
+  function nextSignal(time = now()) {
+    const chosen = peekSignal(time);
+    if (!chosen) return null;
+    markSignalSent(time);
+    return chosen;
   }
 
   function updateSpatial(listenerPose, peerPoses, dt = 0.016) {
@@ -962,9 +1058,10 @@ export function createProximityChat({
     const ly = Number.isFinite(listenerPose?.y) ? listenerPose.y : 0;
     const lz = Number.isFinite(listenerPose?.z) ? listenerPose.z : 0;
     const yaw = Number.isFinite(listenerPose?.yaw) ? listenerPose.yaw : 0;
+    const quaternion = listenerPose?.quaternion ?? null;
 
     if (audioContext?.listener) {
-      setListenerTransform(audioContext.listener, lx, ly, lz, yaw, audioContext);
+      setListenerTransform(audioContext.listener, lx, ly, lz, yaw, audioContext, quaternion);
     }
 
     if (isLocalTransmitActive() && localAnalyser) {
@@ -1063,6 +1160,8 @@ export function createProximityChat({
     getState,
     syncPeers,
     receiveSignal,
+    peekSignal,
+    markSignalSent,
     nextSignal,
     updateSpatial,
     getLocalLevel,

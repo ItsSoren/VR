@@ -12,7 +12,7 @@ const maxObjectType=53, freshness=4400, maxValueLength=64000;
 export const maxRoomSourceLength=4096,maxSyncedHinges=512;
 const protocolVersion=6;
 // TurboWarp regroupe les mises à jour : un seul paquet toutes les 100 ms par client actif.
-const playerInterval=100, spectatorInterval=200, repeatShotsFor=450, maxShotEvents=6;
+const playerInterval=100, directInterval=25, relayKeepaliveMs=500, spectatorInterval=200, repeatShotsFor=450, maxShotEvents=6;
 const digits=(n,width)=>Math.round(n).toString().padStart(width,'0');
 export function roomCode(value){return String(value).trim().toUpperCase().replace(/[\s-]/g,'');}
 export function mapCode(value){
@@ -38,11 +38,12 @@ export function decodePose(value,now=Date.now()){
 
 // Le relais transporte des états et des intentions. L’hôte garde l’autorité sur la physique.
 export function createCloudClient({onStatus=()=>{},onPose=()=>{},onPeer=()=>{},onAction=()=>{},onShot=()=>{},
-    adaptive=false,Socket=globalThis.WebSocket,now=Date.now,monotonicNow=now===Date.now?()=>performance.now():now,random=Math.random}={}){
+    adaptive=false,Socket=globalThis.WebSocket,relayUrl=socketURL,now=Date.now,monotonicNow=now===Date.now?()=>performance.now():now,random=Math.random}={}){
   const senders=new Map(),sentTimes=new Map();
   let lastEcho=-Infinity,lastMotion='',lastEntity='',lastEntityAt=-Infinity;
   const clockStart=monotonicNow(),wallStart=now();
-  let socket=null,role=null,code='',id=0,channel='',lastSend=-Infinity,remote=null,openedAt=0,startedAt=0;
+  let socket=null,role=null,code='',id=0,channel='',lastSend=-Infinity,lastRelaySend=-Infinity,remote=null,openedAt=0,startedAt=0;
+  let lastDirect=null,lastDirectOpen=0;
   let retryAt=Infinity,retries=0,state='offline',localReady=false,localMap=-1;
   let actionNumber=0,pendingActions=[],collisionAt=Infinity,hostProbe=350,firstHostSend=Infinity;
   let shotNumber=0,pendingShots=[];
@@ -88,6 +89,7 @@ export function createCloudClient({onStatus=()=>{},onPose=()=>{},onPeer=()=>{},o
   function leave(){
     closeSocket();
     role=null;code='';retryAt=Infinity;localReady=false;localMap=-1;pendingActions=[];pendingShots=[];
+    lastSend=lastRelaySend=-Infinity;lastDirect=null;lastDirectOpen=0;
     sentTimes.clear();lastEcho=lastEntityAt=-Infinity;lastMotion=lastEntity='';
     disconnectPeers(true);
     status('offline','Hors ligne');
@@ -195,7 +197,7 @@ export function createCloudClient({onStatus=()=>{},onPose=()=>{},onPeer=()=>{},o
   }
   function openSocket(){
     let ws;
-    try{ws=new Socket(socketURL);}catch{return false;}
+    try{ws=new Socket(relayUrl);}catch{return false;}
     socket=ws;startedAt=monotonicNow();lastSend=-Infinity;firstHostSend=Infinity;
     status('connecting','Connexion à TurboWarp · salon '+code);
     ws.onopen=()=>{
@@ -283,8 +285,14 @@ export function createCloudClient({onStatus=()=>{},onPose=()=>{},onPeer=()=>{},o
     }
     if(socket&&socket.readyState===0&&time-startedAt>10_000){closeSocket();retry(1006);}
     networkStats.bufferedBytes=socket?.bufferedAmount??0;
-    const interval=role==='pc'?spectatorInterval:adaptive&&senders.size===1?50:playerInterval;
-    if(!data||!role||socket?.readyState!==1||networkStats.bufferedBytes>4096||time-openedAt<(role==='vr'?hostProbe:350)||time-lastSend<interval)return false;
+    const direct=data?.direct??null;
+    lastDirect=direct;
+    const directOpen=direct?.openCount?direct.openCount():0;
+    lastDirectOpen=directOpen;
+    const hasDirect=directOpen>0&&role!=='pc';
+    const relayReady=Boolean(socket?.readyState===1&&networkStats.bufferedBytes<=4096&&time-openedAt>=(role==='vr'?hostProbe:350));
+    const interval=role==='pc'?spectatorInterval:hasDirect?directInterval:playerInterval;
+    if(!data||!role||(!relayReady&&!hasDirect)||time-lastSend<interval)return false;
     if(role==='player'){
       const active=peerPoses().filter(p=>p.role==='player');
       const incumbent=active.find(p=>p.channel===channel);
@@ -308,11 +316,11 @@ export function createCloudClient({onStatus=()=>{},onPose=()=>{},onPeer=()=>{},o
     if(adaptive&&role==='player'&&state==='open'&&remote?.map===localMap&&
       !pendingActions.length&&!pendingShots.length&&!data.roomSource&&moving===lastMotion&&time-lastSend<250)return false;
     const delta=networkStats.bufferedBytes===0?data.objectFeed?.(time):null;
-    const echoes=adaptive&&time-lastEcho>=500?peerPoses().filter(p=>p.role!=='pc'&&p.map===localMap)
+    const echoes=adaptive&&time-lastEcho>=(hasDirect?250:500)?peerPoses().filter(p=>p.role!=='pc'&&p.map===localMap)
       .map(p=>({id:p.id,stamp:p.time,wait:Math.min(999,Math.round(time-p.arrival))})):[];
     const entityText=role==='vr'&&data.entities?packEntities(data.entities):null;
     const entities=entityText!==null&&(entityText!==lastEntity||time-lastEntityAt>=1000)?entityText:null;
-    const source=role==='vr'||data.roomSource?.startsWith('rtc:')||data.roomSource?.startsWith('photo:')||data.roomSource?.startsWith('vc:')?data.roomSource:null;
+    const source=role==='vr'||data.roomSource?.startsWith('rtc:')||data.roomSource?.startsWith('ds:')||data.roomSource?.startsWith('photo:')||data.roomSource?.startsWith('vc:')?data.roomSource:null;
     const payload=packOnlineSource(source,echoes,entities);
     if(payload!==source&&(echoes.length||entities!==null)){
       if(echoes.length)lastEcho=time;
@@ -323,27 +331,56 @@ export function createCloudClient({onStatus=()=>{},onPose=()=>{},onPeer=()=>{},o
       shots:pendingShots,score:data.score,
       roomSource:payload,hinges:role==='vr'?data.hinges:null,
     });
+    const isReliable=Boolean(delta?.full||pendingActions.length>0||pendingShots.length>0||entities!==null||(role==='vr'&&data.hinges?.length));
+    const directSent=hasDirect&&direct?.broadcast?direct.broadcast(value,{reliable:isReliable}):0;
+    const readyNonSpectator=peerPoses().filter(p=>p.role!=='pc'&&p.ready&&p.map===localMap);
+    const allPeersDirect=directSent>0&&readyNonSpectator.length>0&&readyNonSpectator.every(p=>direct.hasPeer?.(p.id));
+    const hasRelaySignal=Boolean(data.roomSource&&(
+      data.roomSource.startsWith('part:')||data.roomSource.startsWith('gzip:')||
+      data.roomSource.startsWith('https:')||data.roomSource.startsWith('rtc:')||
+      data.roomSource.startsWith('ds:')||data.roomSource.startsWith('vc:')||
+      data.roomSource.startsWith('photo:')
+    ));
+    const relayDue=time-lastRelaySend>=playerInterval;
+    const needRelay=relayReady&&((!allPeersDirect&&relayDue)||hasRelaySignal||time-lastRelaySend>=relayKeepaliveMs);
+    if(!needRelay&&directSent===0)return false;
     lastSend=time;lastMotion=moving;
     if(adaptive){
       sentTimes.set(wallTime,time);
       if(sentTimes.size>64)sentTimes.delete(sentTimes.keys().next().value);
     }
     if(role==='vr')firstHostSend=Math.min(firstHostSend,time);
-    socket.send(JSON.stringify({method:'set',name:channel,value})+'\n');
-    networkStats.sent++;networkStats.bytesSent+=value.length;
+    if(needRelay){
+      lastRelaySend=time;
+      socket.send(JSON.stringify({method:'set',name:channel,value})+'\n');
+      networkStats.sent++;networkStats.bytesSent+=value.length;
+    }else if(directSent>0){
+      networkStats.sent++;networkStats.bytesSent+=value.length;
+    }
+    return true;
+  }
+  function receiveDirect(peerId,value,time=monotonicNow()){
+    if(!role||typeof value!=='string'||!value.length)return false;
+    const existing=senders.get(peerId)?.pose;
+    const peerRole=existing?.role??(role==='vr'?'player':'vr');
+    const peerChannel=existing?.channel??('p2p:'+peerId);
+    receive(peerRole,peerChannel,{value},time);
     return true;
   }
   function roomTiming(){
     const peers=peerPoses().filter(p=>p.role!=='pc');
     const count=role?1+peers.length:0;
+    const tNow=monotonicNow();
     const samples=peers.flatMap(p=>{
-      const values=(senders.get(p.id)?.roundTrips??[]).filter(s=>monotonicNow()-s.at<8000)
+      const p2p=lastDirect?.peerRtt?lastDirect.peerRtt(p.id,tNow):null;
+      if(p2p!==null)return [p2p];
+      const values=(senders.get(p.id)?.roundTrips??[]).filter(s=>tNow-s.at<8000)
         .map(s=>s.ms).sort((a,b)=>a-b);
       return values.length?[Math.round(values[Math.ceil(values.length*.95)-1])]:[];
     });
-    return {count,targetMs:roomLatencyBudget(count),p95Ms:samples.length?Math.max(...samples):null,measuredPeers:samples.length};
+    return {count,targetMs:roomLatencyBudget(count),p95Ms:samples.length?Math.max(...samples):null,measuredPeers:samples.length,transport:lastDirectOpen>0?'p2p':'relay'};
   }
-  return {join,leave,tick,sendAction,queueShot,get stats(){return {...networkStats,peerTiming:peerTiming(),roomTiming:roomTiming()};},get role(){return role;},get id(){return id;},get code(){return code;},get state(){return state;},
+  return {join,leave,tick,receiveDirect,sendAction,queueShot,get stats(){return {...networkStats,peerTiming:peerTiming(),roomTiming:roomTiming()};},get role(){return role;},get id(){return id;},get code(){return code;},get state(){return state;},
     get remote(){return remote;},get peers(){return peerPoses();}};
 }
 

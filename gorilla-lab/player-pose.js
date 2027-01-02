@@ -3,7 +3,7 @@ const standingEyeBase=.43, sizeStep=.088;
 const REF_STANDING_HEIGHT=1.70, REF_OBSERVED_REACH=.78;
 const MIN_PLAYER_HEIGHT=.65, MAX_PLAYER_HEIGHT=2.35;
 const MIN_VALID_SAMPLE=.55, MAX_VALID_SAMPLE=2.50;
-export const vrTorsoStretch=.27;
+export const vrTorsoStretch=.48;
 export function standingEyeHeight(size,inVR=false) {
   return standingEyeBase+sizeStep*size-(inVR?.13:0);
 }
@@ -14,7 +14,7 @@ export function avatarSizeFromHeight(height) {
   return Math.max(1,Math.min(10,(height-standingEyeBase)/sizeStep));
 }
 export function extraGroundReach(size,lowered) {
-  return Math.max(0,standingEyeHeight(size??3)-standingEyeHeight(3))*lowered;
+  return Math.max(0,standingEyeHeight(size??3,true)-standingEyeHeight(3,true))*lowered;
 }
 
 export function calibratedHeight(previous, sample) {
@@ -221,7 +221,7 @@ export function bodyProxyHeight(index,headHeight,inVR,scale=1){
   if(index===2)return headHeight;
   if(index===0)return bodyProxyRadius(0,inVR,scale);
   const s=inVR&&Number.isFinite(scale)?clamp(scale,.78,1.18):1;
-  return inVR?Math.max(bodyProxyRadius(0,true,s),headHeight-.24*s):Math.max(.26,headHeight*.57);
+  return inVR?Math.max(bodyProxyRadius(0,true,s),headHeight-.20*s):Math.max(.26,headHeight*.57);
 }
 
 // Separate clamped simulation step from true controller sample duration (up to trackingGap).

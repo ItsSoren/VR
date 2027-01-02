@@ -29,7 +29,7 @@ test('compact VR body uses smaller tangent foot proxy and head-relative torso',(
   assert.ok(bodyProxyHeight(1,.8,true)>.4);
   assert.ok(bodyProxyHeight(1,.3,true)<.3);
   assert.ok(standingEyeHeight(5,true)<standingEyeHeight(5,false));
-  assert.ok(vrTorsoStretch<.3);
+  assert.ok(vrTorsoStretch>=.45&&vrTorsoStretch<=.55);
 });
 
 test('remote menu status uses reserved avatar bits and does not extend packets',()=>{
