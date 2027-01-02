@@ -13,14 +13,15 @@ const BARE_PALM_SHAPE = Object.freeze({
   thickness: palmContactRadius * 2,
 });
 
-const HISTORY_SECONDS = .085;
-const IDLE_RESET_SECONDS = .050;
+const HISTORY_SECONDS = .080;
+const IDLE_RESET_SECONDS = .045;
 const BREAKAWAY_SECONDS = .027;
 const FAST_SLAP_SECONDS = .0115;
 const MIN_SPEED_DURATION = .002;
-const RELEASE_SECONDS = .08;
+const RELEASE_SECONDS = .06;
 export const TRACKING_GAP_SECONDS = .12;
 const STICK_DISTANCE = .016;
+const FLOOR_LIFT_RELEASE = .003;
 const FLOOR_SWEEP_MISS_STICK = .006;
 const UNSTICK_DISTANCE = .55;
 const FLOOR_UNSTICK_DISTANCE = .20;
@@ -243,11 +244,12 @@ export class GorillaLocomotion {
         const onFloor = normal.y > .55;
         const unstickDistance = onFloor ? FLOOR_UNSTICK_DISTANCE : UNSTICK_DISTANCE;
         const overstretched = tangentialSq > unstickDistance ** 2;
-        // On floors, avoid keeping a hand magnetically glued when the actual sweep clears the surface
-        // during lateral/arm-swing motion; keep full stick tolerance for stationary vertical jitter.
+        // On floors (true Gorilla Tag 2-pass feel), lifting the palm upward past FLOOR_LIFT_RELEASE
+        // detaches immediately on Frame 1 instead of staying magnetically glued to the grass.
+        const liftingOffFloor = !surface && onFloor && !state.supportShape && liftDistance > FLOOR_LIFT_RELEASE;
         const maxStickLift = (!surface && onFloor && !state.supportShape && tangentialSq > .015 ** 2)
           ? FLOOR_SWEEP_MISS_STICK : STICK_DISTANCE;
-        const nearAnchor = liftDistance <= maxStickLift && !overstretched &&
+        const nearAnchor = !liftingOffFloor && liftDistance <= maxStickLift && !overstretched &&
           hand.anchor.distanceToSquared(head) <= (handReach + REACH_STICK_MARGIN) ** 2;
         if (nearAnchor && (!surface || (!state.supportShape && surface === previous && this.hitNormal.dot(normal) > .7))) {
           surface = previous;
@@ -416,6 +418,14 @@ export class GorillaLocomotion {
         hasContact = true;
         if (state.normal.y < -.55) underSurface = true;
         else otherSupport = true;
+      } else if (state.eligible && this.boxes?.length) {
+        // Pass-2 hand placement: ensure a released/free palm never ends up embedded inside
+        // forest heightfields or curved boyau triMesh geometry after body motion.
+        const pass2Hit = this.cast(state, previousPalm, previousPalm, this.boxes, false);
+        if (pass2Hit) {
+          previousPalm.copy(this.hit);
+          hand.anchor.copy(previousPalm).sub(offset);
+        }
       }
     }
 
@@ -511,7 +521,7 @@ export class GorillaLocomotion {
     const jump = this.settings.jump ?? 5;
     const weight = this.settings.weight ?? 5;
     const speed = this.average.length();
-    const releaseMinSpeed = .45 + .02 * weight;
+    const releaseMinSpeed = .42 + .02 * weight;
     const breakawaySpeed = 2.2 + .04 * weight;
     const wallBreakawaySpeed = 3.2 + .04 * weight;
     const fastSlapSpeed = 4.2 + .06 * weight;

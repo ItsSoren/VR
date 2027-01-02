@@ -393,7 +393,7 @@ test('direct map chunks preserve the encoded document and reject excessive data'
 test('an authored terrain catches palms crossing diagonally near its edge, from both sides',async()=>{
   const {terrainCollider}=await import('../gorilla-lab/terrain-edit.js');
   for(const thickness of [0,.01]){
-    const field=terrainCollider({x:0,y:0,z:0,w:512,d:512,yaw:0,terrain:{detail:64,amplitude:0,seed:1,frequency:.02,octaves:1,thickness}},null);
+    const field=terrainCollider({x:0,y:0,z:0,w:512,d:512,yaw:0,terrain:{detail:64,amplitude:0,seed:1,frequency:.02,octaves:1,thickness,twoSided:thickness===0}},null);
     const rotation=new Quaternion(),point=new Vector3(),normal=new Vector3();
     for(const side of [-1,1]){
       const plank=side<0?-thickness:0;

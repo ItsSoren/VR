@@ -2490,9 +2490,9 @@ function character(frame,space,pose,dt,inputDt=dt,strokeDt=dt){
       const proxyDrag=i===0?(inVR&&settings.vrTravel===1&&swimming?0:3+settings.grip):0;
       let solveDrag=proxyDrag;
       if(i===0&&solveDrag>0&&inVR&&settings.vrTravel===1){
-        let launching=velocity.y>.12||Math.hypot(velocity.x,velocity.z)>.85;
+        let launching=velocity.y>.15;
         if(!launching)for(let k=0;k<locomotion.hands.length;k++)if(locomotion.hands[k].releaseTime>0){launching=true;break;}
-        solveDrag=launching?0:1.2+settings.grip*.18;
+        if(launching)solveDrag=0;
       }
       const supported=solve(point,radius,arena.boxes,velocity,0,solveDrag,dt,i===0?walkingSupport:null);
       grounded=grounded||i===0&&supported;

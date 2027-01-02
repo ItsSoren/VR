@@ -319,11 +319,11 @@ test('R147.6: resting stability prevents accidental gentle-lift launches and cal
   const floor = makeBox(new T.Vector3(0, -.5, 0), new T.Vector3(5, .5, 5), 1.0);
   const rate = 90;
 
-  // 1. Small 1.2cm resting lift stays anchored with zero slip/release
+  // 1. Small 2mm resting jitter stays anchored with zero slip/release
   const restRig = makeRig([floor], rate, {size: 3, arms: 5}, .35);
   assert.equal(restRig.step(0, .036, 0).contacts, 1);
-  const jitter = restRig.step(0, .048, 0);
-  assert.equal(jitter.contacts, 1, 'tiny 1.2cm jitter must stay planted 1:1');
+  const jitter = restRig.step(0, .038, 0);
+  assert.equal(jitter.contacts, 1, 'tiny 2mm jitter must stay planted 1:1');
   assert.equal(jitter.launched, false);
 
   // 2. Tiny ~0.30 m/s micro-release (below 0.55 releaseMinSpeed at weight=5) does not phantom-launch;

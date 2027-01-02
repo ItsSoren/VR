@@ -976,6 +976,10 @@ export function createProximityChat({
       peer.chain = peer.chain.then(async () => {
         if (peer.disposed || !peer.pc) return;
         try {
+          if (pendingMicPromise) {
+            try { await pendingMicPromise; } catch {}
+            if (peer.disposed || !peer.pc) return;
+          }
           attachLocalTracksToPeer(peer);
           await peer.pc.setRemoteDescription(description);
           peer.remoteDescSet = true;
@@ -983,7 +987,8 @@ export function createProximityChat({
           if (peer.disposed || !peer.pc) return;
           await peer.pc.setLocalDescription(answer);
           await waitForIceGathering(peer.pc);
-          if (peer.disposed || !peer.pc || peer.connected) return;
+          if (peer.disposed || !peer.pc) return;
+          if (peer.connected) peer.renegotiating = true;
           const localDesc = peer.pc.localDescription || answer;
           const encodedAnswer = encodeVoiceSignal(fromId, localDesc);
           if (encodedAnswer) peer.pendingSignal = encodedAnswer;
@@ -1042,6 +1047,19 @@ export function createProximityChat({
 
   function markSignalSent(time = now()) {
     const current = Number.isFinite(time) ? time : now();
+    const pending = [];
+    for (const peer of peers.values()) {
+      if (peer.pendingSignal && (!peer.connected || peer.renegotiating) && !peer.answerAccepted) {
+        pending.push(peer);
+      }
+    }
+    if (pending.length) {
+      const sentPeer = pending[rrIndex % pending.length];
+      if (!sentPeer.initiator && sentPeer.renegotiating && sentPeer.connected) {
+        sentPeer.renegotiating = false;
+        sentPeer.pendingSignal = null;
+      }
+    }
     rrIndex = (rrIndex + 1) % maxRemotePeers;
     lastSignalAt = current;
   }

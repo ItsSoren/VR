@@ -315,7 +315,7 @@ export function createCloudClient({onStatus=()=>{},onPose=()=>{},onPeer=()=>{},o
       (packPoint(avatar?.gun?.position,true)??'')+(packQuat(avatar?.gun?.quaternion)??'');
     if(adaptive&&role==='player'&&state==='open'&&remote?.map===localMap&&
       !pendingActions.length&&!pendingShots.length&&!data.roomSource&&moving===lastMotion&&time-lastSend<250)return false;
-    const delta=networkStats.bufferedBytes===0?data.objectFeed?.(time):null;
+    const delta=(hasDirect||networkStats.bufferedBytes===0)?data.objectFeed?.(time,hasDirect):null;
     const echoes=adaptive&&time-lastEcho>=(hasDirect?250:500)?peerPoses().filter(p=>p.role!=='pc'&&p.map===localMap)
       .map(p=>({id:p.id,stamp:p.time,wait:Math.min(999,Math.round(time-p.arrival))})):[];
     const entityText=role==='vr'&&data.entities?packEntities(data.entities):null;
@@ -685,19 +685,22 @@ const smallObjectRadius=.45, fastObjectSpeed=2.5;
 export function createObjectFeed({fullInterval=1600,repeatFor=420}={}){
   const previous=new Map(),recent=new Map();
   let slowAt=-Infinity,fullAt=-Infinity;
-  function capture(now,bodies,wide=false){
+  function capture(now,bodies,wide=false,p2p=false){
     const full=now-fullAt>=fullInterval;
-    const regular=full||now-slowAt>=200;
+    const regular=full||now-slowAt>=(p2p?100:200);
     if(full)fullAt=now;
     if(regular)slowAt=now;
     const keep=regular?new Set():null,records=[];
     for(const body of bodies){
       if(!body.mesh.visible)continue;
       const id=body.netId,prior=previous.get(id);
-      const fast=Boolean(body.owner)||body.radius<=smallObjectRadius&&!body.frozen&&(
-        body.velocity.lengthSq()>=fastObjectSpeed**2||
-        body.angular.lengthSq()*body.radius**2>=fastObjectSpeed**2
-      );
+      const movingFast=p2p
+        ?(!body.sleeping&&(body.velocity.lengthSq()>.0009||body.angular.lengthSq()>.004))
+        :(body.radius<=smallObjectRadius&&(
+          body.velocity.lengthSq()>=fastObjectSpeed**2||
+          body.angular.lengthSq()*body.radius**2>=fastObjectSpeed**2
+        ));
+      const fast=Boolean(body.owner)||(!body.frozen&&movingFast);
       // En quittant la cadence rapide, publie aussi la pose de transition ou d’arrêt.
       if(!regular&&!fast&&!prior?.fast)continue;
       const record=encodeObjectState(body,wide);

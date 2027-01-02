@@ -276,7 +276,7 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
     for(const r of replicas.values()){
       r.mesh.visible=visible;if(!visible)continue;
       const smooth=r.frequent?fastBlend:normalBlend;
-      const horizon=r.flags&6?0:Math.min(r.frequent ? .10 : .12,Math.max(0,(now-r.received)/1000));
+      const horizon=r.flags&6?0:Math.min(r.frequent ? .04 : .10,Math.max(0,(now-r.received)/1000));
       objectTarget.copy(r.target).addScaledVector(r.velocity,horizon);
       if(r.mesh.position.distanceToSquared(objectTarget)>16 || ((r.flags&6)&&r.mesh.position.distanceToSquared(r.target)<.0001))r.mesh.position.copy(objectTarget);
       else r.mesh.position.lerp(objectTarget,smooth);
@@ -314,6 +314,7 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
     else if(vs.enabled&&vs.receiveOnly)caption=vs.error?'Écoute seule (micro refusé)':'Écoute seule · '+formatVoicePeers(vs);
     else if(vs.enabled&&vs.muted)caption='Micro coupé · '+formatVoicePeers(vs);
     else if(vs.enabled&&vs.mode==='ptt'&&!vs.pttActive)caption='PTT prêt (B) · '+formatVoicePeers(vs);
+    else if(vs.enabled&&vs.connectedCount===0&&vs.peerCount>0)caption='Micro actif · en attente du vocal en face (0/'+vs.peerCount+')';
     else if(vs.enabled)caption='Micro actif · '+formatVoicePeers(vs);
     if(voiceStatus&&voiceStatus.textContent!==caption)voiceStatus.textContent=caption;
     if(voiceToggle){
@@ -447,6 +448,9 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
   });
   directSync=createDirectSync({
     onPacket:(peerId,value)=>client.receiveDirect(peerId,value),
+    onVoiceSignal:(peerId,vcSig)=>{
+      if(voiceChat.getState().enabled)voiceChat.receiveSignal(peerId,vcSig);
+    },
     iceServers:Array.isArray(netConfig.iceServers)&&netConfig.iceServers.length?netConfig.iceServers:undefined,
   });
   const roomFromURL=roomCode(new URLSearchParams(location.search).get('room')??'');
@@ -832,7 +836,14 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
     const allowVoiceSignal=voiceActive&&!(directDownload&&!directDownload.images);
     const allowDirectSignal=Boolean(ready&&client.state==='open'&&client.role!=='pc'&&!(directDownload&&!directDownload.images));
     const dsSignal=allowDirectSignal?directSync?.peekSignal(now):null;
-    const vcSignal=allowVoiceSignal?voiceChat.peekSignal(now):null;
+    let vcSignal=allowVoiceSignal?voiceChat.peekSignal(now):null;
+    if(vcSignal&&directSync){
+      const vcMatch=/^vc:(\d{7}):/.exec(vcSignal);
+      if(vcMatch&&directSync.sendVoiceSignal(Number(vcMatch[1]),vcSignal)){
+        voiceChat.markSignalSent(now);
+        vcSignal=null;
+      }
+    }
     const pendingPhoto=phoneShare.frame(now);
     let roomSource=null,sourceKind='';
     const yieldForData=(signalBurst>=2)&&Boolean(share||pendingPhoto);
@@ -862,7 +873,7 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
       roomSource,hinges:hosting?hingeSnapshot?.():null,
       entities:hosting?entities:null,
       direct:directSync,
-      objectFeed:hosting&&bodies&&client.peers.length?t=>feed.capture(t,bodies,true):null});
+      objectFeed:hosting&&bodies&&client.peers.length?(t,p2p)=>feed.capture(t,bodies,true,p2p):null});
     if(sent){
       if(sourceKind==='voice'){voiceChat.markSignalSent(now);voiceTurn=false;signalBurst++;}
       else if(sourceKind==='ds'){directSync?.markSignalSent(now);voiceTurn=true;signalBurst++;}

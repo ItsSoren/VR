@@ -1472,6 +1472,7 @@ export function terrainCollider(piece, mesh) {
   const {w,d}=terrainWorldSize(piece);
   return {
     mesh, heightfield: true, thickness:piece.terrain.thickness??0,
+    solidGround:!(piece.terrain.thickness>0)&&!piece.terrain.twoSided,
     xMin:piece.x-w/2,xMax:piece.x+w/2,
     zMin:piece.z-d/2,zMax:piece.z+d/2,
     height: (x, z) => terrainHeight(piece, x, z),

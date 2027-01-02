@@ -114,6 +114,7 @@ export function decodeDirectSyncSignal(value) {
 
 export function createDirectSync({
   onPacket = () => {},
+  onVoiceSignal = () => {},
   onStateChange = () => {},
   RTCPeerConnectionImpl = globalThis.RTCPeerConnection,
   iceServers = defaultIceServers,
@@ -260,6 +261,8 @@ export function createDirectSync({
     const msg = event.data;
     if (msg.startsWith('d:')) {
       onPacket(entry.peerId, msg.slice(2), now(), {reliable: isReliable});
+    } else if (msg.startsWith('v:')) {
+      onVoiceSignal(entry.peerId, msg.slice(2));
     } else if (msg.startsWith('p:')) {
       if (ch.readyState === 'open') {
         try { ch.send(`q:${msg.slice(2)}`); } catch {}
@@ -562,6 +565,19 @@ export function createDirectSync({
     localId = 0;
   }
 
+  function sendVoiceSignal(targetPeerId, vcSignal) {
+    if (disposed || typeof vcSignal !== 'string' || !vcSignal.length) return false;
+    const entry = peers.get(targetPeerId);
+    const ch = entry?.reliableOpen && entry.reliableChannel?.readyState === 'open' ? entry.reliableChannel : null;
+    if (!ch || (ch.bufferedAmount ?? 0) >= maxReliableBufferedBytes) return false;
+    try {
+      ch.send(`v:${vcSignal}`);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   return {
     syncPeers,
     receiveSignal,
@@ -569,6 +585,7 @@ export function createDirectSync({
     markSignalSent,
     nextSignal,
     broadcast,
+    sendVoiceSignal,
     hasPeer,
     openCount,
     allDirect,
