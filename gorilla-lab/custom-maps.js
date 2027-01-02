@@ -16,8 +16,9 @@ import {clearLocalMap,writeLocalMap} from './map-storage.js';
 import * as T from 'three';
 import {createMapLights,mapLampMaterial} from './map-lights.js';
 import {shouldKeepArenaAsset} from './arena-map-pieces.js';
-import {tiledBox,transformUVs,applyWorldUVs,decorPrimitiveGeometry,rampGeometry,archGeometry,archBoxSpecs,stairsGeometry,vaultGeometry,vaultBoxSpecs} from './texture-geometry.js';
+import {tiledBox,transformUVs,applyWorldUVs,decorPrimitiveGeometry,rampGeometry,archGeometry,archBoxSpecs,stairsGeometry,vaultGeometry,vaultBoxSpecs,shaftGeometry,shaftBoxSpecs,pitGeometry,pitBoxSpecs,tunnelGeometry,tunnelBoxSpecs} from './texture-geometry.js';
 import {terrainGeometry,updateTerrainGeometry,reducedTerrainGeometry,applyTerrainProjection,terrainCollider,terrainVegetation,updateVegetationVisibility,terrainInstanceBoxes,disposeVegetation,sculptTerrain,normalizeTerrain,resizeTerrain} from './terrain-edit.js';
+import {freeMeshGeometry,applyFreeMeshTriplanar,freeMeshCollider} from './free-mesh.js';
 import {applyMechanism} from './model-hinge.js';
 import {boxCollider,colliderFor} from './physics.js';
 import {createModelUnitGeometry,createModelMaterial,modelCollisionZones,modelStaticCollisionGeometries,modelCollisionGeometry,disposeModelMaterial,createMapModelPartGeometry,createModelPartMaterial,modelPartForTextureScale,modelBounds} from './model-pack.js';
@@ -29,7 +30,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
   const replaceableMeshes=new Set(builtBoxes.filter(box=>box.half&&box.mesh?.isObject3D).map(box=>box.mesh));
   const group=new T.Group();scene.add(group);
   const traffic=createTraffic(scene),mapLights=createMapLights(scene);
-  const meshRows=[],hingeRows=[],mirrorRows=[],history=[],triggerRows=[],pickTargets=[];
+  const meshRows=[],hingeRows=[],mirrorRows=[],history=[],triggerRows=[],dispenserRows=[],skyZoneRows=[],pickTargets=[];
   const touchRows=[],touchLatch=new WeakMap();
   const hingeById=new Map(),waters=[],propWaters=[],waveMeshes=[],waterSurfaces=[],transitFields=[];
   const causticsState=createWaterCausticsState();
@@ -380,7 +381,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     if(piece.worldLink?.mode==='portal'||piece.sceneryId==='transit-field'&&!piece.solid){
       const mesh=createTransitField(piece);
       mesh.userData.mapIndex=index;
-      if(piece.worldLink)mesh.rotation.set(T.MathUtils.degToRad(piece.pitch),T.MathUtils.degToRad(piece.yaw),T.MathUtils.degToRad(piece.roll??0),'YXZ');
+      mesh.rotation.set(T.MathUtils.degToRad(piece.pitch),T.MathUtils.degToRad(piece.yaw),T.MathUtils.degToRad(piece.roll??0),'YXZ');
       group.add(mesh);transitFields.push(mesh);
       return {mesh,custom:true,colliders:[]};
     }
@@ -467,8 +468,21 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
       if(piece.terrain.projection==='regolith')material.flatShading=false;
       applyTerrainProjection(material,piece);
     }
+    if(piece.freeMesh){
+      material.side=T.DoubleSide;
+      material.flatShading=false;
+      applyFreeMeshTriplanar(material,piece);
+      const fmGeo=freeMeshGeometry(piece.freeMesh);
+      const fmMesh=new T.Mesh(fmGeo,material);
+      fmMesh.position.set(piece.x,piece.y,piece.z);
+      fmMesh.rotation.set(T.MathUtils.degToRad(piece.pitch),T.MathUtils.degToRad(piece.yaw),T.MathUtils.degToRad(piece.roll??0),'YXZ');
+      fmMesh.castShadow=fmMesh.receiveShadow=true;
+      fmMesh.userData.mapIndex=index;
+      group.add(fmMesh);
+      return {mesh:fmMesh,collider:freeMeshCollider(piece,fmMesh),custom,ownTexture,ownNormal};
+    }
     const excavation=piece.excavation?createExcavation(piece):null;
-    const geometry=excavation?.geometry??(piece.terrain?terrainGeometry(piece):piece.primitive==='ramp'?rampGeometry(piece.w,piece.h,piece.d):piece.primitive==='arch'?archGeometry(piece.w,piece.h,piece.d):piece.primitive==='stairs'?stairsGeometry(piece.w,piece.h,piece.d):piece.primitive==='vault'?vaultGeometry(piece.w,piece.h,piece.d):piece.primitive&&piece.primitive!=='box'
+    const geometry=excavation?.geometry??(piece.terrain?terrainGeometry(piece):piece.primitive==='ramp'?rampGeometry(piece.w,piece.h,piece.d):piece.primitive==='arch'?archGeometry(piece.w,piece.h,piece.d):piece.primitive==='stairs'?stairsGeometry(piece.w,piece.h,piece.d):piece.primitive==='vault'?vaultGeometry(piece.w,piece.h,piece.d):piece.primitive==='shaft'?shaftGeometry(piece.w,piece.h,piece.d):piece.primitive==='pit'?pitGeometry(piece.w,piece.h,piece.d):piece.primitive==='tunnel'?tunnelGeometry(piece.w,piece.h,piece.d):piece.primitive&&piece.primitive!=='box'
       ?decorPrimitiveGeometry(piece.primitive,piece.w,piece.h,piece.d).scale(piece.w,piece.h,piece.d)
       :tiledBox(piece.w,piece.h,piece.d));
     if(!excavation&&!piece.terrain&&piece.worldUv)applyWorldUVs(geometry,piece);
@@ -477,16 +491,17 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     mesh.rotation.set(T.MathUtils.degToRad(piece.pitch),T.MathUtils.degToRad(piece.yaw),T.MathUtils.degToRad(piece.roll??0),'YXZ');
     mesh.castShadow=mesh.receiveShadow=true;
     mesh.userData.mapIndex=index;
-    if(piece.lamp)mesh.castShadow=false;
+    if(piece.lamp){mesh.castShadow=false;if(piece.lamp.hidden)mesh.visible=false;}
     if(piece.sceneryId==='lab-mirror')mesh.userData.mirrorSize={w:piece.w,h:piece.h,d:piece.d};
     group.add(mesh);
     if(excavation)return {mesh,colliders:excavation.colliders,excavation,custom,ownTexture,ownNormal};
-    if(piece.primitive==='arch'||piece.primitive==='vault'){
-      const specs=piece.primitive==='vault'?vaultBoxSpecs(piece.w,piece.h,piece.d):archBoxSpecs(piece.w,piece.h,piece.d);
+    if(piece.primitive==='arch'||piece.primitive==='vault'||piece.primitive==='shaft'||piece.primitive==='pit'||piece.primitive==='tunnel'){
+      const specs=piece.primitive==='vault'?vaultBoxSpecs(piece.w,piece.h,piece.d):piece.primitive==='shaft'?shaftBoxSpecs(piece.w,piece.h,piece.d):piece.primitive==='pit'?pitBoxSpecs(piece.w,piece.h,piece.d):piece.primitive==='tunnel'?tunnelBoxSpecs(piece.w,piece.h,piece.d):archBoxSpecs(piece.w,piece.h,piece.d);
       const colliders=specs.map(part=>{
         const partHalf=new T.Vector3(part.w/2,part.h/2,part.d/2);
         const center=new T.Vector3(part.x,part.y,part.z).applyQuaternion(mesh.quaternion).add(mesh.position);
-        return {mesh,position:center,quaternion:mesh.quaternion.clone(),half:partHalf,min:partHalf.clone().negate(),
+        const quaternion=part.yaw||part.roll?mesh.quaternion.clone().multiply(new T.Quaternion().setFromEuler(new T.Euler(0,part.yaw??0,part.roll??0,'YXZ'))):mesh.quaternion.clone();
+        return {mesh,position:center,quaternion,half:partHalf,min:partHalf.clone().negate(),
           shape:boxCollider(partHalf),friction:piece.grip,gravity:piece.gravity,bounce:piece.bounce,zone:true,type:piece.material};
       });
       return {mesh,colliders,custom,ownTexture,ownNormal};
@@ -621,7 +636,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     syncWaterCausticsState(causticsState,waters);
     for(const row of meshRows)removeRow(row);
     meshRows.length=hingeRows.length=touchRows.length=pickTargets.length=0;hingeById.clear();
-    platforms.length=0;vegetationRows.length=0;elapsed=0;flights.length=0;mirrorRows.length=0;triggerRows.length=0;insideTriggers.clear();hasUseReaction=hasWorldInteraction=false;
+    platforms.length=0;vegetationRows.length=0;elapsed=0;flights.length=0;mirrorRows.length=0;triggerRows.length=0;dispenserRows.length=0;skyZoneRows.length=0;insideTriggers.clear();hasUseReaction=hasWorldInteraction=false;
     const nodes=map?.pieces??[];
     traffic.set(map?.traffic);mapLights.set(nodes);
     signature=preparedSignature??(map?'custom-'+mapCode(serialized):'');
@@ -654,6 +669,29 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
           T.MathUtils.degToRad(piece.pitch),T.MathUtils.degToRad(piece.yaw),T.MathUtils.degToRad(piece.roll??0),'YXZ'));
         triggerRows.push({name:piece.name,model:piece.name,position:row.mesh.position,
           inverse:quaternion.invert(),bounds:new T.Box3(half.clone().negate(),half),worldLink:piece.worldLink});
+      }
+      if(piece.teleportTo){
+        const half=new T.Vector3(piece.w/2,piece.h/2,piece.d/2);
+        const quaternion=new T.Quaternion().setFromEuler(new T.Euler(
+          T.MathUtils.degToRad(piece.pitch),T.MathUtils.degToRad(piece.yaw),T.MathUtils.degToRad(piece.roll??0),'YXZ'));
+        triggerRows.push({name:piece.name,model:piece.name,position:row.mesh.position,
+          inverse:quaternion.invert(),bounds:new T.Box3(half.clone().negate(),half),teleportTo:piece.teleportTo});
+      }
+      if(piece.skyZone){
+        if(!piece.solid&&!piece.texture){row.mesh.visible=false;row.mesh.castShadow=false;}
+        const half=new T.Vector3(piece.w/2,piece.h/2,piece.d/2);
+        const quaternion=new T.Quaternion().setFromEuler(new T.Euler(
+          T.MathUtils.degToRad(piece.pitch),T.MathUtils.degToRad(piece.yaw),T.MathUtils.degToRad(piece.roll??0),'YXZ'));
+        skyZoneRows.push({
+          position:row.mesh.position,
+          inverse:quaternion.invert(),
+          bounds:new T.Box3(half.clone().negate(),half),
+          volume:piece.w*piece.h*piece.d,
+          skyZone:piece.skyZone,
+        });
+      }
+      if(piece.itemDispenser){
+        dispenserRows.push({name:piece.name,itemId:piece.itemDispenser,x:piece.x,y:piece.y,z:piece.z,mesh:row.mesh,cooldown:0});
       }
       if(row.hinges){
         for(const target of row.mesh.children)if(!target.userData.triggerVolume&&target!==row.labels)pickTargets.push(target);
@@ -984,9 +1022,12 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     return packed;
   }
   const triggerRay=new T.Ray(),triggerEnd=new T.Vector3(),triggerHit=new T.Vector3();
-  function checkTriggers(head,ownsDoors=true){
+  const triggerSweepRay=new T.Ray(),triggerSweepStart=new T.Vector3(),triggerSweepDir=new T.Vector3();
+  function checkTriggers(head,ownsDoors=true,prevHead=null,options=null){
     if(!triggerRows.length){arrivalGate.allows(0);return [];}
     const events=[],inside=new Set();
+    const allowTeleport=options?.allowTeleport!==false;
+    const hasSweep=Boolean(prevHead)&&prevHead.distanceToSquared(head)>1e-6;
     let linksInside=0;
     for(const row of triggerRows){
       if(row.used)continue;
@@ -994,8 +1035,31 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
       triggerRay.direction.set(0,-1,0).applyQuaternion(row.inverse);
       triggerEnd.copy(triggerRay.origin).addScaledVector(triggerRay.direction,1.45);
       const hit=triggerRay.intersectBox(row.bounds,triggerHit);
-      if(row.bounds.containsPoint(triggerRay.origin)||row.bounds.containsPoint(triggerEnd)||
-        hit&&triggerHit.distanceToSquared(triggerRay.origin)<=1.45**2){
+      let triggered=row.bounds.containsPoint(triggerRay.origin)||row.bounds.containsPoint(triggerEnd)||
+        Boolean(hit&&triggerHit.distanceToSquared(triggerRay.origin)<=1.45**2);
+      if(!triggered&&hasSweep){
+        triggerSweepStart.copy(prevHead).sub(row.position).applyQuaternion(row.inverse);
+        triggerSweepDir.copy(triggerRay.origin).sub(triggerSweepStart);
+        const segLenSq=triggerSweepDir.lengthSq();
+        if(segLenSq>1e-12){
+          triggerSweepRay.origin.copy(triggerSweepStart);
+          triggerSweepRay.direction.copy(triggerSweepDir).multiplyScalar(1/Math.sqrt(segLenSq));
+          const headHit=triggerSweepRay.intersectBox(row.bounds,triggerHit);
+          if(row.bounds.containsPoint(triggerSweepStart)||
+            (headHit&&triggerHit.distanceToSquared(triggerSweepStart)<=segLenSq)){
+            triggered=true;
+          }else{
+            triggerSweepRay.origin.copy(triggerSweepStart).addScaledVector(triggerRay.direction,1.45);
+            const footHit=triggerSweepRay.intersectBox(row.bounds,triggerHit);
+            if(row.bounds.containsPoint(triggerSweepRay.origin)||
+              (footHit&&triggerHit.distanceToSquared(triggerSweepRay.origin)<=segLenSq)){
+              triggered=true;
+            }
+          }
+        }
+      }
+      if(triggered){
+        if(row.teleportTo&&!row.worldLink&&!allowTeleport)continue;
         inside.add(row);
         if(row.worldLink)linksInside++;
         if(ownsDoors&&row.reaction?.doorState==='hold'){
@@ -1007,7 +1071,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
             events.push({phase:'enter',part:row.name,message:row.caption.text,duration:row.caption.duration});
             row.used=row.caption.once;
           }
-        }else if(!insideTriggers.has(row))events.push({phase:'enter',part:row.name,model:row.model,...(row.notice?.phase==='enter'?{message:row.notice.text}:{}),...(row.portal?{portal:row.portal}:{}),...(row.worldLink?{worldLink:row.worldLink}:{}),...zoneReaction(row,'enter',ownsDoors)});
+        }else if(!insideTriggers.has(row))events.push({phase:'enter',part:row.name,model:row.model,...(row.notice?.phase==='enter'?{message:row.notice.text}:{}),...(row.portal?{portal:row.portal}:{}),...(row.worldLink?{worldLink:row.worldLink}:{}),...(row.teleportTo?{teleportTo:row.teleportTo}:{}),...zoneReaction(row,'enter',ownsDoors)});
       }else if(row.caption){
         if(insideTriggers.has(row)&&row.caption.phase==='exit'){
           events.push({phase:'exit',part:row.name,message:row.caption.text,duration:row.caption.duration});
@@ -1020,6 +1084,19 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
   }
   function zoneReaction(row,phase,ownsDoors){
     return row.reaction?.phase===phase?performReaction(row.sourceRow,row.reaction,row.position,ownsDoors):{};
+  }
+  const skyZonePoint=new T.Vector3();
+  function skyZoneAt(position){
+    if(!skyZoneRows.length||!position)return null;
+    let best=null,bestVolume=Infinity;
+    for(const row of skyZoneRows){
+      skyZonePoint.copy(position).sub(row.position).applyQuaternion(row.inverse);
+      if(row.bounds.containsPoint(skyZonePoint)&&row.volume<bestVolume){
+        bestVolume=row.volume;
+        best=row.skyZone;
+      }
+    }
+    return best;
   }
   document.querySelector('#map-load-url').onclick=()=>loadURL(url.value);
   document.querySelector('#map-export').onclick=save;
@@ -1046,7 +1123,7 @@ export function connectMaps({scene,arena,boot,isImmersive=()=>false,onReset,onVi
     get currentMap(){return map;},
     lockWorldLinks:()=>arrivalGate.lock(),
     prepareRoomRoute,loadWorldMap,
-    updateLights:(position,direction)=>mapLights.update(position,false,direction),get trafficCount(){return traffic.count;},get entities(){return map?.entities;},get soundZones(){return map?.soundZones;},get soundAssets(){return map?.soundAssets;},get boundary(){return map?.boundary??null;},get vegetationStats(){return vegetationStats;},updateFlights,updateVegetation,checkTriggers,interactReaction,touchReaction,updateHinges,interactHinge,receiveHingeRequest,hingeSnapshot,receiveHinges,get worldLimits(){return worldLimits;},placedModels:()=>map?.pieces.filter(p=>p.model?.kind==='prop'&&(!p.worldLink||p.worldLink.mode==='use'))??[],modelPieces:()=>map?.pieces.filter(p=>!p.terrain&&p.name!=='Sol')??[],refreshMaterials,queueTerrainImpact,updateDigging,load,loadURL,loadRoomMap,loadRoomCore,loadRoomImage,leaveRoomMap,roomMapSource,reset,blank,undo,save,edit,recenter,inform,
+    updateLights:(position,direction)=>mapLights.update(position,false,direction),get trafficCount(){return traffic.count;},get entities(){return map?.entities;},get itemDispensers(){return dispenserRows;},get soundZones(){return map?.soundZones;},get soundAssets(){return map?.soundAssets;},get boundary(){return map?.boundary??null;},get vegetationStats(){return vegetationStats;},skyZoneAt,updateFlights,updateVegetation,checkTriggers,interactReaction,touchReaction,updateHinges,interactHinge,receiveHingeRequest,hingeSnapshot,receiveHinges,get worldLimits(){return worldLimits;},placedModels:()=>map?.pieces.filter(p=>p.model?.kind==='prop'&&(!p.worldLink||p.worldLink.mode==='use'))??[],modelPieces:()=>map?.pieces.filter(p=>!p.terrain&&p.name!=='Sol')??[],refreshMaterials,queueTerrainImpact,updateDigging,load,loadURL,loadRoomMap,loadRoomCore,loadRoomImage,leaveRoomMap,roomMapSource,reset,blank,undo,save,edit,recenter,inform,
     mirrors:()=>mirrorRows,
     get usesBuiltInMirror(){return !map||map.arenaBase&&!map.editableArena&&!map.pieces.some(piece=>piece.sceneryId==='lab-mirror');},
     clearGhost(){ghost.visible=false;},get active(){return Boolean(map);},get builtIn(){return !map||map.arenaBase===true;},get assetLayer(){return map?.assetLayer===true;},

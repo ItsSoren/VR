@@ -3,6 +3,7 @@ import {normalizeOre,terrainDigSettings} from './mining.js';
 import {normalizeModelPack,createModelUnitGeometry,createModelMaterial,disposeModelMaterial,modelDimensions} from './model-pack.js';
 
 export const maxTerrainDetail=512;
+export const maxTerrainCellDetail=2;
 export const defaultTerrainTextureDensity=1/2.6**2;
 export const maxTerrainRules=10000;
 export const maxTerrainDensity=20;
@@ -79,6 +80,10 @@ export function normalizeTerrainRule(rule={}){
     ...(typeof rule.lod==='boolean'?{lod:rule.lod}:{}),
     ...(Number.isFinite(rule.lodRange)&&rule.lodRange>0?{lodRange:bounded(rule.lodRange,4,200,20)}:{}),
     ...(typeof rule.optional==='boolean'?{optional:rule.optional}:{}),
+    ...(rule.alignMode==='slope'||rule.alignMode==='angle'?{alignMode:rule.alignMode}:{}),
+    ...(Number.isFinite(rule.alignPitch)&&Math.abs(rule.alignPitch)>1e-4?{alignPitch:bounded(rule.alignPitch,-90,90,0)}:{}),
+    ...(Number.isFinite(rule.alignRoll)&&Math.abs(rule.alignRoll)>1e-4?{alignRoll:bounded(rule.alignRoll,-90,90,0)}:{}),
+    ...(Number.isFinite(rule.alignBlend)&&rule.alignBlend<0.9999?{alignBlend:bounded(rule.alignBlend,0,1,1)}:{}),
     ...(rule.scatter?{scatter:normalizeTerrainScatter(rule.scatter)}:{}),
   };
 }
@@ -97,12 +102,223 @@ function readTerrainRules(value,area){
   });
 }
 
+const holeSets = new WeakMap();
+const cellDetailMaps = new WeakMap();
+const subHoleSets = new WeakMap();
+const triHoleSets = new WeakMap();
+function normalizeHoles(raw, detail) {
+  if (!Array.isArray(raw) || !raw.length) return null;
+  const limit = detail * detail;
+  const set = new Set();
+  for (const v of raw) {
+    if (Number.isInteger(v) && v >= 0 && v < limit) set.add(v);
+  }
+  return set.size ? Array.from(set).sort((a, b) => a - b) : null;
+}
+function normalizeCellDetail(raw, detail) {
+  if (!Array.isArray(raw) || !raw.length) return null;
+  const limit = detail * detail;
+  const map = new Map();
+  for (const entry of raw) {
+    if (!Array.isArray(entry) || entry.length < 2) continue;
+    const [idx, lvl] = entry;
+    if (Number.isInteger(idx) && idx >= 0 && idx < limit && (lvl === 1 || lvl === 2)) {
+      const prev = map.get(idx) ?? 0;
+      if (lvl > prev) map.set(idx, lvl);
+    }
+  }
+  return map.size ? Array.from(map.entries()).sort((a, b) => a[0] - b[0]) : null;
+}
+const subHolePattern = /^(\d+):(\d+):(\d+)$/;
+function normalizeSubHoles(raw, detail, cellDetail) {
+  if (!Array.isArray(raw) || !raw.length || !Array.isArray(cellDetail) || !cellDetail.length) return null;
+  const limit = detail * detail;
+  const detailMap = new Map(cellDetail);
+  const set = new Set();
+  for (const entry of raw) {
+    if (typeof entry !== 'string') continue;
+    const match = subHolePattern.exec(entry);
+    if (!match) continue;
+    const cellIdx = Number(match[1]), sr = Number(match[2]), sc = Number(match[3]);
+    if (cellIdx < 0 || cellIdx >= limit) continue;
+    const level = detailMap.get(cellIdx);
+    if (!level) continue;
+    const n = 1 << level;
+    if (sr < 0 || sr >= n || sc < 0 || sc >= n) continue;
+    set.add(`${cellIdx}:${sr}:${sc}`);
+  }
+  return set.size ? Array.from(set).sort() : null;
+}
+const triHolePattern = /^(\d+):(\d+):(\d+):([01])$/;
+function normalizeTriHoles(raw, detail, cellDetail) {
+  if (!Array.isArray(raw) || !raw.length) return null;
+  const limit = detail * detail;
+  const detailMap = Array.isArray(cellDetail) && cellDetail.length ? new Map(cellDetail) : null;
+  const set = new Set();
+  for (const entry of raw) {
+    if (typeof entry !== 'string') continue;
+    const match = triHolePattern.exec(entry);
+    if (!match) continue;
+    const cellIdx = Number(match[1]), sr = Number(match[2]), sc = Number(match[3]), tri = Number(match[4]);
+    if (cellIdx < 0 || cellIdx >= limit) continue;
+    const level = detailMap ? (detailMap.get(cellIdx) ?? 0) : 0;
+    const n = 1 << level;
+    if (sr < 0 || sr >= n || sc < 0 || sc >= n) continue;
+    set.add(`${cellIdx}:${sr}:${sc}:${tri}`);
+  }
+  return set.size ? Array.from(set).sort() : null;
+}
+function holeSetFor(terrain) {
+  const holes = terrain?.holes;
+  if (!Array.isArray(holes) || !holes.length) return null;
+  let set = holeSets.get(holes);
+  if (!set) {
+    set = new Set(holes);
+    holeSets.set(holes, set);
+  }
+  return set;
+}
+function cellDetailMapFor(terrain) {
+  const cellDetail = terrain?.cellDetail;
+  if (!Array.isArray(cellDetail) || !cellDetail.length) return null;
+  let map = cellDetailMaps.get(cellDetail);
+  if (!map) {
+    map = new Map();
+    for (const entry of cellDetail) {
+      if (Array.isArray(entry) && entry.length >= 2 && (entry[1] === 1 || entry[1] === 2)) {
+        map.set(entry[0], entry[1]);
+      }
+    }
+    cellDetailMaps.set(cellDetail, map);
+  }
+  return map.size ? map : null;
+}
+function subHoleSetFor(terrain) {
+  const subHoles = terrain?.subHoles;
+  if (!Array.isArray(subHoles) || !subHoles.length) return null;
+  let set = subHoleSets.get(subHoles);
+  if (!set) {
+    set = new Set(subHoles);
+    subHoleSets.set(subHoles, set);
+  }
+  return set;
+}
+function triHoleSetFor(terrain) {
+  const triHoles = terrain?.triHoles;
+  if (!Array.isArray(triHoles) || !triHoles.length) return null;
+  let set = triHoleSets.get(triHoles);
+  if (!set) {
+    set = new Set(triHoles);
+    triHoleSets.set(triHoles, set);
+  }
+  return set;
+}
+export function getTerrainCellLevel(terrain, cellIdx) {
+  const map = cellDetailMapFor(terrain);
+  return map ? (map.get(cellIdx) ?? 0) : 0;
+}
+export function isTerrainSubHole(terrain, cellIdx, sr, sc) {
+  const set = subHoleSetFor(terrain);
+  return set ? set.has(`${cellIdx}:${sr}:${sc}`) : false;
+}
+export function isTerrainTriHole(terrain, cellIdx, sr, sc, tri) {
+  if (holeSetFor(terrain)?.has(cellIdx)) return true;
+  if (getTerrainCellLevel(terrain, cellIdx) >= 1 && subHoleSetFor(terrain)?.has(`${cellIdx}:${sr}:${sc}`)) return true;
+  const set = triHoleSetFor(terrain);
+  return set ? set.has(`${cellIdx}:${sr}:${sc}:${tri}`) : false;
+}
+export function terrainCellFlipped(piece, col, row) {
+  if (!piece?.terrain) return false;
+  const grid = gridFor(piece);
+  return flippedCell(col, row, grid.diagonalSeed, grid.layout);
+}
+function triCentroidLocal(col, row, sr, sc, n, w, d, detail, flipped, tri) {
+  let tfx, tfz;
+  if (flipped) {
+    tfx = tri === 0 ? 1 / 3 : 2 / 3;
+    tfz = tri === 0 ? 2 / 3 : 1 / 3;
+  } else {
+    tfx = tri === 0 ? 1 / 3 : 2 / 3;
+    tfz = tri === 0 ? 1 / 3 : 2 / 3;
+  }
+  return [
+    ((col + (sc + tfx) / n) / detail - 0.5) * w,
+    ((row + (sr + tfz) / n) / detail - 0.5) * d,
+  ];
+}
+function remapHoles(holes, oldDetail, newDetail) {
+  if (!Array.isArray(holes) || !holes.length) return null;
+  const set = new Set();
+  const oldLimit = oldDetail * oldDetail;
+  for (const idx of holes) {
+    if (!Number.isInteger(idx) || idx < 0 || idx >= oldLimit) continue;
+    const oldRow = Math.floor(idx / oldDetail);
+    const oldCol = idx % oldDetail;
+    const centerCol = clamp(Math.floor(((oldCol + 0.5) / oldDetail) * newDetail), 0, newDetail - 1);
+    const centerRow = clamp(Math.floor(((oldRow + 0.5) / oldDetail) * newDetail), 0, newDetail - 1);
+    set.add(centerRow * newDetail + centerCol);
+    if (newDetail > oldDetail) {
+      const c0 = Math.max(0, Math.ceil((oldCol / oldDetail) * newDetail - 0.5));
+      const c1 = Math.min(newDetail - 1, Math.floor(((oldCol + 1) / oldDetail) * newDetail - 0.5 - 1e-9));
+      const r0 = Math.max(0, Math.ceil((oldRow / oldDetail) * newDetail - 0.5));
+      const r1 = Math.min(newDetail - 1, Math.floor(((oldRow + 1) / oldDetail) * newDetail - 0.5 - 1e-9));
+      for (let r = r0; r <= r1; r++) {
+        for (let c = c0; c <= c1; c++) {
+          set.add(r * newDetail + c);
+        }
+      }
+    }
+  }
+  return set.size ? Array.from(set).sort((a, b) => a - b) : null;
+}
+function isLocalHole(piece, holes, localX, localZ, subHoles = subHoleSetFor(piece?.terrain), cellDetailMap = cellDetailMapFor(piece?.terrain), triHoles = triHoleSetFor(piece?.terrain)) {
+  if (!holes && !subHoles && !triHoles) return false;
+  const u = localX / piece.w + 0.5;
+  const v = localZ / piece.d + 0.5;
+  if (u < 0 || u >= 1 || v < 0 || v >= 1) return false;
+  const detail = piece.terrain.detail;
+  const gx = u * detail, gz = v * detail;
+  const col = Math.floor(gx), row = Math.floor(gz);
+  const cellIdx = row * detail + col;
+  if (holes?.has(cellIdx)) return true;
+  const level = cellDetailMap ? (cellDetailMap.get(cellIdx) ?? 0) : 0;
+  const fx = gx - col, fz = gz - row;
+  if (level >= 1) {
+    const n = 1 << level;
+    const sfx = fx * n, sfz = fz * n;
+    const sc = Math.min(n - 1, Math.floor(sfx));
+    const sr = Math.min(n - 1, Math.floor(sfz));
+    if (subHoles?.has(`${cellIdx}:${sr}:${sc}`)) return true;
+    if (triHoles) {
+      const lfx = sfx - sc, lfz = sfz - sr;
+      const tri = (lfx + lfz <= 1) ? 0 : 1;
+      return triHoles.has(`${cellIdx}:${sr}:${sc}:${tri}`);
+    }
+    return false;
+  }
+  if (triHoles) {
+    const grid = gridFor(piece);
+    const flipped = flippedCell(col, row, grid.diagonalSeed, grid.layout);
+    const tri = flipped ? (fx <= fz ? 0 : 1) : (fx + fz <= 1 ? 0 : 1);
+    return triHoles.has(`${cellIdx}:0:0:${tri}`);
+  }
+  return false;
+}
+
 export function normalizeTerrain(value = {},area=1) {
   const detail=terrainDetail(value?.detail);
   const heights = value?.heights,ore=normalizeOre(value?.ore);
   const dig=value?.diggable===true?terrainDigSettings(value):null;
+  const holes=normalizeHoles(value?.holes,detail);
+  const cellDetail=normalizeCellDetail(value?.cellDetail,detail);
+  const subHoles=normalizeSubHoles(value?.subHoles,detail,cellDetail);
+  const triHoles=normalizeTriHoles(value?.triHoles,detail,cellDetail);
   return {
     detail,
+    ...(holes?{holes}:{}),
+    ...(cellDetail?{cellDetail}:{}),
+    ...(subHoles?{subHoles}:{}),
+    ...(triHoles?{triHoles}:{}),
     ...(dig&&ore?{ore,oreYield:Math.round(bounded(value.oreYield,1,24,6))}:{}),
     ...(dig?{diggable:true,digResetSeconds:Math.round(bounded(value.digResetSeconds,0,3600,60)),
       digHardness:dig.hardness,digRadius:dig.radius,digDepth:dig.depth}:{}),
@@ -205,14 +421,17 @@ function sampleGrid(heights, detail, x, z, diagonalSeed, layout) {
 export function resizeTerrain(terrain, requestedDetail) {
   const detail=terrainDetail(requestedDetail,terrain.detail);
   if (detail === terrain.detail) return terrain;
-  if (!terrain.heights) return { ...terrain, detail, heights: null };
+  const holes=remapHoles(terrain.holes,terrain.detail,detail);
+  const {holes:_oldHoles,...rest}=terrain;
+  const nextBase=holes?{...rest,detail,holes}:{...rest,detail};
+  if (!terrain.heights) return { ...nextBase, heights: null };
   const stride = detail + 1;
   const ratio = terrain.detail / detail;
   const previous=terrainLayout(terrain),next=terrainLayout(terrain,detail);
   const seed=terrain.triangulation?terrain.seed:undefined;
   const heights = Array.from({ length: stride ** 2 }, (_, i) =>
     sampleGrid(terrain.heights,terrain.detail,(next?.x[i]??i%stride)*ratio,(next?.z[i]??Math.floor(i/stride))*ratio,seed,previous));
-  return { ...terrain, detail, heights };
+  return { ...nextBase, heights };
 }
 
 function hash(x, z, seed) {
@@ -299,6 +518,16 @@ function terrainWorldSize(piece){
   return terrainQuarterYaw(piece.yaw)%180?{w:piece.d,d:piece.w}:{w:piece.w,d:piece.d};
 }
 
+export function isTerrainHole(piece, x, z) {
+  const terrain = piece?.terrain;
+  const holes = holeSetFor(terrain);
+  const subHoles = subHoleSetFor(terrain);
+  const triHoles = triHoleSetFor(terrain);
+  if ((!holes && !subHoles && !triHoles) || !(piece.w > 0) || !(piece.d > 0)) return false;
+  const [localX, localZ] = terrainLocalXZ(piece, x, z);
+  return isLocalHole(piece, holes, localX, localZ, subHoles, cellDetailMapFor(terrain), triHoles);
+}
+
 export function terrainHeight(piece, x, z) {
   return piece.y+localHeight(gridFor(piece),...terrainLocalXZ(piece,x,z));
 }
@@ -372,8 +601,325 @@ function neighborHeight(grid, col, row) {
 
 export function sculptTerrain(piece, x, z, { mode, radius, strength, target, reuseOffsets=false, changedVertices,
   excavationDepth, originalOffsets } = {}) {
-  if (!piece?.terrain || !['raise', 'lower', 'smooth', 'flatten'].includes(mode) ||
-      ![x, z, radius, strength].every(Number.isFinite) || radius <= 0 || strength <= 0) return false;
+  if (!piece?.terrain || ![x, z, radius].every(Number.isFinite) || radius <= 0) return false;
+  if (mode === 'subdivide') {
+    const { detail } = piece.terrain;
+    const { w, d } = piece;
+    const [localX, localZ] = terrainLocalXZ(piece, x, z);
+    const nearestX = clamp(localX, -w / 2, w / 2), nearestZ = clamp(localZ, -d / 2, d / 2);
+    if ((localX - nearestX) ** 2 + (localZ - nearestZ) ** 2 >= radius ** 2) return false;
+    const dx = w / detail, dz = d / detail;
+    const gx = (localX / w + 0.5) * detail, gz = (localZ / d + 0.5) * detail;
+    const c0 = Math.max(0, Math.floor(gx - radius / dx));
+    const c1 = Math.min(detail - 1, Math.floor(gx + radius / dx));
+    const r0 = Math.max(0, Math.floor(gz - radius / dz));
+    const r1 = Math.min(detail - 1, Math.floor(gz + radius / dz));
+    const curDetail = cellDetailMapFor(piece.terrain);
+    const nextDetail = curDetail ? new Map(curDetail) : new Map();
+    const curHoles = holeSetFor(piece.terrain);
+    const nextHoles = curHoles ? new Set(curHoles) : new Set();
+    const curSubHoles = subHoleSetFor(piece.terrain);
+    const nextSubHoles = curSubHoles ? new Set(curSubHoles) : new Set();
+    const curTriHoles = triHoleSetFor(piece.terrain);
+    const nextTriHoles = curTriHoles ? new Set(curTriHoles) : new Set();
+    const rSq = radius * radius;
+    let changed = false;
+    for (let row = r0; row <= r1; row++) {
+      const cz = ((row + 0.5) / detail - 0.5) * d;
+      for (let col = c0; col <= c1; col++) {
+        const cx = ((col + 0.5) / detail - 0.5) * w;
+        if ((cx - localX) ** 2 + (cz - localZ) ** 2 > rSq) continue;
+        const cellIdx = row * detail + col;
+        const prevLevel = nextDetail.get(cellIdx) ?? 0;
+        if (prevLevel >= maxTerrainCellDetail) continue;
+        const newLevel = prevLevel + 1;
+        nextDetail.set(cellIdx, newLevel);
+        const prefix = `${cellIdx}:`;
+        if (prevLevel === 0) {
+          if (nextHoles.delete(cellIdx)) {
+            const n = 1 << newLevel;
+            for (let sr = 0; sr < n; sr++) {
+              for (let sc = 0; sc < n; sc++) {
+                nextSubHoles.add(`${prefix}${sr}:${sc}`);
+              }
+            }
+          }
+          const t0 = nextTriHoles.delete(`${prefix}0:0:0`);
+          const t1 = nextTriHoles.delete(`${prefix}0:0:1`);
+          if (t0 || t1) {
+            const flipped = terrainCellFlipped(piece, col, row);
+            const n = 1 << newLevel;
+            for (let sr = 0; sr < n; sr++) {
+              for (let sc = 0; sc < n; sc++) {
+                let d0 = false, d1 = false;
+                for (const ctri of [0, 1]) {
+                  const tfx = ctri === 0 ? 1 / 3 : 2 / 3;
+                  const tfz = ctri === 0 ? 1 / 3 : 2 / 3;
+                  const fx = (sc + tfx) / n, fz = (sr + tfz) / n;
+                  const parentTri = flipped ? (fx <= fz ? 0 : 1) : (fx + fz <= 1 ? 0 : 1);
+                  if ((parentTri === 0 && t0) || (parentTri === 1 && t1)) {
+                    if (ctri === 0) d0 = true; else d1 = true;
+                  }
+                }
+                if (d0 && d1) nextSubHoles.add(`${prefix}${sr}:${sc}`);
+                else if (d0) nextTriHoles.add(`${prefix}${sr}:${sc}:0`);
+                else if (d1) nextTriHoles.add(`${prefix}${sr}:${sc}:1`);
+              }
+            }
+          }
+        } else {
+          const oldN = 1 << prevLevel;
+          const toAdd = [];
+          const triToAdd = [];
+          for (let sr = 0; sr < oldN; sr++) {
+            for (let sc = 0; sc < oldN; sc++) {
+              if (nextSubHoles.delete(`${prefix}${sr}:${sc}`)) {
+                toAdd.push(
+                  `${prefix}${sr * 2}:${sc * 2}`,
+                  `${prefix}${sr * 2}:${sc * 2 + 1}`,
+                  `${prefix}${sr * 2 + 1}:${sc * 2}`,
+                  `${prefix}${sr * 2 + 1}:${sc * 2 + 1}`,
+                );
+              }
+              const t0 = nextTriHoles.delete(`${prefix}${sr}:${sc}:0`);
+              const t1 = nextTriHoles.delete(`${prefix}${sr}:${sc}:1`);
+              if (t0 || t1) {
+                for (let dr = 0; dr < 2; dr++) {
+                  for (let dc = 0; dc < 2; dc++) {
+                    let d0 = false, d1 = false;
+                    for (const ctri of [0, 1]) {
+                      const tfx = ctri === 0 ? 1 / 3 : 2 / 3;
+                      const tfz = ctri === 0 ? 1 / 3 : 2 / 3;
+                      const fx = (dc + tfx) / 2, fz = (dr + tfz) / 2;
+                      const parentTri = (fx + fz <= 1) ? 0 : 1;
+                      if ((parentTri === 0 && t0) || (parentTri === 1 && t1)) {
+                        if (ctri === 0) d0 = true; else d1 = true;
+                      }
+                    }
+                    const nr = sr * 2 + dr, nc = sc * 2 + dc;
+                    if (d0 && d1) toAdd.push(`${prefix}${nr}:${nc}`);
+                    else if (d0) triToAdd.push(`${prefix}${nr}:${nc}:0`);
+                    else if (d1) triToAdd.push(`${prefix}${nr}:${nc}:1`);
+                  }
+                }
+              }
+            }
+          }
+          for (const k of toAdd) nextSubHoles.add(k);
+          for (const k of triToAdd) nextTriHoles.add(k);
+        }
+        changed = true;
+      }
+    }
+    if (!changed) return false;
+    if (nextDetail.size) piece.terrain.cellDetail = Array.from(nextDetail.entries()).sort((a, b) => a[0] - b[0]);
+    else delete piece.terrain.cellDetail;
+    if (nextHoles.size) piece.terrain.holes = Array.from(nextHoles).sort((a, b) => a - b);
+    else delete piece.terrain.holes;
+    if (nextSubHoles.size) piece.terrain.subHoles = Array.from(nextSubHoles).sort();
+    else delete piece.terrain.subHoles;
+    if (nextTriHoles.size) piece.terrain.triHoles = Array.from(nextTriHoles).sort();
+    else delete piece.terrain.triHoles;
+    return true;
+  }
+  if (mode === 'simplify') {
+    const { detail } = piece.terrain;
+    const { w, d } = piece;
+    const [localX, localZ] = terrainLocalXZ(piece, x, z);
+    const nearestX = clamp(localX, -w / 2, w / 2), nearestZ = clamp(localZ, -d / 2, d / 2);
+    if ((localX - nearestX) ** 2 + (localZ - nearestZ) ** 2 >= radius ** 2) return false;
+    const dx = w / detail, dz = d / detail;
+    const gx = (localX / w + 0.5) * detail, gz = (localZ / d + 0.5) * detail;
+    const c0 = Math.max(0, Math.floor(gx - radius / dx));
+    const c1 = Math.min(detail - 1, Math.floor(gx + radius / dx));
+    const r0 = Math.max(0, Math.floor(gz - radius / dz));
+    const r1 = Math.min(detail - 1, Math.floor(gz + radius / dz));
+    const curDetail = cellDetailMapFor(piece.terrain);
+    if (!curDetail?.size) return false;
+    const nextDetail = new Map(curDetail);
+    const curHoles = holeSetFor(piece.terrain);
+    const nextHoles = curHoles ? new Set(curHoles) : new Set();
+    const curSubHoles = subHoleSetFor(piece.terrain);
+    const nextSubHoles = curSubHoles ? new Set(curSubHoles) : new Set();
+    const curTriHoles = triHoleSetFor(piece.terrain);
+    const nextTriHoles = curTriHoles ? new Set(curTriHoles) : new Set();
+    const rSq = radius * radius;
+    let changed = false;
+    for (let row = r0; row <= r1; row++) {
+      const cz = ((row + 0.5) / detail - 0.5) * d;
+      for (let col = c0; col <= c1; col++) {
+        const cx = ((col + 0.5) / detail - 0.5) * w;
+        if ((cx - localX) ** 2 + (cz - localZ) ** 2 > rSq) continue;
+        const cellIdx = row * detail + col;
+        const prevLevel = nextDetail.get(cellIdx) ?? 0;
+        if (prevLevel <= 0) continue;
+        const newLevel = prevLevel - 1;
+        const oldN = 1 << prevLevel;
+        const prefix = `${cellIdx}:`;
+        if (newLevel === 0) {
+          nextDetail.delete(cellIdx);
+          let triHoleCount = 0;
+          const totalTris = oldN * oldN * 2;
+          for (let sr = 0; sr < oldN; sr++) {
+            for (let sc = 0; sc < oldN; sc++) {
+              if (nextSubHoles.delete(`${prefix}${sr}:${sc}`)) triHoleCount += 2;
+              if (nextTriHoles.delete(`${prefix}${sr}:${sc}:0`)) triHoleCount++;
+              if (nextTriHoles.delete(`${prefix}${sr}:${sc}:1`)) triHoleCount++;
+            }
+          }
+          if (triHoleCount * 2 >= totalTris) nextHoles.add(cellIdx);
+        } else {
+          nextDetail.set(cellIdx, newLevel);
+          const newN = 1 << newLevel;
+          const toAdd = [];
+          for (let pr = 0; pr < newN; pr++) {
+            for (let pc = 0; pc < newN; pc++) {
+              let childTris = 0;
+              for (let dr = 0; dr < 2; dr++) {
+                for (let dc = 0; dc < 2; dc++) {
+                  const sr = pr * 2 + dr, sc = pc * 2 + dc;
+                  if (nextSubHoles.delete(`${prefix}${sr}:${sc}`)) childTris += 2;
+                  if (nextTriHoles.delete(`${prefix}${sr}:${sc}:0`)) childTris++;
+                  if (nextTriHoles.delete(`${prefix}${sr}:${sc}:1`)) childTris++;
+                }
+              }
+              if (childTris >= 4) toAdd.push(`${prefix}${pr}:${pc}`);
+            }
+          }
+          for (const k of toAdd) nextSubHoles.add(k);
+        }
+        changed = true;
+      }
+    }
+    if (!changed) return false;
+    if (nextDetail.size) piece.terrain.cellDetail = Array.from(nextDetail.entries()).sort((a, b) => a[0] - b[0]);
+    else delete piece.terrain.cellDetail;
+    if (nextHoles.size) piece.terrain.holes = Array.from(nextHoles).sort((a, b) => a - b);
+    else delete piece.terrain.holes;
+    if (nextSubHoles.size) piece.terrain.subHoles = Array.from(nextSubHoles).sort();
+    else delete piece.terrain.subHoles;
+    if (nextTriHoles.size) piece.terrain.triHoles = Array.from(nextTriHoles).sort();
+    else delete piece.terrain.triHoles;
+    return true;
+  }
+  if (mode === 'hole' || mode === 'fill') {
+    const { detail } = piece.terrain;
+    const { w, d } = piece;
+    const [localX, localZ] = terrainLocalXZ(piece, x, z);
+    const nearestX = clamp(localX, -w / 2, w / 2), nearestZ = clamp(localZ, -d / 2, d / 2);
+    if ((localX - nearestX) ** 2 + (localZ - nearestZ) ** 2 >= radius ** 2) return false;
+    const dx = w / detail, dz = d / detail;
+    const gx = (localX / w + 0.5) * detail, gz = (localZ / d + 0.5) * detail;
+    const c0 = Math.max(0, Math.floor(gx - radius / dx));
+    const c1 = Math.min(detail - 1, Math.floor(gx + radius / dx));
+    const r0 = Math.max(0, Math.floor(gz - radius / dz));
+    const r1 = Math.min(detail - 1, Math.floor(gz + radius / dz));
+    const current = holeSetFor(piece.terrain);
+    const next = current ? new Set(current) : new Set();
+    const curSub = subHoleSetFor(piece.terrain);
+    const nextSub = curSub ? new Set(curSub) : new Set();
+    const curTri = triHoleSetFor(piece.terrain);
+    const nextTri = curTri ? new Set(curTri) : new Set();
+    const cellDetailMap = cellDetailMapFor(piece.terrain);
+    const rSq = radius * radius;
+    let changed = false;
+    let subChanged = false;
+    let triChanged = false;
+    for (let row = r0; row <= r1; row++) {
+      for (let col = c0; col <= c1; col++) {
+        const idx = row * detail + col;
+        const level = cellDetailMap ? (cellDetailMap.get(idx) ?? 0) : 0;
+        const prefix = `${idx}:`;
+        if (level >= 1) {
+          const n = 1 << level;
+          for (let sr = 0; sr < n; sr++) {
+            for (let sc = 0; sc < n; sc++) {
+              const subKey = `${prefix}${sr}:${sc}`;
+              for (let tri = 0; tri < 2; tri++) {
+                const [tcx, tcz] = triCentroidLocal(col, row, sr, sc, n, w, d, detail, false, tri);
+                if ((tcx - localX) ** 2 + (tcz - localZ) ** 2 > rSq) continue;
+                const triKey = `${subKey}:${tri}`;
+                const otherKey = `${subKey}:${1 - tri}`;
+                if (mode === 'hole') {
+                  if (next.has(idx) || nextSub.has(subKey) || nextTri.has(triKey)) continue;
+                  if (nextTri.delete(otherKey)) {
+                    nextSub.add(subKey);
+                    subChanged = true;
+                    triChanged = true;
+                  } else {
+                    nextTri.add(triKey);
+                    triChanged = true;
+                  }
+                } else {
+                  if (next.delete(idx)) {
+                    changed = true;
+                    for (let er = 0; er < n; er++) {
+                      for (let ec = 0; ec < n; ec++) {
+                        if (er !== sr || ec !== sc) nextSub.add(`${prefix}${er}:${ec}`);
+                      }
+                    }
+                    nextTri.add(otherKey);
+                    subChanged = true;
+                    triChanged = true;
+                  } else if (nextSub.delete(subKey)) {
+                    nextTri.add(otherKey);
+                    subChanged = true;
+                    triChanged = true;
+                  } else if (nextTri.delete(triKey)) {
+                    triChanged = true;
+                  }
+                }
+              }
+            }
+          }
+        } else {
+          const flipped = terrainCellFlipped(piece, col, row);
+          const subKey = `${prefix}0:0`;
+          for (let tri = 0; tri < 2; tri++) {
+            const [tcx, tcz] = triCentroidLocal(col, row, 0, 0, 1, w, d, detail, flipped, tri);
+            if ((tcx - localX) ** 2 + (tcz - localZ) ** 2 > rSq) continue;
+            const triKey = `${subKey}:${tri}`;
+            const otherKey = `${subKey}:${1 - tri}`;
+            if (mode === 'hole') {
+              if (next.has(idx) || nextTri.has(triKey)) continue;
+              if (nextTri.delete(otherKey)) {
+                next.add(idx);
+                changed = true;
+                triChanged = true;
+              } else {
+                nextTri.add(triKey);
+                triChanged = true;
+              }
+            } else {
+              if (next.delete(idx)) {
+                nextTri.add(otherKey);
+                changed = true;
+                triChanged = true;
+              } else if (nextTri.delete(triKey)) {
+                triChanged = true;
+              }
+            }
+          }
+        }
+      }
+    }
+    if (!changed && !subChanged && !triChanged) return false;
+    if (changed) {
+      if (next.size) piece.terrain.holes = Array.from(next).sort((a, b) => a - b);
+      else delete piece.terrain.holes;
+    }
+    if (subChanged) {
+      if (nextSub.size) piece.terrain.subHoles = Array.from(nextSub).sort();
+      else delete piece.terrain.subHoles;
+    }
+    if (triChanged) {
+      if (nextTri.size) piece.terrain.triHoles = Array.from(nextTri).sort();
+      else delete piece.terrain.triHoles;
+    }
+    return true;
+  }
+  if (!['raise', 'lower', 'smooth', 'flatten'].includes(mode) ||
+      !Number.isFinite(strength) || strength <= 0) return false;
 
   const grid = gridFor(piece);
   const { detail, w, d, surface, procedural,layout } = grid;
@@ -483,7 +1029,9 @@ export function applyTerrainProjection(material,piece,options={}){
       'vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;',
       fastRegolith
         ? `vec3 mapN=texture2D(normalMap,terrainUv(vec2(terrainPoint.x+terrainHalfSize.x,terrainHalfSize.y-terrainPoint.z))).xyz*2.0-1.0;`
-        : `vec3 nWeight=pow(abs(normalize(terrainNormal)),vec3(4.0));
+        : `vec3 nTriGeo=cross(dFdx(terrainPoint),dFdy(terrainPoint));
+      vec3 nTriFace=dot(nTriGeo,nTriGeo)>1e-10?normalize(nTriGeo):normalize(terrainNormal);
+      vec3 nWeight=pow(abs(nTriFace),vec3(6.0));
       nWeight/=max(.0001,nWeight.x+nWeight.y+nWeight.z);
       vec3 nPos=terrainPoint;
       vec3 nY=texture2D(normalMap,terrainUv(vec2(nPos.x+terrainHalfSize.x,terrainHalfSize.y-nPos.z))).xyz*2.0-1.0;
@@ -534,7 +1082,9 @@ export function applyTerrainProjection(material,piece,options={}){
         mixedDust.rgb*=mix(vec3(1.),tintFactor*mix(.92,1.06,tintMask),clamp(regolithTintNoise,0.,1.));
         diffuseColor*=mixedDust;
         `:`
-        vec3 weight=pow(abs(normalize(terrainNormal)),vec3(4.0));
+        vec3 triGeo=cross(dFdx(terrainPoint),dFdy(terrainPoint));
+        vec3 triFace=dot(triGeo,triGeo)>1e-10?normalize(triGeo):normalize(terrainNormal);
+        vec3 weight=pow(abs(triFace),vec3(6.0));
         weight/=max(.0001,weight.x+weight.y+weight.z);
         vec2 uvX=terrainUv(vec2(p.z+terrainHalfSize.y,p.y));
         vec2 uvZ=terrainUv(vec2(p.x+terrainHalfSize.x,p.y));
@@ -577,16 +1127,113 @@ export function reducedTerrainGeometry(piece,detail){
   });
   return terrainGeometry({...piece,terrain});
 }
+function subCellRawY(grid, col, row, fx, fz) {
+  const { detail, surface, layout, diagonalSeed } = grid;
+  const stride = detail + 1;
+  if (!layout) {
+    return sampleGrid(surface, detail, col + fx, row + fz, diagonalSeed, null);
+  }
+  const a = row * stride + col, b = a + 1, c = a + stride, d = c + 1;
+  const gx = lerp(lerp(layout.x[a], layout.x[b], fx), lerp(layout.x[c], layout.x[d], fx), fz);
+  const gz = lerp(lerp(layout.z[a], layout.z[b], fx), lerp(layout.z[c], layout.z[d], fx), fz);
+  return sampleGrid(surface, detail, gx, gz, diagonalSeed, layout);
+}
+function neighborCellLevel(cellDetailMap, detail, col, row) {
+  if (col < 0 || col >= detail || row < 0 || row >= detail) return 0;
+  return cellDetailMap.get(row * detail + col) ?? 0;
+}
+function subCellEdgeY(grid, col, row, level, neighborLevel, edge, tIndex, n) {
+  const step = 1 << (level - neighborLevel);
+  const s0 = Math.floor(tIndex / step) * step;
+  const s1 = s0 === n ? n : Math.min(n, s0 + step);
+  const f0 = s0 / n, f1 = s1 / n;
+  const t = s1 === s0 ? 0 : (tIndex - s0) / (s1 - s0);
+  const sample = (f) => {
+    if (edge === 'top') return subCellRawY(grid, col, row, f, 0);
+    if (edge === 'bottom') return subCellRawY(grid, col, row, f, 1);
+    if (edge === 'left') return subCellRawY(grid, col, row, 0, f);
+    return subCellRawY(grid, col, row, 1, f);
+  };
+  if (s1 === s0) return sample(f0);
+  return lerp(sample(f0), sample(f1), t);
+}
+function subCellVertexY(grid, cellDetailMap, col, row, level, sr, sc, n) {
+  const detail = grid.detail;
+  if (sr === 0) {
+    const nTop = neighborCellLevel(cellDetailMap, detail, col, row - 1);
+    if (nTop < level) return subCellEdgeY(grid, col, row, level, nTop, 'top', sc, n);
+  } else if (sr === n) {
+    const nBot = neighborCellLevel(cellDetailMap, detail, col, row + 1);
+    if (nBot < level) return subCellEdgeY(grid, col, row, level, nBot, 'bottom', sc, n);
+  }
+  if (sc === 0) {
+    const nLeft = neighborCellLevel(cellDetailMap, detail, col - 1, row);
+    if (nLeft < level) return subCellEdgeY(grid, col, row, level, nLeft, 'left', sr, n);
+  } else if (sc === n) {
+    const nRight = neighborCellLevel(cellDetailMap, detail, col + 1, row);
+    if (nRight < level) return subCellEdgeY(grid, col, row, level, nRight, 'right', sr, n);
+  }
+  return subCellRawY(grid, col, row, sc / n, sr / n);
+}
+
 export function terrainGeometry(piece) {
   const {w,d,terrain}=piece;
-  const {detail,layout,diagonalSeed}=gridFor(piece);
+  const grid=gridFor(piece);
+  const {detail,layout,diagonalSeed}=grid;
+  const holes=holeSetFor(terrain);
+  const cellDetailMap=cellDetailMapFor(terrain);
+  const subHoles=subHoleSetFor(terrain);
+  const triHoles=triHoleSetFor(terrain);
   const stride=detail+1,topCount=stride**2;
   const thickness=terrain.thickness??0,sideCount=thickness?4*detail:0;
-  const count=topCount*(thickness?2:1)+4*sideCount;
+  const baseCount=topCount*(thickness?2:1)+4*sideCount;
+  const limit=detail*detail;
+  let skippedBaseCells=0;
+  let extraVerts=0;
+  let subTopIndices=0;
+  const subCellEntries=[];
+  if(cellDetailMap){
+    for(const [cellIdx,level] of cellDetailMap){
+      if(cellIdx<0||cellIdx>=limit)continue;
+      skippedBaseCells++;
+      if(holes?.has(cellIdx))continue;
+      const n=1<<level;
+      const row=Math.floor(cellIdx/detail),col=cellIdx%detail;
+      const vertsPerLayer=(n+1)*(n+1);
+      const topStart=baseCount+extraVerts;
+      extraVerts+=vertsPerLayer;
+      const botStart=thickness?baseCount+extraVerts:-1;
+      if(thickness)extraVerts+=vertsPerLayer;
+      let solidSubTris=0;
+      const prefix=`${cellIdx}:`;
+      for(let sr=0;sr<n;sr++)for(let sc=0;sc<n;sc++){
+        if(subHoles?.has(`${prefix}${sr}:${sc}`))continue;
+        if(!triHoles?.has(`${prefix}${sr}:${sc}:0`))solidSubTris++;
+        if(!triHoles?.has(`${prefix}${sr}:${sc}:1`))solidSubTris++;
+      }
+      subTopIndices+=solidSubTris*3;
+      subCellEntries.push({cellIdx,col,row,level,n,topStart,botStart});
+    }
+  }
+  const count=baseCount+extraVerts;
   const positions=new Float32Array(count*3),uvs=new Float32Array(count*2);
   const IndexArray=count>65536?Uint32Array:Uint16Array;
-  const topIndices=detail**2*6;
-  const index=new IndexArray(topIndices*(thickness?2:1)+sideCount*6);
+  let baseHoleCount=0;
+  if(holes){
+    for(const idx of holes)if(idx>=0&&idx<limit&&!cellDetailMap?.has(idx))baseHoleCount++;
+  }
+  let baseTriHoleCount=0;
+  if(triHoles){
+    for(const key of triHoles){
+      const match=triHolePattern.exec(key);
+      if(!match)continue;
+      const cellIdx=Number(match[1]);
+      if(cellIdx<0||cellIdx>=limit||holes?.has(cellIdx)||cellDetailMap?.has(cellIdx))continue;
+      if(Number(match[2])===0&&Number(match[3])===0)baseTriHoleCount++;
+    }
+  }
+  const baseTopIndices=(detail**2-baseHoleCount-skippedBaseCells)*6-baseTriHoleCount*3;
+  const index=new IndexArray((baseTopIndices+subTopIndices)*(thickness?2:1)+sideCount*6);
   const repeats=Math.sqrt(terrain.textureDensity??defaultTerrainTextureDensity);
   let cursor=0;
   for(let row=0;row<=detail;row++)for(let col=0;col<=detail;col++){
@@ -595,20 +1242,24 @@ export function terrainGeometry(piece) {
     positions[3*a]=(x-.5)*w;positions[3*a+2]=(z-.5)*d;
     uvs[2*a]=x*w*repeats;uvs[2*a+1]=(1-z)*d*repeats;
     if(row>=detail||col>=detail)continue;
+    const cellIdx=row*detail+col;
+    if(holes?.has(cellIdx)||cellDetailMap?.has(cellIdx))continue;
+    const skip0=triHoles?triHoles.has(`${cellIdx}:0:0:0`):false;
+    const skip1=triHoles?triHoles.has(`${cellIdx}:0:0:1`):false;
     const b=a+1,c=a+stride,opposite=c+1;
     if(flippedCell(col,row,diagonalSeed,layout)){
-      index[cursor++]=a;index[cursor++]=c;index[cursor++]=opposite;
-      index[cursor++]=a;index[cursor++]=opposite;index[cursor++]=b;
+      if(!skip0){index[cursor++]=a;index[cursor++]=c;index[cursor++]=opposite;}
+      if(!skip1){index[cursor++]=a;index[cursor++]=opposite;index[cursor++]=b;}
     }else{
-      index[cursor++]=a;index[cursor++]=c;index[cursor++]=b;
-      index[cursor++]=opposite;index[cursor++]=b;index[cursor++]=c;
+      if(!skip0){index[cursor++]=a;index[cursor++]=c;index[cursor++]=b;}
+      if(!skip1){index[cursor++]=opposite;index[cursor++]=b;index[cursor++]=c;}
     }
   }
   const sides=[];
   if(thickness){
     positions.copyWithin(topCount*3,0,topCount*3);
     uvs.copyWithin(topCount*2,0,topCount*2);
-    for(let i=0;i<topIndices;i+=3){
+    for(let i=0;i<baseTopIndices;i+=3){
       index[cursor++]=topCount+index[i];
       index[cursor++]=topCount+index[i+2];
       index[cursor++]=topCount+index[i+1];
@@ -631,11 +1282,59 @@ export function terrainGeometry(piece) {
     };
     edge(0,1);edge(detail,stride);edge(topCount-1,-1);edge(topCount-stride,-stride);
   }
+  if(subCellEntries.length){
+    for(const sub of subCellEntries){
+      const {cellIdx,col,row,n,topStart,botStart}=sub;
+      const subStride=n+1;
+      const a0=row*stride+col,b0=a0+1,c0=a0+stride,d0=c0+1;
+      const ax=layout?.x[a0]??col,az=layout?.z[a0]??row;
+      const bx=layout?.x[b0]??(col+1),bz=layout?.z[b0]??row;
+      const cx=layout?.x[c0]??col,cz=layout?.z[c0]??(row+1);
+      const dx=layout?.x[d0]??(col+1),dz=layout?.z[d0]??(row+1);
+      for(let sr=0;sr<=n;sr++){
+        const fz=sr/n;
+        for(let sc=0;sc<=n;sc++){
+          const fx=sc/n;
+          const gx=lerp(lerp(ax,bx,fx),lerp(cx,dx,fx),fz);
+          const gz=lerp(lerp(az,bz,fx),lerp(cz,dz,fx),fz);
+          const x=gx/detail,z=gz/detail;
+          const vi=topStart+sr*subStride+sc;
+          positions[3*vi]=(x-.5)*w;
+          positions[3*vi+2]=(z-.5)*d;
+          uvs[2*vi]=x*w*repeats;
+          uvs[2*vi+1]=(1-z)*d*repeats;
+          if(thickness&&botStart>=0){
+            const bi=botStart+sr*subStride+sc;
+            positions[3*bi]=positions[3*vi];
+            positions[3*bi+2]=positions[3*vi+2];
+            uvs[2*bi]=uvs[2*vi];
+            uvs[2*bi+1]=uvs[2*vi+1];
+          }
+        }
+      }
+      const prefix=`${cellIdx}:`;
+      for(let sr=0;sr<n;sr++)for(let sc=0;sc<n;sc++){
+        const subKey=`${prefix}${sr}:${sc}`;
+        if(subHoles?.has(subKey))continue;
+        const skip0=triHoles?triHoles.has(`${subKey}:0`):false;
+        const skip1=triHoles?triHoles.has(`${subKey}:1`):false;
+        const sa=topStart+sr*subStride+sc,sb=sa+1,scv=sa+subStride,sd=scv+1;
+        if(!skip0){index[cursor++]=sa;index[cursor++]=scv;index[cursor++]=sb;}
+        if(!skip1){index[cursor++]=sd;index[cursor++]=sb;index[cursor++]=scv;}
+        if(thickness&&botStart>=0){
+          const ba=botStart+sr*subStride+sc,bb=ba+1,bcv=ba+subStride,bd=bcv+1;
+          if(!skip0){index[cursor++]=ba;index[cursor++]=bb;index[cursor++]=bcv;}
+          if(!skip1){index[cursor++]=bd;index[cursor++]=bcv;index[cursor++]=bb;}
+        }
+      }
+    }
+  }
   const geometry=new T.BufferGeometry();
   geometry.setAttribute('position',new T.BufferAttribute(positions,3).setUsage(T.DynamicDrawUsage));
   geometry.setAttribute('uv',new T.BufferAttribute(uvs,2));
   geometry.setIndex(new T.BufferAttribute(index,1));
   geometry.userData.terrainSides=sides;
+  if(subCellEntries.length)geometry.userData.terrainSubCells=subCellEntries;
   updateTerrainGeometry(geometry,piece);
   return geometry;
 }
@@ -700,9 +1399,10 @@ function updateLocalTerrainGeometry(geometry,surface,vertices){
 }
 
 export function updateTerrainGeometry(geometry, piece, changedVertices) {
-  const {surface}=gridFor(piece),{position}=geometry.attributes;
+  const grid=gridFor(piece),{surface}=grid,{position}=geometry.attributes;
   const thickness=piece.terrain.thickness??0,topCount=surface.length;
-  if(!thickness&&geometry.index&&changedVertices?.length&&changedVertices.length<topCount/5){
+  const subCells=geometry.userData.terrainSubCells;
+  if(!subCells?.length&&!thickness&&geometry.index&&changedVertices?.length&&changedVertices.length<topCount/5){
     updateLocalTerrainGeometry(geometry,surface,changedVertices);
     return;
   }
@@ -715,6 +1415,19 @@ export function updateTerrainGeometry(geometry, piece, changedVertices) {
     position.setY(k,surface[a]);position.setY(k+1,surface[b]);
     position.setY(k+2,surface[a]-thickness);position.setY(k+3,surface[b]-thickness);
   });
+  if(subCells?.length){
+    const cellDetailMap=cellDetailMapFor(piece.terrain)??new Map();
+    for(const sub of subCells){
+      const {col,row,level,n,topStart,botStart}=sub;
+      const subStride=n+1;
+      for(let sr=0;sr<=n;sr++)for(let sc=0;sc<=n;sc++){
+        const y=subCellVertexY(grid,cellDetailMap,col,row,level,sr,sc,n);
+        const k=sr*subStride+sc;
+        position.setY(topStart+k,y);
+        if(thickness&&botStart>=0)position.setY(botStart+k,y-thickness);
+      }
+    }
+  }
   geometry.computeVertexNormals();
   markTerrainRange(position,0,position.count-1);
   const normal=geometry.attributes.normal;
@@ -762,6 +1475,7 @@ export function terrainCollider(piece, mesh) {
     xMin:piece.x-w/2,xMax:piece.x+w/2,
     zMin:piece.z-d/2,zMax:piece.z+d/2,
     height: (x, z) => terrainHeight(piece, x, z),
+    isHole: (x, z) => isTerrainHole(piece, x, z),
     normalAt: (x,z,out) => terrainNormal(piece,x,z,out),
     friction: piece.grip, gravity: piece.gravity, bounce: piece.bounce,
     zone: true, type: piece.material,
@@ -797,6 +1511,11 @@ export function terrainRuleDimensions(dimensions,fit,size){
 function scatterPlan(piece,rule,grid,budget){
   const filter=rule.scatter;
   if(!filter)return {requested:Math.round(piece.w*piece.d*rule.density),positions:null,area:piece.w*piece.d};
+  const holes=holeSetFor(piece.terrain);
+  const subHoles=subHoleSetFor(piece.terrain);
+  const triHoles=triHoleSetFor(piece.terrain);
+  const cellDetailMap=cellDetailMapFor(piece.terrain);
+  const hasHoles=Boolean(holes||subHoles||triHoles);
   const x0=(filter.minX/100-.5)*piece.w,x1=(filter.maxX/100-.5)*piece.w;
   const z0=(filter.minZ/100-.5)*piece.d,z1=(filter.maxZ/100-.5)*piece.d;
   const area=(x1-x0)*(z1-z0),positions=[],normal=new T.Vector3();
@@ -804,6 +1523,7 @@ function scatterPlan(piece,rule,grid,budget){
   const slopeCos=Math.cos(T.MathUtils.degToRad(filter.maxSlope));
   const slopeActive=filter.maxSlope<90,altitudeActive=filter.minHeight>-300||filter.maxHeight<300;
   const accept=(x,z)=>{
+    if(hasHoles&&isLocalHole(piece,holes,x,z,subHoles,cellDetailMap,triHoles))return false;
     if(altitudeActive){
       const h=piece.y+localHeight(grid,x,z);
       if(h<filter.minHeight||h>filter.maxHeight)return false;
@@ -1028,7 +1748,7 @@ function sortChunkIndices(indices,collisions,seed){
 }
 
 function populateChunkInstances(plants,piece,grid){
-  const {seed,variation,flatPositions,sourceIndices,scatter,colors,fullCount}=plants.userData;
+  const {seed,variation,flatPositions,sourceIndices,scatter,colors,fullCount,alignMode,alignPitch=0,alignRoll=0,alignBlend=1}=plants.userData;
   const w=piece.w,d=piece.d;
   const matArray=plants.instanceMatrix.array;
   const colArray=plants.instanceColor?.array;
@@ -1037,6 +1757,16 @@ function populateChunkInstances(plants,piece,grid){
   const degToRad=Math.PI/180;
   const yawBase=scatter?scatter.yaw:0;
   const yawVar=scatter?scatter.yawVariation:0;
+  const useAlign=alignMode==='slope'||(alignMode==='angle'&&(alignPitch||alignRoll));
+  const upVec=useAlign?new T.Vector3(0,1,0):null;
+  const nVec=useAlign?new T.Vector3():null;
+  const qSlope=useAlign?new T.Quaternion():null;
+  const qYaw=useAlign?new T.Quaternion():null;
+  const qTilt=useAlign?new T.Quaternion():null;
+  const eulerTilt=alignMode==='angle'?new T.Euler(alignPitch*degToRad,0,alignRoll*degToRad,'XYZ'):null;
+  const posVec=useAlign?new T.Vector3():null;
+  const sclVec=useAlign?new T.Vector3():null;
+  const tmpMat=useAlign?new T.Matrix4():null;
   for(let i=0;i<fullCount;i++){
     const orig=sourceIndices?sourceIndices[i]:i;
     const x=flatPositions?flatPositions[i*2]:(hash(orig,27,seed)-.5)*.96*w;
@@ -1044,12 +1774,27 @@ function populateChunkInstances(plants,piece,grid){
     const y=localHeight(grid,x,z);
     const angle=scatter?(yawBase+hash(orig,27,seed+2)*yawVar)*degToRad:hash(orig,27,seed+2)*Math.PI*2;
     const scale=lerp(minScale,1+variation,hash(orig,27,seed+3));
-    const cos=Math.cos(angle)*scale,sin=Math.sin(angle)*scale;
     const o=i*16;
-    matArray[o]=cos;matArray[o+1]=0;matArray[o+2]=-sin;matArray[o+3]=0;
-    matArray[o+4]=0;matArray[o+5]=scale;matArray[o+6]=0;matArray[o+7]=0;
-    matArray[o+8]=sin;matArray[o+9]=0;matArray[o+10]=cos;matArray[o+11]=0;
-    matArray[o+12]=x;matArray[o+13]=y;matArray[o+14]=z;matArray[o+15]=1;
+    if(useAlign){
+      qYaw.setFromAxisAngle(upVec,angle);
+      if(alignMode==='slope'){
+        terrainLocalNormal(grid,x,z,nVec);
+        if(alignBlend<0.999){nVec.lerp(upVec,1-alignBlend).normalize();}
+        qSlope.setFromUnitVectors(upVec,nVec).multiply(qYaw);
+      }else{
+        qTilt.setFromEuler(eulerTilt);
+        qSlope.copy(qTilt).multiply(qYaw);
+      }
+      posVec.set(x,y,z);sclVec.setScalar(scale);
+      tmpMat.compose(posVec,qSlope,sclVec);
+      matArray.set(tmpMat.elements,o);
+    }else{
+      const cos=Math.cos(angle)*scale,sin=Math.sin(angle)*scale;
+      matArray[o]=cos;matArray[o+1]=0;matArray[o+2]=-sin;matArray[o+3]=0;
+      matArray[o+4]=0;matArray[o+5]=scale;matArray[o+6]=0;matArray[o+7]=0;
+      matArray[o+8]=sin;matArray[o+9]=0;matArray[o+10]=cos;matArray[o+11]=0;
+      matArray[o+12]=x;matArray[o+13]=y;matArray[o+14]=z;matArray[o+15]=1;
+    }
     if(tint){
       const position=hash(orig,41,seed)*(colors.length-1),cIdx=Math.floor(position);
       tint.copy(colors[cIdx]).lerp(colors[cIdx+1],position-cIdx);
@@ -1207,6 +1952,11 @@ export function updateVegetationVisibility(group, cameraWorldPos, terrainObject,
 
 export function terrainVegetation(piece,options={}) {
   const group=new T.Group(),grid=gridFor(piece);
+  const holes=holeSetFor(piece.terrain);
+  const subHoles=subHoleSetFor(piece.terrain);
+  const triHoles=triHoleSetFor(piece.terrain);
+  const cellDetailMap=cellDetailMapFor(piece.terrain);
+  const hasHoles=Boolean(holes||subHoles||triHoles);
   group.userData.distribution=[];
   group.userData.piece=piece;
   const terrainSize=Math.max(piece.w,piece.d);
@@ -1249,6 +1999,7 @@ export function terrainVegetation(piece,options={}) {
     for(let i=0;i<count;i++){
       const x=positions?positions[i][0]:(hash(i,27,rule.seed)-.5)*.96*piece.w;
       const z=positions?positions[i][1]:(hash(i,27,rule.seed+1)-.5)*.96*piece.d;
+      if(!positions&&hasHoles&&isLocalHole(piece,holes,x,z,subHoles,cellDetailMap,triHoles))continue;
       const col=gridN===1?0:Math.max(0,Math.min(gridN-1,Math.floor(((x+halfW)/Math.max(piece.w,1e-6))*gridN)));
       const row=gridN===1?0:Math.max(0,Math.min(gridN-1,Math.floor(((z+halfD)/Math.max(piece.d,1e-6))*gridN)));
       const key=row*gridN+col;
@@ -1288,6 +2039,7 @@ export function terrainVegetation(piece,options={}) {
           rawChunkPositions,flatPositions:null,
           sourceIndices:Int32Array.from(entry.list),
           scatter:rule.scatter,viewDistance:rule.viewDistance??0,lod:rule.lod,lodRange:rule.lodRange??20,optional:rule.optional,
+          alignMode:rule.alignMode,alignPitch:rule.alignPitch,alignRoll:rule.alignRoll,alignBlend:rule.alignBlend,
           chunkCenter,chunkRadius,chunkBounds,
         };
         group.add(plants);
@@ -1312,6 +2064,7 @@ export function terrainVegetation(piece,options={}) {
         requestedCount:requested,built:true,isGrass,colors,
         flatPositions,sourceIndices:indices,
         scatter:rule.scatter,viewDistance:rule.viewDistance??0,lod:rule.lod,lodRange:rule.lodRange??20,optional:rule.optional,
+        alignMode:rule.alignMode,alignPitch:rule.alignPitch,alignRoll:rule.alignRoll,alignBlend:rule.alignBlend,
         chunkCenter,chunkRadius,chunkBounds,
       };
       plants.instanceMatrix.setUsage(T.DynamicDrawUsage);

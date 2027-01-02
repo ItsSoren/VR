@@ -455,7 +455,7 @@ export function buildArena(scene,renderer) {
       });
     }
     const standard=level>=4;
-    for(const b of boxes) if(b.mesh?.isMesh&&!b.zone) b.mesh.material=standard?tiles[b.type]:alt[b.type];
+    for(const b of boxes) if(b.mesh?.isMesh&&!b.zone&&!b.triMesh) b.mesh.material=standard?tiles[b.type]:alt[b.type];
     for(let i=0;i<display.length;i++)display[i].material=standard?tiles[i]:alt[i];
     tiles.forEach((m,i)=>{for(const material of [m,alt[i]]) {
       if(!material.userData.texture) material.userData.texture=material.map;

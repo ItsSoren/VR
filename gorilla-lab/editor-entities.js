@@ -11,7 +11,7 @@ export const entityEditKey='gorilla-lab-edit-map-entity';
 export const safeUuid=()=>globalThis.crypto?.randomUUID?.()??
   ('ent-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10));
 
-export function createEntityEditor({container,scene,getMap,getPoint,remember,save,render,onSelectionChange}){
+export function createEntityEditor({container,scene,getMap,getPoint,getGroundY,remember,save,render,onSelectionChange,onNotice}){
   const group=new T.Group();
   group.visible=false;scene.add(group);
   const previewGroup=new T.Group();scene.add(previewGroup);
@@ -33,16 +33,27 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
   const nodeMaterial=new T.MeshBasicMaterial({color:'#74dadb',depthTest:false});
   const routeMaterial=new T.LineBasicMaterial({color:'#74dadb',depthTest:false});
   let selected=0,visible=false,placement=null,pendingSculpt=null;
-  const make=(type,text)=>{
-    const element=document.createElement(type);if(text)element.textContent=text;return element;
+  const make=(type,text,className)=>{
+    const element=document.createElement(type);
+    if(text)element.textContent=text;
+    if(className)element.className=className;
+    return element;
   };
   const button=(label,action)=>{
     const element=make('button',label);element.type='button';element.onclick=action;return element;
   };
-  const list=make('select'),form=make('div'),route=make('ol'),message=make('p');
-  const desc=make('p','Place la créature et ses points sur un sol. Elle patrouille, poursuit un joueur visible et le cherche derrière les obstacles.');
-  const actions=make('div');actions.className='piece-actions';
-  const add=button('Ajouter une créature',()=>{
+  const section=(title,open=true)=>{
+    const details=make('details',null,'entity-section');
+    details.open=open;
+    const summary=make('summary',title);
+    const body=make('div',null,'entity-section-body');
+    details.append(summary,body);
+    return {details,summary,body};
+  };
+  const list=make('select'),form=make('div',null,'entity-form'),route=make('ul',null,'entity-route-list'),message=make('p',null,'entity-status');
+  const desc=make('p','Place la créature et ses points sur un sol. Elle patrouille, poursuit un joueur visible et le cherche derrière les obstacles.','entity-desc');
+  const actions=make('div',null,'entity-actions');
+  const add=button('+ Ajouter',()=>{
     const map=getMap();
     if(!map||definitions().length>=maxMapEntities)return;
     commit(()=>{(map.entities??=[]).push({name:'Sentinelle',...getPoint()});selected=map.entities.length-1;});
@@ -58,11 +69,21 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
     refresh();render();
   }
   const place=button('Placer au clic',()=>setPlacement('spawn'));
-  const waypoint=button('Tracer la patrouille',()=>setPlacement('route'));
-  const cancel=button('Annuler la pose',()=>{clearPlacement();refresh();render();});
-  const hubLinks=make('div');hubLinks.className='piece-actions';
-  actions.append(add,drop,place,waypoint,cancel);
-  container.append(make('h3','Créatures de la carte'),desc,list,actions,hubLinks,form,route,message);
+  const ground=button('Poser au sol',()=>{
+    const d=current();
+    if(!d)return;
+    const y=getGroundY?.(d.x,d.z);
+    if(!Number.isFinite(y)){onNotice?.('Aucun sol solide trouvé sous cette créature.');return;}
+    commit(()=>{d.y=Number(y.toFixed(3));});
+    syncPoseInputs();
+    onSelectionChange?.(current()??null);
+    onNotice?.(d.name+' posée au sol (y = '+d.y.toFixed(2)+' m).');
+  });
+  const waypoint=button('Tracer',()=>setPlacement('route'));
+  const cancel=button('Annuler',()=>{clearPlacement();refresh();render();});
+  const hubLinks=make('div',null,'entity-hub-links');
+  actions.append(add,drop,place,ground,waypoint,cancel);
+  container.append(make('h3','Créatures de la carte'),desc,list,actions,hubLinks,form,message);
   const definitions=()=>getMap()?.entities??[];
   const current=()=>definitions()[selected];
   const routeLimit=d=>d?.look==='larry'?24:maxPatrolPoints;
@@ -84,10 +105,10 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
     if(card)out.set('card',card);
     return out;
   };
-  const sculptLink=make('a','Atelier Entités & Avatars');
+  const sculptLink=make('a','Atelier Entités');
   const sculptParams=buildSculptParams();
   sculptLink.href='./model-editor.html?'+sculptParams;sculptLink.target='_blank';sculptLink.rel='noopener';
-  const avatarLink=make('a','Avatar joueur / Rig');
+  const avatarLink=make('a','Avatar / Rig');
   avatarLink.href='./model-editor.html?avatar=1';avatarLink.target='_blank';avatarLink.rel='noopener';
   const editSculpt=button('Modifier le corps et le squelette',async()=>{
     const d=current();
@@ -139,16 +160,144 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
   });
   sourceLabel.append(source);
   hubLinks.append(sculptLink,avatarLink);
-  form.append(sourceLabel,editSculpt,updateSculpt);
-  // Entity audio slots wired directly to Studio audio (map.soundAssets) + built-in clips.
-  const audioBox=make('fieldset','');
-  audioBox.className='entity-audio-slots';
-  const audioLegend=make('legend','Sons de l’entité (Studio audio)');
-  audioBox.append(audioLegend);
-  const audioSlotLabels={idle:'Repos / respiration',alert:'Alerte / détection',attack:'Attaque / cri',step:'Pas / impact'};
+  source.onchange=()=>{
+    const model=library.find(item=>item.id===source.value);
+    commit(()=>{
+      const d=current();
+      if(model){d.sculpt=model.sculpt;d.sculptId=model.id;d.name=model.name;}
+      else{delete d.sculpt;delete d.sculptId;}
+    });
+  };
+  const fields={};
+  function input(key,label,type,min,max,step,title){
+    const row=make('label',label),element=make(type==='look'?'select':'input');
+    if(title){row.title=title;element.title=title;}
+    if(type==='look')for(const value of creatureLooks)element.add(new Option(value==='vigie'?'Vigie':value==='larry'?'Big Larry':'Sentinelle',value));
+    else{
+      element.type=type;
+      if(type==='number')Object.assign(element,{min,max,step});
+      else element.maxLength=36;
+    }
+    element.onchange=()=>{
+      const value=type==='number'?element.valueAsNumber:element.value;
+      if(type==='number'&&!Number.isFinite(value)){refresh();return;}
+      commit(()=>{current()[key]=value;});
+    };
+    row.append(element);fields[key]=element;return row;
+  }
+  function check(label,control){
+    const row=make('label',label,'check');
+    row.append(control);
+    return row;
+  }
+
+  // 1. Identité & Apparence
+  const identitySec=section('Identité & Apparence',true);
+  const identityStack=make('div',null,'entity-stack');
+  identityStack.append(input('name','Nom','text'),sourceLabel,editSculpt,updateSculpt);
+  const lookGrid=make('div',null,'entity-grid');
+  lookGrid.append(
+    input('look','Modèle','look'),
+    input('fur','Pelage','color'),
+    input('face','Visage','color'),
+    resetColors
+  );
+  identitySec.body.append(identityStack,lookGrid);
+
+  // 2. Position & Taille
+  const poseSec=section('Position & Taille',true);
+  const xyzGrid=make('div',null,'entity-xyz');
+  xyzGrid.append(
+    input('x','X','number',-1024,1024,.05),
+    input('y','Sol Y','number',-2999,2999,.05),
+    input('z','Z','number',-1024,1024,.05)
+  );
+  const poseGrid=make('div',null,'entity-grid');
+  poseGrid.append(
+    input('yaw','Orientation (°)','number',-360,360,1),
+    input('scale','Échelle','number',.1,10,.05)
+  );
+  poseSec.body.append(xyzGrid,poseGrid);
+
+  // 3. Comportement & IA
+  const aiSec=section('Comportement & IA',true);
+  const behavior=make('select');
+  for(const [key,label] of [['','Choisir un comportement'],['guard','Gardien de zone'],['hunter','Chasseur rapide'],['passive','Patrouille passive']])
+    behavior.append(new Option(label,key));
+  behavior.onchange=()=>{
+    const settings={guard:{passive:false,leash:14,speed:1.45,chaseSpeed:1.45,sight:10,hearing:4},
+      hunter:{passive:false,leash:0,speed:2.25,chaseSpeed:1.95,sight:16,hearing:8},
+      passive:{passive:true,leash:0,speed:1.45,chaseSpeed:1,sight:8,hearing:0}}[behavior.value];
+    if(settings)commit(()=>Object.assign(current(),settings));
+    behavior.value='';
+  };
+  const behaviorLabel=make('label','Préréglage');behaviorLabel.append(behavior);
+  const aiTop=make('div',null,'entity-stack');
+  aiTop.append(behaviorLabel);
+  const aiGrid=make('div',null,'entity-grid');
+  aiGrid.append(
+    input('speed','Vitesse (m/s)','number',.5,4,.05),
+    input('chaseSpeed','Mult. poursuite','number',.5,4,.05),
+    input('sight','Vue horiz. (m)','number',2,120,.5),
+    input('sightVertical','Vue vert. (m)','number',.2,28,.25),
+    input('hearing','Ouïe (m)','number',0,120,.5),
+    input('leash','Rayon libre (m)','number',0,512,1,'0 = libre sur toute la carte')
+  );
+  const blockedPolicy=make('select');
+  blockedPolicy.append(new Option('Recalculer et poursuivre','retry'),new Option('Abandonner la poursuite','abandon'));
+  blockedPolicy.onchange=()=>commit(()=>{current().blockedPolicy=blockedPolicy.value;});
+  const blockedLabel=make('label','Si bloqué');blockedLabel.append(blockedPolicy);
+  const aiBlocked=make('div',null,'entity-stack');
+  aiBlocked.append(blockedLabel);
+  const passive=make('input');passive.type='checkbox';
+  passive.onchange=()=>commit(()=>{current().passive=passive.checked;});
+  const fly=make('input');fly.type='checkbox';
+  fly.onchange=()=>commit(()=>{current().flying=fly.checked;});
+  const fixed=make('input');fixed.type='checkbox';
+  fixed.onchange=()=>commit(()=>{current().fixed=fixed.checked;});
+  const entityCollision=make('input');entityCollision.type='checkbox';
+  entityCollision.onchange=()=>commit(()=>{current().entityCollision=entityCollision.checked;});
+  const toggles={};
+  const toggleRows=[];
+  for(const [key,title] of [['freezeGaze','Figée sous le regard'],['hostKiller','Hôte = tueur (multi, 85 cm)']]){
+    const control=make('input');control.type='checkbox';toggles[key]=control;
+    control.onchange=()=>commit(()=>{
+      if(key==='hostKiller')for(const entity of definitions())delete entity.hostKiller;
+      current()[key]=control.checked;
+    });
+    toggleRows.push(check(title,control));
+  }
+  const aiChecks=make('div',null,'entity-checks');
+  aiChecks.append(
+    check('Ignorer les joueurs',passive),
+    check('Peut voler',fly),
+    check('Entité fixe',fixed),
+    check('Collision entre entités',entityCollision),
+    ...toggleRows
+  );
+  aiSec.body.append(aiTop,aiGrid,aiBlocked,aiChecks);
+
+  // 4. Patrouille & Errance
+  const patrolSec=section('Patrouille & Errance',true);
+  const wander=make('input');wander.type='checkbox';
+  wander.onchange=()=>commit(()=>{
+    if(wander.checked)current().wanderRadius=6;
+    else delete current().wanderRadius;
+  });
+  const wanderLabel=check('Errer sans parcours',wander);
+  const patrolChecks=make('div',null,'entity-checks');
+  patrolChecks.append(wanderLabel);
+  const patrolStack=make('div',null,'entity-stack');
+  patrolStack.append(input('wanderRadius','Rayon d’errance (m)','number',.5,512,1));
+  patrolSec.body.append(patrolChecks,patrolStack,route);
+
+  // 5. Sons (Studio audio)
+  const audioSec=section('Sons (0/4)',false);
+  const audioSlotLabels={idle:'Repos',alert:'Alerte',attack:'Attaque',step:'Pas'};
   const audioSelects={};
+  const audioStack=make('div',null,'entity-stack');
   for(const slot of audioSlotKeys){
-    const label=make('label',audioSlotLabels[slot]+' ');
+    const label=make('label',audioSlotLabels[slot]);
     const sel=make('select');
     sel.onchange=()=>commit(()=>{
       const d=current();if(!d)return;
@@ -156,7 +305,7 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
       if(Object.keys(next).length)d.audioSlots=next;
       else delete d.audioSlots;
     });
-    label.append(sel);audioBox.append(label);audioSelects[slot]=sel;
+    label.append(sel);audioStack.append(label);audioSelects[slot]=sel;
   }
   const newAudioBtn=button('+ Créer / enregistrer un son',()=>{
     const map=getMap();if(!map)return;
@@ -169,89 +318,10 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
       message.textContent=`Son « ${name} » prêt — sélectionne-le ci-dessus !`;
     }});
   });
-  audioBox.append(newAudioBtn);
-  form.append(audioBox);
-  source.onchange=()=>{
-    const model=library.find(item=>item.id===source.value);
-    commit(()=>{
-      const d=current();
-      if(model){d.sculpt=model.sculpt;d.sculptId=model.id;d.name=model.name;}
-      else{delete d.sculpt;delete d.sculptId;}
-    });
-  };
-  const fields={};
-  function input(key,label,type,min,max,step){
-    const row=make('label',label+' '),element=make(type==='look'?'select':'input');
-    if(type==='look')for(const value of creatureLooks)element.add(new Option(value==='vigie'?'Vigie':value==='larry'?'Big Larry':'Sentinelle',value));
-    else{
-      element.type=type;
-      if(type==='number')Object.assign(element,{min,max,step});
-      else element.maxLength=36;
-    }
-    element.onchange=()=>{
-      const value=type==='number'?element.valueAsNumber:element.value;
-      if(type==='number'&&!Number.isFinite(value)){refresh();return;}
-      commit(()=>{current()[key]=value;});
-    };
-    row.append(element);form.append(row);fields[key]=element;
-  }
-  form.className='fields entity-fields';
-  input('name','Nom','text');input('look','Modèle','look');
-  input('fur','Pelage','color');input('face','Visage','color');form.append(resetColors);
-  input('x','X','number',-1024,1024,.05);input('y','Sol Y','number',-2999,2999,.05);
-  input('z','Z','number',-1024,1024,.05);input('yaw','Orientation (°)','number',-360,360,1);
-  input('scale','Échelle globale','number',.1,10,.05);
-  const fly=make('input');fly.type='checkbox';
-  const flyLabel=make('label','Peut voler ');flyLabel.className='check';flyLabel.append(fly);form.append(flyLabel);
-  fly.onchange=()=>commit(()=>{current().flying=fly.checked;});
-  input('speed','Vitesse (m/s)','number',.5,4,.05);input('sight','Portée horizontale (m)','number',2,120,.5);
-  input('sightVertical','Portée verticale (m)','number',.2,28,.25);
-  const blockedPolicy=make('select');
-  blockedPolicy.append(new Option('Recalculer et poursuivre','retry'),new Option('Abandonner la poursuite','abandon'));
-  const blockedLabel=make('label','Si aucun chemin n’est trouvé');blockedLabel.append(blockedPolicy);form.append(blockedLabel);
-  blockedPolicy.onchange=()=>commit(()=>{current().blockedPolicy=blockedPolicy.value;});
-  const behavior=make('select');
-  for(const [key,label] of [['','Choisir un comportement'],['guard','Gardien de zone'],['hunter','Chasseur rapide'],['passive','Patrouille passive']])
-    behavior.append(new Option(label,key));
-  const behaviorLabel=make('label','Préréglage de comportement');behaviorLabel.append(behavior);form.append(behaviorLabel);
-  const passive=make('input');passive.type='checkbox';
-  const passiveLabel=make('label','Ignorer les joueurs');passiveLabel.className='check';passiveLabel.append(passive);form.append(passiveLabel);
-  passive.onchange=()=>commit(()=>{current().passive=passive.checked;});
-  const entityCollision=make('input');entityCollision.type='checkbox';
-  const collisionLabel=make('label','Collision avec les autres entités');collisionLabel.className='check';
-  collisionLabel.append(entityCollision);form.append(collisionLabel);
-  entityCollision.onchange=()=>commit(()=>{current().entityCollision=entityCollision.checked;});
-  const fixed=make('input');fixed.type='checkbox';
-  const fixedLabel=make('label','Entité fixe');fixedLabel.className='check';fixedLabel.append(fixed);form.append(fixedLabel);
-  fixed.onchange=()=>commit(()=>{current().fixed=fixed.checked;});
-  behavior.onchange=()=>{
-    const settings={guard:{passive:false,leash:14,speed:1.45,chaseSpeed:1.45,sight:10,hearing:4},
-      hunter:{passive:false,leash:0,speed:2.25,chaseSpeed:1.95,sight:16,hearing:8},
-      passive:{passive:true,leash:0,speed:1.45,chaseSpeed:1,sight:8,hearing:0}}[behavior.value];
-    if(settings)commit(()=>Object.assign(current(),settings));
-    behavior.value='';
-  };
-  const toggles={};
-  for(const [key,title] of [['freezeGaze','Immobile sous le regard (IA)'],['hostKiller','En salon, l’hôte devient le tueur (contact à 85 cm)']]){
-    const control=make('input');control.type='checkbox';toggles[key]=control;
-    const label=make('label',title);label.className='check';label.append(control);
-    control.onchange=()=>commit(()=>{
-      if(key==='hostKiller')for(const entity of definitions())delete entity.hostKiller;
-      current()[key]=control.checked;
-    });
-    form.append(label);
-  }
-  input('chaseSpeed','Multiplicateur de poursuite','number',.5,3,.05);
-  input('leash','Rayon de détection depuis le départ · 0 = libre','number',0,512,1);
-  input('hearing','Ouïe (m)','number',0,120,.5);
-  const wander=make('input');wander.type='checkbox';
-  const wanderLabel=make('label','Errer sans parcours ');wanderLabel.className='check';
-  wanderLabel.append(wander);form.append(wanderLabel);
-  wander.onchange=()=>commit(()=>{
-    if(wander.checked)current().wanderRadius=6;
-    else delete current().wanderRadius;
-  });
-  input('wanderRadius','Rayon autour du départ (m)','number',.5,512,1);
+  audioStack.append(newAudioBtn);
+  audioSec.body.append(audioStack);
+
+  form.append(identitySec.details,poseSec.details,aiSec.details,patrolSec.details,audioSec.details);
   list.onchange=()=>{selected=Number(list.value);clearPlacement();refresh();render();onSelectionChange?.(current()??null);};
   function refreshPreviews(data){
     if(data===displayedDefinitions)return;
@@ -307,7 +377,7 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
     list.replaceChildren(...(data.length?data.map((d,i)=>new Option(d.name,String(i))):[new Option('Aucune créature','')]));
     list.value=data.length?String(selected):'';
     const d=current();
-    add.disabled=data.length>=maxMapEntities;drop.disabled=place.disabled=!d;
+    add.disabled=data.length>=maxMapEntities;drop.disabled=place.disabled=ground.disabled=!d;
     if(!pendingSculpt&&(!d||placement==='route'&&d.route.length>=routeLimit(d)))placement=null;
     waypoint.disabled=!d||d.route.length>=routeLimit(d);
     cancel.hidden=!pendingSculpt&&!placement;
@@ -319,6 +389,7 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
         ...library.map(model=>new Option(model.name,model.id)));
       if(d.sculpt&&!library.some(model=>model.id===d.sculptId))source.add(new Option('Modèle intégré à la carte',d.sculptId??'embedded'));
       source.value=d.sculpt?(d.sculptId??'embedded'):'';
+      lookGrid.hidden=Boolean(d.sculpt);
       for(const key of ['look','fur','face'])fields[key].parentElement.hidden=Boolean(d.sculpt);
       resetColors.hidden=Boolean(d.sculpt);
       fly.checked=Boolean(d.flying);
@@ -329,7 +400,10 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
       blockedPolicy.value=d.blockedPolicy??'retry';
       wander.checked=Boolean(d.wanderRadius);
       wanderLabel.hidden=Boolean(d.route.length);
+      patrolChecks.hidden=wanderLabel.hidden;
       fields.wanderRadius.parentElement.hidden=!wander.checked||wanderLabel.hidden;
+      patrolStack.hidden=fields.wanderRadius.parentElement.hidden;
+      route.hidden=!d.route.length;
       editSculpt.hidden=false;
       editSculpt.textContent=d.sculpt?'Modifier le corps et le squelette':'Créer une copie modifiable';
       updateSculpt.hidden=!d.sculptId||!library.some(model=>model.id===d.sculptId);
@@ -345,20 +419,35 @@ export function createEntityEditor({container,scene,getMap,getPoint,remember,sav
         ...Object.entries(surfaceSounds).map(([id,label])=>[id,label]),
         ...Object.entries(ambientSounds).map(([id,label])=>[id,label]),
       ];
+      let assignedAudio=0;
       for(const slot of audioSlotKeys){
         const sel=audioSelects[slot];
         sel.replaceChildren(...clipChoices.map(([id,text])=>new Option(text,id)));
-        sel.value=d.audioSlots?.[slot]??d.sculpt?.audioSlots?.[slot]??'';
+        const value=d.audioSlots?.[slot]??d.sculpt?.audioSlots?.[slot]??'';
+        sel.value=value;
+        if(value)assignedAudio++;
       }
+      audioSec.summary.textContent='Sons ('+assignedAudio+'/4)';
+      patrolSec.summary.textContent=!d.route.length&&d.wanderRadius
+        ?'Patrouille & Errance (Errance '+d.wanderRadius+' m)'
+        :'Patrouille & Errance ('+d.route.length+'/'+routeLimit(d)+')';
       for(const [i,p] of d.route.entries()){
-        const row=make('li',p.x.toFixed(2)+' / '+p.y.toFixed(2)+' / '+p.z.toFixed(2)+' ');
-        row.append(button('Replacer',()=>commit(()=>Object.assign(p,getPoint()))),
-          button('Retirer',()=>commit(()=>d.route.splice(i,1))));
+        const row=make('li');
+        const coord=make('span',p.x.toFixed(2)+' / '+p.y.toFixed(2)+' / '+p.z.toFixed(2),'entity-route-coord');
+        const btns=make('div',null,'entity-route-btns');
+        btns.append(
+          button('Replacer',()=>commit(()=>Object.assign(p,getPoint()))),
+          button('Retirer',()=>commit(()=>d.route.splice(i,1)))
+        );
+        row.append(coord,btns);
         route.append(row);
       }
+    }else{
+      patrolSec.summary.textContent='Patrouille & Errance';
+      audioSec.summary.textContent='Sons (0/4)';
     }
     message.textContent=pendingSculpt?'Clique sur un sol pour placer « '+pendingSculpt.name+' ».':placement==='spawn'?'Clique au sol pour placer la créature.':
-      placement==='route'?'Clique au sol pour ajouter des points. Reclique sur Tracer la patrouille pour terminer.':
+      placement==='route'?'Clique au sol pour ajouter des points. Reclique sur Tracer pour terminer.':
       d&&!d.route.length&&d.wanderRadius?'Errance dans un rayon de '+d.wanderRadius+' m.':
       d?d.route.length+' / '+routeLimit(d)+' points':'';
     drawRoute(d);

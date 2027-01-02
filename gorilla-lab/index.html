@@ -12,7 +12,7 @@ button:focus-visible{outline:2px solid #ffe6a5}button:hover{background:#4d6b78}b
 #debug-hud{position:fixed;top:max(12px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));z-index:9;min-width:250px;max-width:340px;padding:9px 11px;border:1px solid #5c7a88;border-radius:7px;background:#0d1a21e6;color:#e6f4f7;font:12px/1.45 ui-monospace,Consolas,monospace;pointer-events:none;white-space:pre;backdrop-filter:blur(6px)}
 #crosshair{pointer-events:none;position:fixed;left:50%;top:50%;width:6px;height:6px;border-radius:50%;transform:translate(-50%,-50%);background:#fff4d1;box-shadow:0 0 4px #071219}
 #flat-actions{display:none;position:fixed;right:max(12px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));gap:8px;max-width:200px;flex-wrap:wrap;justify-content:flex-end}
-.cloud-grid[hidden],.cloud-grid button[hidden]{display:none}.cloud-card{padding:.7rem;margin:.55rem 0;background:#223844;border:1px solid #48616a;border-radius:8px}.cloud-card h3{margin:0 0 .4rem;font-size:15px}.cloud-card input{width:100%;margin:.3rem 0 .55rem;padding:.45rem;font:inherit;text-transform:uppercase}.cloud-card button{min-height:37px}.cloud-grid{display:grid;grid-template-columns:1fr 1fr;gap:.35rem}.cloud-room-row{display:grid;grid-template-columns:1fr auto auto;gap:.35rem;align-items:center;margin:.35rem 0}#cloud-status{padding:.55rem .65rem;background:#142630;border-radius:5px}
+.cloud-grid[hidden],.cloud-grid button[hidden]{display:none}.cloud-card{padding:.7rem;margin:.55rem 0;background:#223844;border:1px solid #48616a;border-radius:8px}.cloud-card h3{margin:0 0 .4rem;font-size:15px}.cloud-card input{width:100%;margin:.3rem 0 .55rem;padding:.45rem;font:inherit;text-transform:uppercase}.cloud-card button{min-height:37px}.cloud-grid{display:grid;grid-template-columns:1fr 1fr;gap:.35rem}.cloud-room-row{display:grid;grid-template-columns:1fr auto auto;gap:.35rem;align-items:center;margin:.35rem 0}#cloud-status{padding:.55rem .65rem;background:#142630;border-radius:5px}#cloud-voice-status{margin:0 0 .45rem;padding:.38rem .5rem;background:#142630;border-radius:5px;font-size:13px}.cloud-voice-row{display:grid;grid-template-columns:4.5rem 1fr;gap:.45rem;align-items:center;margin:.35rem 0;font-size:13px}#cloud-voice-card select{font:inherit;padding:.32rem;background:#142630;color:#fff2d6;border:1px solid #48616a;border-radius:5px}#cloud-voice-card input[type="range"]{margin:0;padding:0;text-transform:none}
 #flat-actions button{min-height:45px;background:#273c4bb5;touch-action:none}
 #mobile-start,#mobile-stick,#mobile-bar,#mobile-kit-toggle,#mobile-kit,#touch-dive,.mobile-only{display:none}
 .mobile-game{--safe-top:max(12px,env(safe-area-inset-top));--safe-bottom:max(14px,env(safe-area-inset-bottom));--safe-left:max(14px,env(safe-area-inset-left));--safe-right:max(14px,env(safe-area-inset-right));--actions-height:58px;--ink:#eef5e9;--mint:#a7efd0}
@@ -82,7 +82,7 @@ button:focus-visible{outline:2px solid #ffe6a5}button:hover{background:#4d6b78}b
 <aside id="game-settings"><header class="settings-heading"><button id="close-settings" aria-label="Fermer les réglages">Fermer</button><h1>Gorilla Lab {{LAB_RELEASE}}</h1></header><p id="readings" role="status">Mesure des performances…</p><p><label><input type="checkbox" id="radio-monitor"> Retour micro du talkie (local, au casque)</label></p>
 <button id="vr" disabled>Entrer en VR</button><small id="status">Mode PC. Pour la VR, ouvrir en HTTPS sur le casque.</small>
 <p class="desktop-help">VR : pousse avec les mains. Stick droit : rotation à 45°. Grip : saisir. B/Y : réglages. A : Tool Gun, clic stick droit : action suivante.</p>
-<small class="desktop-help">PC : ZQSD ou WASD, Maj pour courir, Espace pour sauter. Glisse pour regarder. E : saisir ou interagir. F : créer un cube. L : lampe torche. G/T : outil et mode. X : pistolet. Clic ou J : tirer. V : frapper avec la pioche en main. Tab : réglages.</small>
+<small class="desktop-help">PC : ZQSD ou WASD, Maj pour courir, Espace pour sauter. Glisse pour regarder. E : saisir ou interagir. F : créer un cube. L : lampe torche. G/T : outil et mode. X : pistolet. Clic ou J : tirer. V : frapper avec la pioche en main. B : Push-to-Talk vocal. Tab : réglages.</small>
 <p class="mobile-only">Glisse à gauche pour te déplacer et à droite pour regarder. Utilise Interagir pour saisir un objet ou activer une commande.</p>
 <nav aria-label="Réglages"><button data-page>Locomotion</button><button data-page>Objets</button><button data-page>Rendu</button><button data-page>Spawn</button><button data-page>Carte</button><button data-page>En ligne</button><button data-page>Debug</button></nav>
 <p><a href="./floor-plan.html" target="_blank" rel="noopener">Plan de l’arène</a></p><h2 id="section">Locomotion</h2><div id="settings"></div>
@@ -105,6 +105,17 @@ button:focus-visible{outline:2px solid #ffe6a5}button:hover{background:#4d6b78}b
 <button id="cloud-player">Rejoindre le salon</button>
 </div>
 <div id="cloud-private-active" class="cloud-grid" hidden><button id="cloud-copy" hidden>Copier l’invitation</button><button id="cloud-leave">Quitter</button></div>
+<div id="cloud-voice-card" class="cloud-card">
+<h3>Vocal de proximité</h3>
+<p id="cloud-voice-status" role="status">Vocal coupé</p>
+<div class="cloud-grid">
+<button id="cloud-voice-toggle" type="button" aria-pressed="false">Activer vocal</button>
+<button id="cloud-voice-mute" type="button" aria-pressed="false" disabled>Couper micro</button>
+</div>
+<label class="cloud-voice-row">Mode <select id="cloud-voice-mode"><option value="open">Micro ouvert</option><option value="ptt">Push-to-Talk (B)</option></select></label>
+<label class="cloud-voice-row">Volume <input id="cloud-voice-volume" type="range" min="0" max="1.5" step="0.05" value="1"></label>
+<label class="cloud-voice-row">Portée <input id="cloud-voice-range" type="range" min="5" max="60" step="1" value="25"></label>
+</div>
 <details class="cloud-card"><summary>Salons publics et mode spectateur</summary>
 <div class="cloud-room-row"><span>Arène 1</span><button id="public-join-0">Rejoindre</button><button id="public-host-0">Héberger</button></div>
 <div class="cloud-room-row"><span>Arène 2</span><button id="public-join-1">Rejoindre</button><button id="public-host-1">Héberger</button></div>

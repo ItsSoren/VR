@@ -14,6 +14,7 @@ import {labSpawn} from './lab-layout.js';
 import {normalizeModelPack} from './model-pack.js';
 import {isRetiredArenaAsset,isRetiredArenaModel} from './model-assets.js';
 import {normalizeTerrain,terrainQuarterYaw} from './terrain-edit.js';
+import {normalizeFreeMesh} from './free-mesh.js';
 
 
 export const mapMaterials=['Ardoise','Nacre','Brique','Sable','Marbre','Bois','Cuivre','Chrome','Carreaux','Béton','Verre bleu','Verre ambre','Glace','Caoutchouc','Émail','Mosaïque','Benchmark'];
@@ -31,15 +32,51 @@ function normalizeLamp(piece){
   const legacy=piece.solid===false&&piece.name==='Tube de sécurité';
   if(!piece.lamp&&!legacy)return null;
   const color=piece.lamp?.color??piece.color;
+  const hasDecay=typeof piece.lamp?.decay==='number'&&Number.isFinite(piece.lamp.decay);
+  const decay=hasDecay?number(piece.lamp.decay,0,4,2):2;
   return {color:typeof color==='string'&&/^#[0-9a-f]{6}$/i.test(color)?color:'#d9fff1',
     power:number(piece.lamp?.power,0,Infinity,62),range:number(piece.lamp?.range,0,Infinity,10),
+    ...(decay!==2?{decay}:{}),
     ...(piece.lamp?.enabled===false?{enabled:false}:{}),
-    ...(piece.lamp?.kind==='spot'?{kind:'spot',angle:number(piece.lamp.angle,0,Infinity,36),dispersion:number(piece.lamp.dispersion,0,100,35)}:{}),...(piece.lamp?.permanent===true?{permanent:true}:{})};
+    ...(piece.lamp?.kind==='spot'?{kind:'spot',angle:number(piece.lamp.angle,0,Infinity,36),dispersion:number(piece.lamp.dispersion,0,100,35)}:{}),...(piece.lamp?.permanent===true?{permanent:true}:{}),...(piece.lamp?.hidden===true?{hidden:true}:{})};
 }
 function normalizeFlight(value){
   if(!value||!Number.isFinite(value.seconds)||!(value.x>0||value.z>0))return null;
   return {x:number(value.x,0,640,0),z:number(value.z,0,640,0),
     seconds:number(value.seconds,10,900,90),phase:number(value.phase,-360,360,0),rise:number(value.rise,0,100,0)};
+}
+function normalizeItemDispenser(value){
+  return value==='flashlight'||value==='radio'?value:null;
+}
+function normalizeTeleportTo(value){
+  if(!value||typeof value!=='object')return null;
+  if(!Number.isFinite(value.x)||!Number.isFinite(value.y)||!Number.isFinite(value.z))return null;
+  const style=value.style==='darkFog'||value.style==='black'||value.style==='hidden'?value.style:null;
+  return {
+    x:number(value.x,-maxWorldReach,maxWorldReach,0),
+    y:number(value.y,-maxWorldHeight,maxWorldHeight,0),
+    z:number(value.z,-maxWorldReach,maxWorldReach,0),
+    ...(Number.isFinite(value.yaw)?{yaw:number(value.yaw,-360,360,0)}:{}),
+    ...(typeof value.message==='string'&&value.message.trim()?{message:value.message.trim().slice(0,120)}:{}),
+    ...(style?{style}:{}),
+  };
+}
+const hexColorRe=/^#[0-9a-f]{6}$/i;
+export function normalizeSkyZone(value){
+  if(!value||typeof value!=='object')return null;
+  const skyColor=typeof value.skyColor==='string'&&hexColorRe.test(value.skyColor.trim())?value.skyColor.trim().toLowerCase():null;
+  const fogColor=typeof value.fogColor==='string'&&hexColorRe.test(value.fogColor.trim())?value.fogColor.trim().toLowerCase():null;
+  if(!skyColor&&!fogColor)return null;
+  const out={};
+  if(typeof value.label==='string'&&value.label.trim())out.label=value.label.trim().slice(0,48);
+  if(skyColor)out.skyColor=skyColor;
+  if(fogColor)out.fogColor=fogColor;
+  if(Number.isFinite(value.fogNear))out.fogNear=number(value.fogNear,0,500,0);
+  if(Number.isFinite(value.fogFar))out.fogFar=number(value.fogFar,1,1000,60);
+  if(Number.isFinite(value.sunPower))out.sunPower=number(value.sunPower,0,10,1);
+  if(Number.isFinite(value.ambientPower))out.ambientPower=number(value.ambientPower,0,10,1);
+  out.fadeSeconds=number(value.fadeSeconds,0.1,10,1.2);
+  return out;
 }
 
 export function parseMap(input){
@@ -78,31 +115,39 @@ export function parseMap(input){
       const flight=!water&&p.solid===false?normalizeFlight(p.flight):null;
       const surfaceSound=normalizeSurfaceSound(p.surfaceSound),lamp=water?null:normalizeLamp(p);
       const terrain=!water&&p.terrain&&typeof p.terrain==='object'?normalizeTerrain(p.terrain,w*d):null;
-      const model=!water&&p.model ? normalizeModelPack({version:1,models:[p.model]}).models[0] : null;
+      const freeMesh=!water&&!terrain&&p.freeMesh&&typeof p.freeMesh==='object'?normalizeFreeMesh(p.freeMesh):null;
+      const model=!water&&!freeMesh&&p.model ? normalizeModelPack({version:1,models:[p.model]}).models[0] : null;
       const surfaceMaterial=!water&&!model&&!lamp?normalizeSurfaceMaterial(p.surfaceMaterial):null;
-      const excavation=!water&&!terrain&&!model&&!lamp&&!flight&&p.solid!==false&&(!p.primitive||p.primitive==='box')
+      const excavation=!water&&!terrain&&!freeMesh&&!model&&!lamp&&!flight&&p.solid!==false&&(!p.primitive||p.primitive==='box')
         ?normalizeExcavation(p.excavation):null;
+      const itemDispenser=normalizeItemDispenser(p.itemDispenser);
+      const teleportTo=normalizeTeleportTo(p.teleportTo);
+      const skyZone=normalizeSkyZone(p.skyZone);
       if(model && !model.parts.length)throw Error('Le modèle doit contenir au moins une forme.');
       return {
         ...normalizeStage(p),name:text(p.name,36,'Pièce '+(i+1)),
         ...(generatorIds.has(p.generatorId)?{generatorId:p.generatorId}:{}),
         ...(worldLink?{worldLink}:{}),
+        ...(itemDispenser?{itemDispenser}:{}),
+        ...(teleportTo?{teleportTo}:{}),
+        ...(skyZone?{skyZone}:{}),
         ...(typeof p.sceneryId==='string'&&/^[a-z0-9-]{1,48}$/i.test(p.sceneryId)?{sceneryId:p.sceneryId}:{}),
         x:number(p.x,-maxWorldReach,maxWorldReach,0),y:number(p.y,-maxWorldHeight,maxWorldHeight,0),z:number(p.z,-maxWorldReach,maxWorldReach,0),
         w,h:number(p.h,.01,256,.5),d,
         pitch:terrain||water||excavation?0:number(p.pitch,-180,180,0),yaw:terrain?terrainQuarterYaw(number(p.yaw,-360,360,0)):number(p.yaw,-360,360,0),roll:terrain||water||excavation?0:number(p.roll,-180,180,0),
         ...(terrain?{terrain}:{}),
+        ...(freeMesh?{freeMesh}:{}),
         ...(excavation?{excavation}:{}),
         ...(water?{water}:{}),
         ...(surfaceMaterial?{surfaceMaterial}:{}),
         ...(!water&&!lamp&&typeof p.normalMap==='string'&&p.normalMap.length<=1_000_000&&
           /^data:image\/(?:png|jpeg|webp);base64,[a-z0-9+/=\r\n]+$/i.test(p.normalMap)?
-          {normalMap:p.normalMap,normalStrength:number(p.normalStrength,0,4,1)}:{}),
+          {normalMap:p.normalMap,normalStrength:number(p.normalStrength,0,12,1)}:{}),
         ...(flight?{flight}:{}),...(lamp?{lamp}:{}),
         ...(surfaceSound?{surfaceSound}:{}),
         ...(model?{model}:{}),
         ...(model&&['stretch','metric'].includes(p.modelTextureScale)?{modelTextureScale:p.modelTextureScale}:{}),
-        primitive:['sphere','cylinder','cone','torus','capsule','ramp','arch','stairs','vault'].includes(p.primitive)?p.primitive:'box',
+        primitive:['sphere','cylinder','cone','torus','capsule','ramp','arch','stairs','vault','shaft','pit','tunnel'].includes(p.primitive)?p.primitive:'box',
         uvScale:number(p.uvScale,.05,100,1),uvOffsetX:number(p.uvOffsetX,-100,100,0),
         uvOffsetY:number(p.uvOffsetY,-100,100,0),uvRotation:number(p.uvRotation,-360,360,0),
         ...(p.worldUv===true?{worldUv:true}:{}),
@@ -194,7 +239,7 @@ export function snapPlacement(hit,normal,shape,step=.25){
 }
 export const storageKey='gorilla-lab-custom-map-v1';
 export function downloadMap(map){
-  const blob=new Blob([JSON.stringify(parseMap(map),null,2)],{type:'application/json'});
+  const blob=new Blob([JSON.stringify(parseMap(map))],{type:'application/json'});
   const url=URL.createObjectURL(blob);
   const a=document.createElement('a');
   a.href=url;

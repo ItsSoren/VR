@@ -1124,7 +1124,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
   const requestRender=()=>{if(!raf)raf=requestAnimationFrame(render);};
   controls.addEventListener('change',requestRender);
   const observer=new ResizeObserver(requestRender);observer.observe(canvas);
-  let estimateTimer=0,estimateHit=null,guardIndex,guardThickness;
+  let estimateTimer=0,estimateHit=null,guardIndex,guardArray,guardCount=0,guardThickness;
   const topologyBrush=key=>key==='refine'||key==='simplify';
   const selectBrush=key=>{
     const info=brushes.find(([name])=>name===key)??brushes[0];
@@ -1137,7 +1137,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     syncLeftRailHighlight();
     const topology=topologyBrush(key);
     $('spacing-label').hidden=key!=='refine';$('strength-label').hidden=topology;
-    $('thickness-options').hidden=key!=='carve'&&key!=='draw';
+    $('thickness-options').hidden=key!=='carve'&&key!=='draw'&&key!=='crease';
     $('simplify-options').hidden=key!=='simplify';
     cancelEstimate(true);
     $('hint').textContent=info[3]+(key==='refine'?'. Réduis la taille pour des détails plus fins.':key==='simplify'?'. Augmente la réduction ou agrandis la brosse pour récupérer plus de triangles.':'. Maj pour lisser, Ctrl pour inverser Relief ou Creuser.');
@@ -2496,7 +2496,7 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     ray.setFromCamera(pointer,camera);
   }
   const hit=()=>ray.intersectObject(mesh,false)[0];
-  const inward=(tool,event)=>!event.shiftKey&&((tool==='carve'&&!(event.ctrlKey||event.metaKey))||
+  const inward=(tool,event)=>!event.shiftKey&&(((tool==='carve'||tool==='crease')&&!(event.ctrlKey||event.metaKey))||
     (tool==='draw'&&(event.ctrlKey||event.metaKey)));
   function sculptHit(tool,event){
     const found=hit();
@@ -2610,7 +2610,10 @@ export function openEntitySculptor({canvas,renderer,onClose,onOpenAvatar}){
     shapeSculpt(pos,original,normals,adjacency,weights.other,reflected(center),tool,delta,power,true,opts);
     if(!protect)return 0;
     const index=mesh.geometry.index;
-    if(index!==guardIndex){guardIndex=index;guardThickness=sculptThicknessGuard(index.array,original);}
+    if(index!==guardIndex||index.array!==guardArray||index.count!==guardCount){
+      guardIndex=index;guardArray=index.array;guardCount=index.count;
+      guardThickness=sculptThicknessGuard(index.array,original);
+    }
     const thickness=T.MathUtils.clamp($('min-thickness').valueAsNumber||10,1,200)/1000;
     return guardThickness(original,pos,[...weights.direct,...weights.other],thickness,
       {origin:camera.position,mirrored:reflected(camera.position),splitAt:weights.direct.length});

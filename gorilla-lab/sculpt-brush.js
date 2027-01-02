@@ -393,14 +393,16 @@ export function shapeSculpt(pos,original,normals,adjacency,weights,center,tool,t
 
   if(mode==='smooth'){
     const useTaubin=opts.smoothMode!=='laplacian'&&opts.taubin!==false;
+    const rawStrength=Math.abs(strength);
+    const passes=Math.max(1,Math.min(10,Math.round(rawStrength*3)));
     if(useTaubin){
       const tCfg=opts.taubin&&typeof opts.taubin==='object'?opts.taubin:{};
       taubinSmooth(pos,adjacency,weights,{
         original,
-        strength:Math.min(1,Math.abs(strength)),
+        strength:Math.min(1,rawStrength),
         lambda:tCfg.lambda??.5,
         mu:tCfg.mu??-.51,
-        passes:tCfg.passes??1,
+        passes:tCfg.passes??passes,
         mask,
         seamEpsilon,
         bounds:bounds?{min:[bounds.minX,bounds.minY,bounds.minZ],max:[bounds.maxX,bounds.maxY,bounds.maxZ]}:null,

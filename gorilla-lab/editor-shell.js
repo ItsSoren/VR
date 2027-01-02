@@ -896,3 +896,437 @@ export function createFileMenu({
     },
   };
 }
+
+const STUDIO_COLOR_PRESETS = [
+  '#ffffff', '#c7c7c7', '#6b7280', '#23262d', '#09090b', '#527a34', '#3b5c26',
+  '#8f8048', '#5c4033', '#2e1a12', '#a81c1f', '#690407', '#3da4c4', '#e4dcc0',
+];
+
+function clamp01Color(v) {
+  return v <= 0 ? 0 : v >= 1 ? 1 : v;
+}
+
+function normalizeHexColor(value, fallback = '#ffffff') {
+  const s = String(value ?? '').trim();
+  if (/^#[0-9a-f]{6}$/i.test(s)) return s.toLowerCase();
+  if (/^[0-9a-f]{6}$/i.test(s)) return '#' + s.toLowerCase();
+  if (/^#?[0-9a-f]{3}$/i.test(s)) {
+    const h = s.replace('#', '').toLowerCase();
+    return '#' + h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+  }
+  return fallback;
+}
+
+function hexToHsv(hex) {
+  const n = normalizeHexColor(hex);
+  const r = parseInt(n.slice(1, 3), 16) / 255;
+  const g = parseInt(n.slice(3, 5), 16) / 255;
+  const b = parseInt(n.slice(5, 7), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  let h = 0;
+  if (d > 1e-6) {
+    if (max === r) h = ((g - b) / d) % 6;
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60;
+    if (h < 0) h += 360;
+  }
+  return { h, s: max > 1e-6 ? d / max : 0, v: max };
+}
+
+function hsvToHex(h, s, v) {
+  const hh = ((h % 360) + 360) % 360;
+  const c = v * s;
+  const x = c * (1 - Math.abs(((hh / 60) % 2) - 1));
+  const m = v - c;
+  let r = 0, g = 0, b = 0;
+  if (hh < 60) { r = c; g = x; }
+  else if (hh < 120) { r = x; g = c; }
+  else if (hh < 180) { g = c; b = x; }
+  else if (hh < 240) { g = x; b = c; }
+  else if (hh < 300) { r = x; b = c; }
+  else { r = c; b = x; }
+  const byte = n => Math.max(0, Math.min(255, Math.round((n + m) * 255))).toString(16).padStart(2, '0');
+  return '#' + byte(r) + byte(g) + byte(b);
+}
+
+/**
+ * Installs a universal in-page Studio color picker popover for all
+ * `<input type="color">` elements (fixes embedded WebViews where OS color
+ * dialogs don't open, while keeping native `input`/`change` compatibility).
+ */
+export function installStudioColorPicker({
+  doc = globalThis.document,
+  win = globalThis.window,
+} = {}) {
+  if (!doc?.body || !doc.addEventListener || doc.body.dataset?.studioColorPicker) return null;
+  if (doc.body.dataset) doc.body.dataset.studioColorPicker = '1';
+
+  const pop = doc.createElement('div');
+  pop.className = 'es-color-popover';
+  pop.setAttribute('role', 'dialog');
+  pop.setAttribute('aria-label', 'Sélecteur de couleur');
+  pop.hidden = true;
+
+  const svBox = doc.createElement('div');
+  svBox.className = 'es-color-sv';
+  const svThumb = doc.createElement('div');
+  svThumb.className = 'es-color-sv-thumb';
+  svBox.append(svThumb);
+
+  const hueBar = doc.createElement('div');
+  hueBar.className = 'es-color-hue';
+  const hueThumb = doc.createElement('div');
+  hueThumb.className = 'es-color-hue-thumb';
+  hueBar.append(hueThumb);
+
+  const hexRow = doc.createElement('div');
+  hexRow.className = 'es-color-hex-row';
+  const preview = doc.createElement('span');
+  preview.className = 'es-color-preview';
+  const hexInput = doc.createElement('input');
+  hexInput.type = 'text';
+  hexInput.className = 'es-color-hex';
+  hexInput.maxLength = 7;
+  hexInput.spellcheck = false;
+  hexInput.setAttribute('aria-label', 'Code couleur hexadécimal');
+  hexRow.append(preview, hexInput);
+
+  const presets = doc.createElement('div');
+  presets.className = 'es-color-presets';
+  for (const hex of STUDIO_COLOR_PRESETS) {
+    const sw = doc.createElement('button');
+    sw.type = 'button';
+    sw.className = 'es-color-preset';
+    sw.style.background = hex;
+    sw.title = hex;
+    sw.setAttribute('aria-label', 'Couleur ' + hex);
+    sw.addEventListener('click', () => {
+      hsv = hexToHsv(hex);
+      render();
+      applyValue(hex, true);
+    });
+    presets.append(sw);
+  }
+
+  const foot = doc.createElement('div');
+  foot.className = 'es-color-foot';
+  const nativeBtn = doc.createElement('button');
+  nativeBtn.type = 'button';
+  nativeBtn.className = 'es-color-btn';
+  nativeBtn.textContent = 'Natif';
+  const okBtn = doc.createElement('button');
+  okBtn.type = 'button';
+  okBtn.className = 'es-color-btn is-primary';
+  okBtn.textContent = 'OK';
+  foot.append(nativeBtn, okBtn);
+
+  pop.append(svBox, hueBar, hexRow, presets, foot);
+  doc.body.append(pop);
+
+  let activeInput = null;
+  let activeAnchor = null;
+  let activeKey = null;
+  let hsv = { h: 0, s: 0, v: 1 };
+  let bypassNext = null;
+  let handledOnDown = null;
+  let handledTimer = null;
+  let initialHex = '#ffffff';
+  let draggingSv = false;
+  let draggingHue = false;
+
+  const isColorInput = node =>
+    Boolean(
+      node &&
+      node.nodeType === 1 &&
+      String(node.tagName).toUpperCase() === 'INPUT' &&
+      String(node.type).toLowerCase() === 'color' &&
+      !node.disabled
+    );
+
+  const captureKey = input => {
+    if (!input) return null;
+    if (input.id) return { kind: 'id', value: input.id };
+    const aria = input.getAttribute?.('aria-label');
+    if (aria) return { kind: 'aria', value: aria };
+    const lamp = input.getAttribute?.('data-lamp');
+    if (lamp) return { kind: 'lamp', value: lamp };
+    return null;
+  };
+
+  const resolveActiveInput = () => {
+    if (activeInput && activeInput.isConnected !== false) return activeInput;
+    if (!activeKey || !doc.querySelector) return null;
+    let found = null;
+    if (activeKey.kind === 'id') {
+      found = doc.getElementById?.(activeKey.value) ?? null;
+    } else if (activeKey.kind === 'aria') {
+      const inputs = doc.querySelectorAll?.('input[type="color"]') ?? [];
+      for (const el of inputs) {
+        if (el.getAttribute?.('aria-label') === activeKey.value) { found = el; break; }
+      }
+    } else if (activeKey.kind === 'lamp') {
+      found = doc.querySelector(`input[type="color"][data-lamp="${activeKey.value}"]`);
+    }
+    if (isColorInput(found)) {
+      activeInput = found;
+      return found;
+    }
+    return null;
+  };
+
+  const findColorInput = e => {
+    if (typeof e.composedPath === 'function') {
+      for (const node of e.composedPath()) {
+        if (isColorInput(node)) return node;
+      }
+    }
+    const t = e.target;
+    if (isColorInput(t)) return t;
+    if (t && t.nodeType === 1) {
+      const direct = t.closest?.('input[type="color"]');
+      if (isColorInput(direct)) return direct;
+      if (String(t.tagName).toUpperCase() === 'LABEL' && isColorInput(t.control)) {
+        return t.control;
+      }
+    }
+    return null;
+  };
+
+  const render = () => {
+    const hex = hsvToHex(hsv.h, hsv.s, hsv.v);
+    svBox.style.backgroundColor = `hsl(${hsv.h.toFixed(1)}, 100%, 50%)`;
+    svThumb.style.left = `${(hsv.s * 100).toFixed(2)}%`;
+    svThumb.style.top = `${((1 - hsv.v) * 100).toFixed(2)}%`;
+    hueThumb.style.left = `${((hsv.h / 360) * 100).toFixed(2)}%`;
+    preview.style.background = hex;
+    if (doc.activeElement !== hexInput) hexInput.value = hex;
+  };
+
+  const emitEvent = (el, type) => {
+    try {
+      el.dispatchEvent(new Event(type, { bubbles: true }));
+    } catch {}
+  };
+
+  const applyValue = (hex, commit = false) => {
+    const target = resolveActiveInput();
+    if (!target) return;
+    const norm = normalizeHexColor(hex, initialHex);
+    target.value = norm;
+    emitEvent(target, 'input');
+    if (commit) emitEvent(target, 'change');
+  };
+
+  const positionPopover = target => {
+    const rect = target.getBoundingClientRect();
+    const popW = pop.offsetWidth || 224;
+    const popH = pop.offsetHeight || 320;
+    const vw = win?.innerWidth ?? 1280;
+    const vh = win?.innerHeight ?? 720;
+    let left = rect.left - popW - 8;
+    if (left < 8) left = rect.right + 8;
+    if (left + popW > vw - 8) left = Math.max(8, vw - popW - 8);
+    let top = rect.top;
+    if (top + popH > vh - 8) top = Math.max(8, vh - popH - 8);
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+    pop.style.zIndex = '2147483647';
+  };
+
+  const clearHandled = () => {
+    if (handledTimer != null) {
+      clearTimeout(handledTimer);
+      handledTimer = null;
+    }
+    handledOnDown = null;
+  };
+
+  const close = ({ commit = false } = {}) => {
+    if (!activeInput) return;
+    const target = resolveActiveInput() ?? activeInput;
+    const hex = hsvToHex(hsv.h, hsv.s, hsv.v);
+    if (commit && hex !== normalizeHexColor(target.value, initialHex)) {
+      applyValue(hex, true);
+    } else if (commit && hex !== initialHex) {
+      emitEvent(target, 'change');
+    }
+    activeInput = null;
+    activeAnchor = null;
+    activeKey = null;
+    draggingSv = draggingHue = false;
+    pop.hidden = true;
+    pop.setAttribute?.('hidden', '');
+    pop.style.display = 'none';
+  };
+
+  const openFor = (input, anchor = input) => {
+    const current = resolveActiveInput();
+    if (current === input && !pop.hidden) {
+      close({ commit: false });
+      return;
+    }
+    activeInput = input;
+    activeAnchor = anchor || input;
+    activeKey = captureKey(input);
+    initialHex = normalizeHexColor(input.value, '#ffffff');
+    hsv = hexToHsv(initialHex);
+    render();
+    pop.removeAttribute?.('hidden');
+    pop.hidden = false;
+    pop.style.display = 'flex';
+    pop.style.visibility = 'visible';
+    positionPopover(activeAnchor);
+  };
+
+  const updateSv = e => {
+    const r = svBox.getBoundingClientRect();
+    hsv.s = clamp01Color((e.clientX - r.left) / Math.max(1, r.width));
+    hsv.v = 1 - clamp01Color((e.clientY - r.top) / Math.max(1, r.height));
+    render();
+    applyValue(hsvToHex(hsv.h, hsv.s, hsv.v), false);
+  };
+
+  const updateHue = e => {
+    const r = hueBar.getBoundingClientRect();
+    hsv.h = clamp01Color((e.clientX - r.left) / Math.max(1, r.width)) * 360;
+    render();
+    applyValue(hsvToHex(hsv.h, hsv.s, hsv.v), false);
+  };
+
+  svBox.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    draggingSv = true;
+    svBox.setPointerCapture?.(e.pointerId);
+    updateSv(e);
+  });
+  svBox.addEventListener('pointermove', e => {
+    if (draggingSv) updateSv(e);
+  });
+  svBox.addEventListener('pointerup', () => {
+    if (!draggingSv) return;
+    draggingSv = false;
+    applyValue(hsvToHex(hsv.h, hsv.s, hsv.v), true);
+  });
+
+  hueBar.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    draggingHue = true;
+    hueBar.setPointerCapture?.(e.pointerId);
+    updateHue(e);
+  });
+  hueBar.addEventListener('pointermove', e => {
+    if (draggingHue) updateHue(e);
+  });
+  hueBar.addEventListener('pointerup', () => {
+    if (!draggingHue) return;
+    draggingHue = false;
+    applyValue(hsvToHex(hsv.h, hsv.s, hsv.v), true);
+  });
+
+  hexInput.addEventListener('input', () => {
+    const raw = hexInput.value.trim();
+    if (/^#?[0-9a-f]{6}$/i.test(raw)) {
+      hsv = hexToHsv(raw);
+      render();
+      applyValue(raw, false);
+    }
+  });
+  hexInput.addEventListener('change', () => {
+    const raw = hexInput.value.trim();
+    if (/^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.test(raw)) {
+      const norm = normalizeHexColor(raw, initialHex);
+      hsv = hexToHsv(norm);
+      hexInput.value = norm;
+      render();
+      applyValue(norm, true);
+    } else {
+      hexInput.value = hsvToHex(hsv.h, hsv.s, hsv.v);
+    }
+  });
+  hexInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      hexInput.dispatchEvent(new Event('change'));
+      close({ commit: false });
+    }
+  });
+
+  okBtn.addEventListener('click', () => close({ commit: true }));
+  nativeBtn.addEventListener('click', () => {
+    const target = resolveActiveInput();
+    if (!target) return;
+    close({ commit: false });
+    bypassNext = target;
+    target.click();
+  });
+
+  const onCaptureDown = e => {
+    if (e.button != null && e.button !== 0) return;
+    const t = findColorInput(e);
+    if (!t) return;
+    if (bypassNext === t) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (handledOnDown !== t) {
+      clearHandled();
+      handledOnDown = t;
+      handledTimer = setTimeout(clearHandled, 500);
+      openFor(t);
+    }
+  };
+
+  const onCaptureClick = e => {
+    const t = findColorInput(e);
+    if (!t) return;
+    if (bypassNext === t) {
+      bypassNext = null;
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    if (handledOnDown === t) {
+      clearHandled();
+      return;
+    }
+    openFor(t);
+  };
+
+  const onDocPointerDown = e => {
+    if (!activeInput) return;
+    const t = e.target;
+    const current = resolveActiveInput();
+    if (pop.contains(t) || t === current || t === activeAnchor || activeAnchor?.contains?.(t) || findColorInput(e) === current) return;
+    close({ commit: false });
+  };
+
+  const onKeyDown = e => {
+    if (activeInput && e.key === 'Escape') {
+      e.stopPropagation();
+      close({ commit: false });
+    }
+  };
+
+  doc.addEventListener('pointerdown', onCaptureDown, true);
+  doc.addEventListener('mousedown', onCaptureDown, true);
+  doc.addEventListener('click', onCaptureClick, true);
+  doc.addEventListener('pointerdown', onDocPointerDown, true);
+  win?.addEventListener?.('keydown', onKeyDown, true);
+
+  return {
+    openFor,
+    close,
+    destroy() {
+      clearHandled();
+      doc.removeEventListener('pointerdown', onCaptureDown, true);
+      doc.removeEventListener('mousedown', onCaptureDown, true);
+      doc.removeEventListener('click', onCaptureClick, true);
+      doc.removeEventListener('pointerdown', onDocPointerDown, true);
+      win?.removeEventListener?.('keydown', onKeyDown, true);
+      pop.remove();
+      delete doc.body.dataset.studioColorPicker;
+    },
+  };
+}

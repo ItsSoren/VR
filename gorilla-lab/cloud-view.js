@@ -11,6 +11,7 @@ import {createCloudClient,mapCode,roomCode,createObjectFeed,publicRooms,maxRoomS
 
 import {createDirectMapSession,decodeMapSignal} from './direct-map.js';
 import {splitRoomMap,receiveMapFragment} from './room-map-link.js';
+import {createProximityChat,voiceSignalPrefix} from './proximity-chat.js';
 
 const up=T.Object3D.DEFAULT_UP;
 const cameraType=15;
@@ -39,6 +40,11 @@ function makeOrb(){
 function makeAvatar(localColor){
   const model=new T.Group(),toolRoot=new T.Group();
   const style=createAvatarStyle(0),head=style.createHead();
+  const voiceRing=new T.Mesh(new T.TorusGeometry(.19,.016,6,18),new T.MeshBasicMaterial({
+    color:'#63f5b2',transparent:true,opacity:.85,depthWrite:false,
+  }));
+  voiceRing.rotation.x=Math.PI/2;voiceRing.position.set(0,-.16,0);voiceRing.visible=false;
+  head.add(voiceRing);
   const hands=['left','right'].map(side=>{
     const skin=createHandSkin(side,style.hand,{openWrist:true});
     return {skin,position:new T.Vector3(),quaternion:new T.Quaternion(),pressure:[0,0,0],tracked:false};
@@ -79,8 +85,10 @@ function makeAvatar(localColor){
   }
   const relative=new T.Quaternion(),torsoRelative=new T.Quaternion(),goal=new T.Quaternion();
   const toolState={mode:0,position:new T.Vector3(),quaternion:new T.Quaternion(),end:new T.Vector3()};
-  function draw(pose,time,dt){
+  function draw(pose,time,dt,speaking=false){
     const data=pose.avatar,smooth=1-Math.exp(-dt*32);
+    voiceRing.visible=Boolean(speaking);
+    if(speaking)voiceRing.material.opacity=.72+Math.sin(time*.016)*.18;
     if(!data){
       displayRemotePanel(pose,null);
       body.position.set(0,-.46,0);body.rotation.x=0;
@@ -136,6 +144,7 @@ function makeAvatar(localColor){
   return {model,toolRoot,draw,dispose(){
     for(const h of hands)h.skin.mesh.geometry.dispose();
     style.hand.dispose();
+    voiceRing.geometry.dispose();voiceRing.material.dispose();
     remotePanel?.material.map?.dispose();
   }};
 }
@@ -163,8 +172,8 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
   }
   let replicaHost=0,replicaMap=-1,replicaLight=-1,hasInitialWorld=false;
   let sharedSourceMap=-1,sharedSource=null,sourceAt=-Infinity,mapFragments=null,fragmentIndex=0,sourceGeneration=0;
-  let directSource=null,directDownload=null,directAttempt='',signalledAt=-Infinity,signallingSlot=0;
-  const directUploads=new Map();
+  let directSource=null,directDownload=null,directAttempt='',signalledAt=-Infinity,signallingSlot=0,voiceTurn=true;
+  const directUploads=new Map(),peerPoseMap=new Map();
   let cachedMap='',cachedId=0;
   function localMap(){
     const override=roomMapIdentity?.();
@@ -277,6 +286,61 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
   const start=$('#cloud-private-start'),active=$('#cloud-private-active');
   const copyButton=$('#cloud-copy'),playerButton=$('#cloud-player');
   const importButton=$('#cloud-import'),fileInput=$('#cloud-map-file'),exportButton=$('#cloud-export');
+  const voiceToggle=$('#cloud-voice-toggle'),voiceMute=$('#cloud-voice-mute');
+  const voiceMode=$('#cloud-voice-mode'),voiceVolume=$('#cloud-voice-volume');
+  const voiceRange=$('#cloud-voice-range'),voiceStatus=$('#cloud-voice-status');
+  let voiceUiAt=-Infinity;
+  const voiceChat=createProximityChat({
+    onStatus:()=>refreshVoiceUI(true),
+    onError:()=>refreshVoiceUI(true),
+  });
+  function formatVoicePeers(vs){
+    const label=vs.peerCount===1?'1 pair':vs.peerCount+' pairs';
+    return vs.connectedCount+'/'+label;
+  }
+  function refreshVoiceUI(force=false){
+    const now=performance.now();
+    if(!force&&now-voiceUiAt<150)return;
+    voiceUiAt=now;
+    const vs=voiceChat.getState();
+    let caption='Vocal coupé';
+    if(!vs.enabled&&vs.error)caption='Vocal coupé · '+vs.error;
+    else if(vs.enabled&&vs.receiveOnly)caption=vs.error?'Écoute seule (micro refusé)':'Écoute seule · '+formatVoicePeers(vs);
+    else if(vs.enabled&&vs.muted)caption='Micro coupé · '+formatVoicePeers(vs);
+    else if(vs.enabled&&vs.mode==='ptt'&&!vs.pttActive)caption='PTT prêt (B) · '+formatVoicePeers(vs);
+    else if(vs.enabled)caption='Micro actif · '+formatVoicePeers(vs);
+    if(voiceStatus&&voiceStatus.textContent!==caption)voiceStatus.textContent=caption;
+    if(voiceToggle){
+      voiceToggle.textContent=vs.enabled?'Quitter vocal':'Activer vocal';
+      voiceToggle.setAttribute('aria-pressed',String(Boolean(vs.enabled)));
+    }
+    if(voiceMute){
+      voiceMute.disabled=!vs.enabled||vs.receiveOnly;
+      voiceMute.textContent=vs.muted?'Micro coupé':'Couper micro';
+      voiceMute.setAttribute('aria-pressed',String(Boolean(vs.muted)));
+    }
+    if(voiceMode&&voiceMode.value!==vs.mode)voiceMode.value=vs.mode;
+    if(voiceVolume&&document.activeElement!==voiceVolume)voiceVolume.value=String(vs.volume);
+    if(voiceRange&&document.activeElement!==voiceRange)voiceRange.value=String(vs.maxDistance);
+  }
+  async function toggleVoice(){
+    const next=!voiceChat.getState().enabled;
+    await voiceChat.setEnabled(next);
+    if(!next)voiceChat.syncPeers(0,[]);
+    refreshVoiceUI(true);
+    return voiceChat.getState().enabled;
+  }
+  function setVoiceMuted(muted){voiceChat.setMuted(Boolean(muted));refreshVoiceUI(true);}
+  function setVoicePtt(active){voiceChat.setPttActive(Boolean(active));refreshVoiceUI(true);}
+  function setLocalRadio(active){voiceChat.setLocalRadio?.(Boolean(active));}
+  function setPeerRadio(peerId,active){voiceChat.setPeerRadio?.(peerId,Boolean(active));}
+  function getVoiceState(){return voiceChat.getState();}
+  if(voiceToggle)voiceToggle.onclick=()=>{void toggleVoice();};
+  if(voiceMute)voiceMute.onclick=()=>setVoiceMuted(!voiceChat.getState().muted);
+  if(voiceMode)voiceMode.onchange=()=>{voiceChat.setMode(voiceMode.value==='ptt'?'ptt':'open');refreshVoiceUI(true);};
+  if(voiceVolume)voiceVolume.oninput=()=>{voiceChat.setVolume(Number(voiceVolume.value));};
+  if(voiceRange)voiceRange.oninput=()=>{voiceChat.setMaxDistance(Number(voiceRange.value));};
+  refreshVoiceUI(true);
   let mapLoadError='',downloadProgress=null,downloadFraction=null;
   const progressPanel=$('#cloud-map-transfer'),progressBar=$('#cloud-map-progress'),progressEta=$('#cloud-map-eta');
   function transferProgress(data){
@@ -329,7 +393,11 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
       if(client.role==='vr'&&readyHere(pose)&&(!readyHere(prior)||entry.inactive)){
         feed.requestFull();phoneShare.resend(pose.arrival);
       }
-      if(pose.roomSource?.startsWith('photo:')){
+      if(pose.roomSource?.startsWith(voiceSignalPrefix)){
+        if(client.role!=='pc'&&pose.role!=='pc'&&readyHere(pose)){
+          voiceChat.receiveSignal(pose.id,pose.roomSource);
+        }
+      }else if(pose.roomSource?.startsWith('photo:')){
         const hosting=client.role==='vr';
         if(readyHere(pose)&&(hosting?pose.role==='player':pose.id===client.remote?.id)){
           const photo=phoneShare.receive(pose.roomSource,pose.id,pose.arrival,id=>!hosting||acceptPhoto?.(id,pose));
@@ -457,7 +525,9 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
   const resumeButton=$('#cloud-map-resume');
   resumeButton.onclick=resumeMapLoad;
   function leave(){
-    stopMapLoad();stopDirectDownload();closeDirectUploads();resumeMapLoad();client.leave();phoneShare.clear();photoScope='';
+    stopMapLoad();stopDirectDownload();closeDirectUploads();resumeMapLoad();
+    voiceChat.setEnabled(false);voiceChat.syncPeers(0,[]);refreshVoiceUI(true);
+    client.leave();phoneShare.clear();photoScope='';
     resumeButton.hidden=true;
     downloadProgress=null;transferProgress(null);
     sharedSourceMap=-1;sharedSource=null;directSource=null;sourceAt=signalledAt=-Infinity;
@@ -550,7 +620,7 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
     copyUntil=performance.now()+3500;
     }finally{copyButton.disabled=false;copyButton.textContent=label;}
   };
-  addEventListener('pagehide',()=>client.leave());
+  addEventListener('pagehide',()=>{voiceChat.dispose();client.leave();});
   function showInvitation(){
     document.querySelectorAll('[data-page]')[5]?.click();
   }
@@ -595,7 +665,7 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
       const turn=pose.yaw-model.rotation.y;
       model.rotation.y=model.visible?model.rotation.y+Math.atan2(Math.sin(turn),Math.cos(turn))*(1-Math.exp(-dt*18)):pose.yaw;
       model.visible=true;if(toolRoot)toolRoot.visible=true;
-      entry.art.draw(pose,time,dt);
+      entry.art.draw(pose,time,dt,pose.role!=='pc'&&voiceChat.isPeerSpeaking(id));
     }
   }
   function updateStatus(localReady,now){
@@ -646,7 +716,10 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
   function update(frame){
     const {inVR,time,dt,position,yaw,camera,rig,keys,avatar,bodies,entities}=frame;
     refreshRoomActions();
-    if(!client.role){clearReplicas();return;}
+    if(!client.role){
+      if(voiceChat.getState().peerCount>0)voiceChat.syncPeers(0,[]);
+      clearReplicas();refreshVoiceUI(false);return;
+    }
     const ready=client.role!=='pc'||!inVR,now=performance.now();
     const map=localMap(),host=client.role!=='vr'?client.remote:null;
     const scope=client.code+':'+map+':'+(host?.id??client.id);
@@ -709,23 +782,65 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
         sharedSource=mapFragments?'fragments':source&&source.length<=maxRoomSourceLength?source:'file';
       });
     }
+    const voiceState=voiceChat.getState();
+    const voiceActive=Boolean(voiceState.enabled&&ready&&client.role!=='pc');
+    if(voiceActive){
+      const readyPeerIds=[];
+      peerPoseMap.clear();
+      for(const p of client.peers){
+        if(!readyHere(p)||p.role==='pc')continue;
+        readyPeerIds.push(p.id);
+        const art=peers.get(p.id)?.art;
+        const pos=art?.model.visible?art.model.position:p;
+        peerPoseMap.set(p.id,{x:pos.x,y:pos.y,z:pos.z});
+      }
+      voiceChat.syncPeers(client.id,readyPeerIds);
+      voiceChat.updateSpatial({x:position.x,y:position.y,z:position.z,yaw},peerPoseMap,dt);
+    }else if(voiceState.peerCount>0){
+      voiceChat.syncPeers(0,[]);
+    }
     const share=needsUpload&&sharedSourceMap===map&&sharedSource&&now-sourceAt>=(mapFragments?100:500);
     const signals=hosting?[...directUploads.values()].map(session=>session.signal).filter(Boolean):
       directDownload?.session.signal?[directDownload.session.signal]:[];
     const signal=signals.length&&now-signalledAt>=200?signals[signallingSlot%signals.length]:null;
     if(hosting&&bodies)phoneShare.retain(new Set(bodies.filter(body=>body.spec?.id==='phone').map(body=>body.netId)));
-    const photo=!signal&&!share?phoneShare.frame(now):null;
+    const allowVoiceSignal=voiceActive&&!(directDownload&&!directDownload.images);
+    let roomSource=null,sourceKind='';
+    if(signal&&allowVoiceSignal){
+      if(voiceTurn){
+        const vc=voiceChat.nextSignal(now);
+        if(vc){roomSource=vc;sourceKind='voice';}
+        else {roomSource=signal;sourceKind='rtc';}
+      }else{
+        roomSource=signal;sourceKind='rtc';
+      }
+    }else if(signal){
+      roomSource=signal;sourceKind='rtc';
+    }else if(allowVoiceSignal){
+      const vc=voiceChat.nextSignal(now);
+      if(vc){roomSource=vc;sourceKind='voice';}
+    }
+    if(!roomSource){
+      if(share){roomSource=mapFragments?.[fragmentIndex]??sharedSource;sourceKind='share';}
+      else{
+        const photo=phoneShare.frame(now);
+        if(photo){roomSource=photo;sourceKind='photo';}
+      }
+    }
     const sent=client.tick({x:position.x,y:position.y,z:position.z,yaw,map,ready:ready&&!mapPaused,avatar:ready&&client.role!=='pc'?avatar:null,
-      roomSource:signal??photo??(share?(mapFragments?.[fragmentIndex]??sharedSource):null),hinges:hosting?hingeSnapshot?.():null,
+      roomSource,hinges:hosting?hingeSnapshot?.():null,
       entities:hosting?entities:null,
       objectFeed:hosting&&bodies&&client.peers.length?t=>feed.capture(t,bodies,true):null});
-    if(photo&&sent)phoneShare.sent(now);
-    if(signal&&sent){signalledAt=now;signallingSlot++;}
-    else if(share&&sent){
-      sourceAt=now;
-      if(mapFragments)fragmentIndex=(fragmentIndex+1)%mapFragments.length;
+    if(sent){
+      if(sourceKind==='voice')voiceTurn=false;
+      else if(sourceKind==='rtc'){voiceTurn=true;signalledAt=now;signallingSlot++;}
+      else if(sourceKind==='photo')phoneShare.sent(now);
+      else if(sourceKind==='share'){
+        sourceAt=now;
+        if(mapFragments)fragmentIndex=(fragmentIndex+1)%mapFragments.length;
+      }
     }
-    if(now-statusAt>=150){statusAt=now;updateStatus(ready,now);}
+    if(now-statusAt>=150){statusAt=now;updateStatus(ready,now);refreshVoiceUI(true);}
     if(now-telemetryAt>=750){
       telemetryAt=now;
       const output=$('#cloud-telemetry'),timing=showWorld||client.role==='vr'?client.stats.peerTiming:null;
@@ -738,6 +853,8 @@ export function addSpectator({scene,localColor,currentMap,seedArena,makeReplica,
   }
   function getPeer(id){const pose=peers.get(id)?.pose;return readyHere(pose)?pose:null;}
   return {update,getPeer,connect,leave,cancelMapLoad,resumeMapLoad,
+    voiceChat,toggleVoice,setVoiceMuted,getVoiceState,setVoicePtt,setLocalRadio,setPeerRadio,
+    get peerCount(){return client.peers.filter(readyHere).length;},
     entityPlayers(){return client.peers.filter(p=>p.role==='player'&&readyHere(p));},
     entityPoses(now=performance.now()){return client.role&&readyHere(client.remote)?entityReplicas.update(now):[];},
     get downloadCaption(){return progressPanel.hidden?'':progressEta.textContent;},

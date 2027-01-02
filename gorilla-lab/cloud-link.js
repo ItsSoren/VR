@@ -312,7 +312,7 @@ export function createCloudClient({onStatus=()=>{},onPose=()=>{},onPeer=()=>{},o
       .map(p=>({id:p.id,stamp:p.time,wait:Math.min(999,Math.round(time-p.arrival))})):[];
     const entityText=role==='vr'&&data.entities?packEntities(data.entities):null;
     const entities=entityText!==null&&(entityText!==lastEntity||time-lastEntityAt>=1000)?entityText:null;
-    const source=role==='vr'||data.roomSource?.startsWith('rtc:')||data.roomSource?.startsWith('photo:')?data.roomSource:null;
+    const source=role==='vr'||data.roomSource?.startsWith('rtc:')||data.roomSource?.startsWith('photo:')||data.roomSource?.startsWith('vc:')?data.roomSource:null;
     const payload=packOnlineSource(source,echoes,entities);
     if(payload!==source&&(echoes.length||entities!==null)){
       if(echoes.length)lastEcho=time;

@@ -33,6 +33,7 @@ import * as T from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { addSpectator } from './cloud-view.js';
 import {normalizeTerrain} from './terrain-edit.js';
+import {triMeshSweep} from './free-mesh.js';
 import {texturePresets,seamlessTexture} from './seamless-texture.js';
 import {createFlatControls,createKeyboardState} from './flat-controls.js';
 import {createMobileGame} from './mobile-game.js';
@@ -149,11 +150,11 @@ const swimPoint=new T.Vector3(),swimStroke=new T.Vector3(),waterVision=createWat
 let swimmingLast=false,swimAscendHeld=false;
 const delta=new T.Vector3(), worldHead=new T.Vector3(), rotated=new T.Vector3(), head=new T.Vector3();
 const point=new T.Vector3(), prior=new T.Vector3(), candidate=new T.Vector3(), scratch=new T.Vector3();
-const priorPlayer=new T.Vector3(),appliedMove=new T.Vector3(),previousHead=new T.Vector3(),playerNormal=new T.Vector3();
+const priorPlayer=new T.Vector3(),appliedMove=new T.Vector3(),previousHead=new T.Vector3(),triggerPrevHead=new T.Vector3(),playerNormal=new T.Vector3();
 const HEAD_RADIUS=.105,bodyCollisionBack=new T.Vector3();
 const frameStep={simDt:.014,inputDt:.014,dt:.014,strokeDt:.014,gap:false};
 const headSweepScratch={start:new T.Vector3(),end:new T.Vector3(),hit:new T.Vector3(),normal:new T.Vector3(),rem:new T.Vector3(),firstNormal:new T.Vector3(),crease:new T.Vector3(),segStart:new T.Vector3(),segEnd:new T.Vector3()};
-let hasPreviousHead=false,grounded=false,jumpBuffer=0;
+let hasPreviousHead=false,hasTriggerPrevHead=false,grounded=false,jumpBuffer=0;
 
 let launchCount=0,lastLaunch=null;
 let refreshOptions=[],fpsGoal=100;
@@ -405,13 +406,14 @@ function resetObjects(){
   }
 }
 function resetPlayer(){
+  borderDeathTimer=0;
   swimmingLast=false;for(const sample of swimSamples)sample.volume=null;
   cancelTeleport();
   waterFx.reset();
   standingHeight=NaN;drop=0;underSurfaceCrouch=0;resetBodyCalibration(bodyCalibration);
   blaster.reset();
   rig.position.copy(boot);yaw=T.MathUtils.degToRad(maps.yaw);pitch=0;rig.rotation.y=yaw;
-  velocity.set(0,0,0);snapState.armed=true;grounded=false;jumpBuffer=0;walkingSupport.normal.set(0,0,0);walkingSupport.surface=null;hasPreviousHead=false;locomotion.reset();steps.reset();torsoTilt.set(0,0);
+  velocity.set(0,0,0);snapState.armed=true;grounded=false;jumpBuffer=0;walkingSupport.normal.set(0,0,0);walkingSupport.surface=null;hasPreviousHead=false;hasTriggerPrevHead=false;locomotion.reset();steps.reset();torsoTilt.set(0,0);
   for(const hand of hands){waterHandPoints.delete(hand);hand.valid=false;hand.hapticGrounded=false;hand.hapticPending=false;hand.hapticCooldown=0;hand.gamepad=null;release(hand,false);}
 
 }
@@ -947,7 +949,7 @@ function spawnPlacedModels(){
   }
 }
 const entityVisuals=createEntityVisuals(scene);
-let activeEntityDefinitions,entityAuthority,pendingCreatureCapture=null,larryResetAt=0,creatureCameraEffect=null;
+let activeEntityDefinitions,entityAuthority,pendingCreatureCapture=null,larryResetAt=0,lastCaptureEntityId=null,borderDeathTimer=0,creatureCameraEffect=null;
 let horrorCtrl=null,horrorEnvRef=null,horrorCfgRef=null,horrorSigRef=null,horrorBaseBg=null,horrorBaseEnvIntensity=null,horrorBaseDiskVisible=null;
 const horrorBgColor=new T.Color();
 const horrorVignette=document.createElement('div');
@@ -960,6 +962,19 @@ horrorVignette.style.opacity='0';
 horrorVignette.style.display='none';
 horrorVignette.style.background='radial-gradient(circle at center, rgba(120,0,8,0) 42%, rgba(110,4,10,0.82) 100%)';
 document.body.appendChild(horrorVignette);
+const teleportFade=document.createElement('div');
+teleportFade.setAttribute('aria-hidden','true');
+teleportFade.style.position='fixed';
+teleportFade.style.inset='0';
+teleportFade.style.pointerEvents='none';
+teleportFade.style.zIndex='40';
+teleportFade.style.background='#000';
+teleportFade.style.opacity='0';
+teleportFade.style.display='none';
+document.body.appendChild(teleportFade);
+let pendingSnapSkyZone=false;
+let zoneOnlyState=null;
+const zoneBgColor=new T.Color(),zoneFogTarget=new T.Color(),zoneBaseBgColor=new T.Color();
 const horrorVhs=document.createElement('div');
 horrorVhs.setAttribute('aria-hidden','true');
 horrorVhs.style.position='fixed';
@@ -970,6 +985,47 @@ horrorVhs.style.opacity='0';
 horrorVhs.style.display='none';
 horrorVhs.style.backgroundImage='repeating-linear-gradient(0deg, rgba(0,0,0,0.22) 0px, rgba(0,0,0,0.22) 1px, rgba(255,255,255,0.03) 2px, rgba(0,0,0,0) 3px)';
 document.body.appendChild(horrorVhs);
+const horrorGrainOverlay=document.createElement('div');
+horrorGrainOverlay.setAttribute('aria-hidden','true');
+horrorGrainOverlay.style.position='fixed';
+horrorGrainOverlay.style.inset='-32px';
+horrorGrainOverlay.style.pointerEvents='none';
+horrorGrainOverlay.style.zIndex='1';
+horrorGrainOverlay.style.opacity='0';
+horrorGrainOverlay.style.display='none';
+horrorGrainOverlay.style.mixBlendMode='overlay';
+horrorGrainOverlay.style.backgroundRepeat='repeat';
+horrorGrainOverlay.style.backgroundSize='128px 128px';
+horrorGrainOverlay.style.willChange='transform, opacity';
+horrorGrainOverlay.style.transform='translate3d(0,0,0)';
+(()=>{
+  const c=document.createElement('canvas');
+  c.width=128;c.height=128;
+  const ctx=c.getContext?.('2d');
+  if(!ctx)return;
+  const img=ctx.createImageData(128,128);
+  const d=img.data;
+  for(let i=0;i<d.length;i+=4){
+    const r=Math.random();
+    if(r>0.88){
+      d[i]=220+Math.floor(Math.random()*36);
+      d[i+1]=120+Math.floor(Math.random()*65);
+      d[i+2]=120+Math.floor(Math.random()*65);
+      d[i+3]=210+Math.floor(Math.random()*46);
+    }else{
+      const v=Math.floor(Math.random()*256);
+      const tint=v>136?18:0;
+      d[i]=Math.min(255,v+tint);
+      d[i+1]=Math.max(0,v-6);
+      d[i+2]=Math.max(0,v-10);
+      d[i+3]=180+Math.floor(Math.random()*76);
+    }
+  }
+  ctx.putImageData(img,0,0);
+  horrorGrainOverlay.style.backgroundImage=`url("${c.toDataURL('image/png')}")`;
+})();
+document.body.appendChild(horrorGrainOverlay);
+let lastHorrorGrainAt=0;
 let lastHorrorFilter='';
 function resetHorrorAtmosphere(){
   const [atmoAmbient,atmoSun,,atmoDisk]=arena.lighting;
@@ -994,6 +1050,11 @@ function resetHorrorAtmosphere(){
   horrorVignette.style.display='none';
   horrorVhs.style.opacity='0';
   horrorVhs.style.display='none';
+  horrorGrainOverlay.style.opacity='0';
+  horrorGrainOverlay.style.display='none';
+  horrorGrainOverlay.style.transform='translate3d(0,0,0)';
+  horrorGrainOverlay.style.backgroundPosition='0 0';
+  lastHorrorGrainAt=0;
   if(lastHorrorFilter){renderer.domElement.style.filter='';lastHorrorFilter='';}
   heldItems.setLightScale?.(1);
 }
@@ -1553,6 +1614,9 @@ function drawPanel(){
     }else if(spectator.canResumeMap){
       item(325,486,287,40,'Reprendre le chargement',spectator.resumeMapLoad);
     }
+    const vs=spectator.getVoiceState();
+    item(25,533,138,36,vs.enabled?'Quitter vocal':'Vocal',()=>{void spectator.toggleVoice().then(()=>{hudDirty=true;});},vs.enabled?'#356f5f':'#294856');
+    item(171,533,140,36,vs.muted?'Micro coupé':'Micro',()=>{spectator.setVoiceMuted(!vs.muted);hudDirty=true;},vs.muted?'#754738':vs.enabled&&!vs.receiveOnly?'#356f5f':'#294856');
     item(325,533,287,36,'Capturer le rapport',captureReport);
     item(25,579,286,44,'Déconnecter',()=>spectator.leave());
     item(325,579,287,44,'Fermer',()=>menu=false);
@@ -1677,7 +1741,7 @@ const flat=createFlatControls({
 const mobileGame=createMobileGame({enabled:mobileScreen,settingsPanel,openSettings,stopInput:()=>{
   clearFlatInput();velocity.x=velocity.z=0;
 }});
-function clearFlatInput(){swimAscendHeld=false;keyboard.clear();flat.clear();blasterTrigger.clear();}
+function clearFlatInput(){swimAscendHeld=false;keyboard.clear();flat.clear();blasterTrigger.clear();spectator?.setVoicePtt?.(false);}
 addEventListener('keydown',e=>{
   if(e.target.closest?.('button,select,input,textarea'))return;
   if(!renderer.xr.isPresenting&&(e.code==='Tab'||e.code==='Escape')){
@@ -1685,13 +1749,14 @@ addEventListener('keydown',e=>{
   }
   if(mobileGame&&!mobileGame.playing&&!renderer.xr.isPresenting)return;
   if(e.code==='Space'){e.preventDefault();swimAscendHeld=true;}
+  if(e.code==='KeyB'&&!e.repeat&&!renderer.xr.isPresenting)spectator.setVoicePtt(true);
   keyboard.down(e.code,e.repeat);
   if(e.code==='KeyR')resetPlayer();
 });
-addEventListener('keyup',e=>{if(e.code==='Space')swimAscendHeld=false;keyboard.up(e.code);});
-addEventListener('blur',()=>{if(mobileGame)mobileGame.clear();else clearFlatInput();});
+addEventListener('keyup',e=>{if(e.code==='Space')swimAscendHeld=false;if(e.code==='KeyB')spectator.setVoicePtt(false);keyboard.up(e.code);});
+addEventListener('blur',()=>{spectator.setVoicePtt(false);if(mobileGame)mobileGame.clear();else clearFlatInput();});
 addEventListener('orientationchange',()=>mobileGame?.clear());
-document.addEventListener('visibilitychange',()=>{if(document.hidden)mobileGame?.clear();});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){spectator.setVoicePtt(false);mobileGame?.clear();}});
 function grabFlat(origin,direction){
   if(riddenVehicle){
     const body=riddenVehicle;riddenVehicle=null;driveSpeed=0;
@@ -1842,6 +1907,10 @@ renderer.xr.addEventListener('sessionend',()=>{
   document.body.classList.remove('immersive');resetPlayer();resize();
 });
 
+const surfaceProbe=new T.Vector3(),surfaceNormal=new T.Vector3(),surfaceFrom=new T.Vector3(),surfaceTo=new T.Vector3();
+const triSweepFrom=new T.Vector3(),triSweepTo=new T.Vector3(),triSweepHit=new T.Vector3(),triSweepNormal=new T.Vector3();
+const triSweepBestHit=new T.Vector3(),triSweepBestNormal=new T.Vector3(),triSlideTo=new T.Vector3();
+const triSweepHit2=new T.Vector3(),triSweepNormal2=new T.Vector3(),triCrease=new T.Vector3();
 function surfaceAt(p){
   if(!maps.active)for(const b of arena.floors){
     if(Math.abs(p.x-b.position.x)<=b.half.x&&Math.abs(p.z-b.position.z)<=b.half.z)return b;
@@ -1850,11 +1919,23 @@ function surfaceAt(p){
     let top=-Infinity,surface;
     for(const b of arena.boxes){
       if(b.heightfield){
-        if(p.x<b.xMin||p.x>b.xMax||p.z<b.zMin||p.z>b.zMax)continue;
+        if(p.x<b.xMin||p.x>b.xMax||p.z<b.zMin||p.z>b.zMax||b.isHole?.(p.x,p.z))continue;
         const height=b.height(p.x,p.z);
         if(height>=top&&height<=p.y+.5){top=height;surface=b;}
         continue;
       }
+      if(b.triMesh){
+        if(p.x<b.xMin||p.x>b.xMax||p.z<b.zMin||p.z>b.zMax||p.y<b.yMin-.5||p.y>b.yMax+2.5)continue;
+        surfaceFrom.set(p.x,p.y+.1,p.z);
+        surfaceTo.set(p.x,p.y-2.1,p.z);
+        const t=triMeshSweep(surfaceFrom,surfaceTo,.18,b,surfaceProbe,surfaceNormal);
+        if(t>=0&&surfaceNormal.y>.3){
+          const height=surfaceProbe.y-.18;
+          if(height>=top&&height<=p.y+.5){top=height;surface=b;}
+        }
+        continue;
+      }
+      if(!b.position||!b.half)continue;
       const height=b.position.y+b.half.y;
       if(height<top||height>p.y+.5||Math.abs(p.x-b.position.x)>b.half.x||Math.abs(p.z-b.position.z)>b.half.z)continue;
       top=height;surface=b;
@@ -2295,10 +2376,83 @@ function character(frame,space,pose,dt,inputDt=dt,strokeDt=dt){
   if(settings.collisions&&delta.y<0){
     const x=worldHead.x+delta.x,z=worldHead.z+delta.z;
     for(const field of activeBoxes){
-      if(!field.heightfield||x<field.xMin||x>field.xMax||z<field.zMin||z>field.zMax)continue;
+      if(!field.heightfield||x<field.xMin||x>field.xMax||z<field.zMin||z>field.zMax||field.isHole?.(x,z))continue;
       const top=field.height(x,z),feet=rig.position.y;
       const thin=!(field.thickness>0);
       if((thin||feet>=top-.015)&&feet+delta.y<top-(thin?0:.08))delta.y=thin?top-feet:top-.004-feet;
+    }
+  }
+  if(settings.collisions&&!riddenVehicle&&delta.lengthSq()>1e-8){
+    const proxyScale=inVR?bodyProportions.proxyScale:1;
+    const footRadius=bodyProxyRadius(0,inVR,proxyScale);
+    const footHeight=bodyProxyHeight(0,head.y,inVR,proxyScale);
+    triSweepFrom.set(worldHead.x,rig.position.y+footHeight,worldHead.z);
+    triSweepTo.copy(triSweepFrom).add(delta);
+    let bestT=Infinity;
+    for(const field of activeBoxes){
+      if(!field.triMesh)continue;
+      const t=triMeshSweep(triSweepFrom,triSweepTo,footRadius,field,triSweepHit,triSweepNormal);
+      if(t>=0&&t<bestT){
+        bestT=t;
+        triSweepBestHit.copy(triSweepHit);
+        triSweepBestNormal.copy(triSweepNormal);
+      }
+    }
+    if(bestT<Infinity){
+      let remX=triSweepTo.x-triSweepBestHit.x;
+      let remY=triSweepTo.y-triSweepBestHit.y;
+      let remZ=triSweepTo.z-triSweepBestHit.z;
+      const n1=triSweepBestNormal;
+      const vn=remX*n1.x+remY*n1.y+remZ*n1.z;
+      if(vn<0){
+        if(n1.y>=.62&&delta.y<-.15){
+          // Fast downward fall onto a walkable slope: keep only the horizontal component along the slope
+          // so vertical overshoot never teleports the player sideways/downhill.
+          remY=-(remX*n1.x+remZ*n1.z)/n1.y;
+          triSlideTo.set(triSweepBestHit.x+remX,triSweepBestHit.y+remY,triSweepBestHit.z+remZ);
+        }else{
+          triSlideTo.set(
+            triSweepBestHit.x+(remX-vn*n1.x),
+            triSweepBestHit.y+(remY-vn*n1.y),
+            triSweepBestHit.z+(remZ-vn*n1.z),
+          );
+        }
+        // Zero positive skin offset here so solve() sees the contact and preserves grounded/friction/jump.
+        let blockedT=Infinity;
+        for(const field of activeBoxes){
+          if(!field.triMesh)continue;
+          const t2=triMeshSweep(triSweepBestHit,triSlideTo,footRadius,field,triSweepHit,triSweepNormal);
+          if(t2>=0&&t2<blockedT){
+            blockedT=t2;
+            triSweepHit2.copy(triSweepHit);
+            triSweepNormal2.copy(triSweepNormal);
+          }
+        }
+        if(blockedT<Infinity){
+          const r2x=triSlideTo.x-triSweepHit2.x,r2y=triSlideTo.y-triSweepHit2.y,r2z=triSlideTo.z-triSweepHit2.z;
+          const dot=n1.x*triSweepNormal2.x+n1.y*triSweepNormal2.y+n1.z*triSweepNormal2.z;
+          if(Math.abs(dot)<.99){
+            triCrease.crossVectors(n1,triSweepNormal2).normalize();
+            const along=r2x*triCrease.x+r2y*triCrease.y+r2z*triCrease.z;
+            triSlideTo.copy(triSweepHit2).addScaledVector(triCrease,along);
+          }else{
+            const vn2=r2x*triSweepNormal2.x+r2y*triSweepNormal2.y+r2z*triSweepNormal2.z;
+            triSlideTo.set(
+              triSweepHit2.x+(r2x-Math.min(0,vn2)*triSweepNormal2.x),
+              triSweepHit2.y+(r2y-Math.min(0,vn2)*triSweepNormal2.y),
+              triSweepHit2.z+(r2z-Math.min(0,vn2)*triSweepNormal2.z),
+            );
+          }
+          let blocked3=false;
+          for(const field of activeBoxes){
+            if(!field.triMesh)continue;
+            if(triMeshSweep(triSweepHit2,triSlideTo,footRadius,field,triSweepHit,triSweepNormal)>=0){blocked3=true;break;}
+          }
+          delta.subVectors(blocked3?triSweepHit2:triSlideTo,triSweepFrom);
+        }else{
+          delta.subVectors(triSlideTo,triSweepFrom);
+        }
+      }
     }
   }
   rig.position.add(delta);
@@ -2389,6 +2543,8 @@ function character(frame,space,pose,dt,inputDt=dt,strokeDt=dt){
   if(maps.active?outsideObjectWorld(rig.position,maps.worldLimits??true):(rig.position.y<-9||Math.abs(rig.position.x)>33||rig.position.z<-57||rig.position.z>13)){
     resetPlayer();worldHead.copy(head).applyAxisAngle(up,yaw).add(rig.position);
   }
+  if(hasPreviousHead)triggerPrevHead.copy(previousHead);
+  hasTriggerPrevHead=hasPreviousHead;
   previousHead.copy(worldHead);hasPreviousHead=true;
   rig.rotation.y=yaw;
   if(inVR)camera.position.set(0,0,0);
@@ -2412,7 +2568,14 @@ function character(frame,space,pose,dt,inputDt=dt,strokeDt=dt){
           }
         }
         for(const field of activeBoxes){
-          if(!field.heightfield||point.x<field.xMin||point.x>field.xMax||point.z<field.zMin||point.z>field.zMax)continue;
+          if(field.triMesh){
+            if(state?.tracked&&state.previousPalm&&triMeshSweep(state.previousPalm,point,.036,field,prior,playerNormal)>=0){
+              point.copy(prior).addScaledVector(playerNormal,.002);
+              clamped=true;
+            }
+            continue;
+          }
+          if(!field.heightfield||point.x<field.xMin||point.x>field.xMax||point.z<field.zMin||point.z>field.zMax||field.isHole?.(point.x,point.z))continue;
           if(field.normalAt)field.normalAt(point.x,point.z,playerNormal);
           else{
             const x0=Math.max(field.xMin,point.x-.045),x1=Math.min(field.xMax,point.x+.045);
@@ -2731,6 +2894,7 @@ function notifyMapTrigger(event){
     showGameHint(option.label);
   }
   if(event.worldLink)useWorldLink(event.worldLink);
+  if(event.teleportTo)useLocalTeleport(event.teleportTo);
   if(event.portal||option?.action==='portal')useMapPortal(event.portal??option.value);
   diagnostics.record('map-trigger',event);
   window.dispatchEvent(new CustomEvent('gorilla-model-trigger',{detail:event}));
@@ -2783,7 +2947,7 @@ function positionAtArrival(arrival,headAngle){
   }
   velocity.set(0,0,0);grounded=false;jumpBuffer=0;
   walkingSupport.normal.set(0,0,0);walkingSupport.surface=null;
-  locomotion.reset();hasPreviousHead=false;waterFx.reset();cancelTeleport();
+  locomotion.reset();hasPreviousHead=false;hasTriggerPrevHead=false;waterFx.reset();cancelTeleport();
   for(const sample of swimSamples)sample.volume=null;
   for(const hand of hands)waterHandPoints.delete(hand);
 }
@@ -2887,6 +3051,102 @@ function useMapPortal(destination){
     .catch(()=>showGameHint('Impossible de charger la carte du portail.'))
     .finally(()=>{portalInProgress=false;portalCooldown=performance.now()+1000;});
 }
+function animateTeleportFade(from,to,duration){
+  const inVR=Boolean(renderer.xr.isPresenting);
+  if(inVR)return animateWorldFade(from,to,duration);
+  teleportFade.style.display='block';
+  teleportFade.style.opacity=String(from);
+  return new Promise(resolve=>{
+    const start=performance.now();
+    const step=()=>{
+      const t=Math.min(1,(performance.now()-start)/Math.max(1,duration));
+      const eased=t*t*(3-2*t);
+      const value=T.MathUtils.lerp(from,to,eased);
+      teleportFade.style.opacity=value.toFixed(3);
+      if(t<1)requestAnimationFrame(step);
+      else{
+        if(to<=0)teleportFade.style.display='none';
+        resolve();
+      }
+    };
+    requestAnimationFrame(step);
+  });
+}
+function useLocalTeleport(destination){
+  if(!destination||portalInProgress||performance.now()<portalCooldown||riddenVehicle)return;
+  portalInProgress=true;
+  const sourceMap=maps.currentMap;
+  const headAngle=bodyYaw-yaw;
+  (async()=>{
+    try{
+      await animateTeleportFade(0,1,280);
+      if(maps.currentMap!==sourceMap)return;
+      velocity.set(0,0,0);
+      borderDeathTimer=0;
+      pendingSnapSkyZone=true;
+      positionAtArrival(destination,headAngle);
+      if(destination.message)showGameHint(destination.message);
+    }finally{
+      await animateTeleportFade(1,0,500);
+      portalInProgress=false;portalCooldown=performance.now()+900;
+    }
+  })();
+}
+function playBorderDeathSting(){
+  try{
+    const ctx=typeof steps?.audioContext==='function'?steps.audioContext():soundContext;
+    if(!ctx||ctx.state!=='running')return;
+    const now=ctx.currentTime,osc=ctx.createOscillator(),gain=ctx.createGain();
+    osc.type='sawtooth';osc.frequency.setValueAtTime(118,now);osc.frequency.exponentialRampToValueAtTime(34,now+0.9);
+    gain.gain.setValueAtTime(0.0001,now);gain.gain.linearRampToValueAtTime(0.18,now+0.04);gain.gain.exponentialRampToValueAtTime(0.0001,now+1.1);
+    const filter=ctx.createBiquadFilter();filter.type='lowpass';filter.frequency.value=420;
+    osc.connect(filter).connect(gain).connect(ctx.destination);
+    osc.onended=()=>{osc.disconnect();filter.disconnect();gain.disconnect();};
+    osc.start(now);osc.stop(now+1.15);
+  }catch{}
+}
+const activeRadioPeers=new Set(),seenRadioPeers=new Set();
+function updateRadioVoice(){
+  const localHasRadio=[desktopActor,...hands].some(actor=>actor.held?.spec?.id==='radio'||(actor.remoteHeld!=null&&objectSpecs[spectator.replica?.(actor.remoteHeld)?.userData?.netType]?.id==='radio'));
+  spectator.setLocalRadio?.(localHasRadio);
+  seenRadioPeers.clear();
+  for(const body of objects){
+    const peerId=body.owner?.peerId;
+    if(body.spec?.id==='radio'&&peerId!=null){
+      seenRadioPeers.add(peerId);
+      if(!activeRadioPeers.has(peerId)){activeRadioPeers.add(peerId);spectator.setPeerRadio?.(peerId,true);}
+    }
+  }
+  for(const peerId of activeRadioPeers){
+    if(!seenRadioPeers.has(peerId)){activeRadioPeers.delete(peerId);spectator.setPeerRadio?.(peerId,false);}
+  }
+}
+function updateItemDispensers(dt){
+  const dispensers=maps.itemDispensers;
+  if(!dispensers?.length||spectator.role&&spectator.role!=='vr')return;
+  const maxPerType=Math.max(2,1+(spectator.peerCount??0));
+  for(const dispenser of dispensers){
+    const itemId=dispenser.itemId;
+    let total=0,presentNear=false;
+    for(const body of objects){
+      if(body.spec?.id!==itemId)continue;
+      total++;
+      const dx=body.mesh.position.x-dispenser.x,dy=body.mesh.position.y-dispenser.y,dz=body.mesh.position.z-dispenser.z;
+      if(dx*dx+dy*dy+dz*dz<=1.5*1.5)presentNear=true;
+    }
+    if(presentNear){dispenser.cooldown=0;continue;}
+    if(total>=maxPerType){dispenser.cooldown=0;continue;}
+    dispenser.cooldown=(dispenser.cooldown??0)+dt;
+    if(dispenser.cooldown>=1.0){
+      dispenser.cooldown=0;
+      const typeIdx=spawnTypes.find(t=>objectSpecs[t]?.id===itemId);
+      if(typeIdx!=null){
+        settings.objects=true;
+        spawnObject(typeIdx,new T.Vector3(dispenser.x,dispenser.y+0.14,dispenser.z),null,true);
+      }
+    }
+  }
+}
 function contactWater(source,x,y,z,speed,time){
   const volume=maps.waterAt(x,z,y);
   const surface=volume?maps.waterHeight(volume,x,z):0;
@@ -2937,7 +3197,7 @@ function runGameFrame(time,frame){
     activeEntityDefinitions=maps.entities;
     entityVisuals.set(activeEntityDefinitions??[]);
     creatureSimulation.set(activeEntityDefinitions??[]);
-    pendingCreatureCapture=null;larryResetAt=0;larryAudio.reset();
+    pendingCreatureCapture=null;larryResetAt=0;lastCaptureEntityId=null;borderDeathTimer=0;larryAudio.reset();
     queuedEntityEffects.length=0;creatureCameraEffect=null;
   }
   const authority=!spectator.role||spectator.role==='vr';
@@ -2949,6 +3209,7 @@ function runGameFrame(time,frame){
     pendingCreatureCapture=null;
     const definition=activeEntityDefinitions?.find(d=>d.id===hit.id),scare=definition?.sculpt?.screamer;
     const rule=definition?.sculpt?.reactions?.[hit.reactionRule-1];
+    lastCaptureEntityId=hit.id;
     if(definition?.hostKiller&&spectator.role){
       larryResetAt=time;
     }else if(rule){
@@ -2978,7 +3239,9 @@ function runGameFrame(time,frame){
     }
   }
   if(larryResetAt&&time>=larryResetAt){
-    larryResetAt=0;
+    const entityId=lastCaptureEntityId;
+    larryResetAt=0;lastCaptureEntityId=null;
+    window.dispatchEvent(new CustomEvent('gorilla-player-death',{detail:{cause:'entity',entityId}}));
     resetPlayer();
     showGameHint('La créature t’a attrapé · retour au départ');
   }
@@ -3016,9 +3279,9 @@ function runGameFrame(time,frame){
   maps.updateLights(spectating?lightView:worldHead,lightGaze);
   mapAudio.update(simDt,spectating?lightView:worldHead,spectating?yaw:bodyYaw,settings.ambienceAudio?settings.ambienceVolume/10:0);
   const ownsReactionDoors=!spectator.role||spectator.role==='vr';
-  if(!spectating)for(const event of maps.checkTriggers(worldHead,ownsReactionDoors)){
+  if(!spectating)for(const event of maps.checkTriggers(worldHead,ownsReactionDoors,hasTriggerPrevHead?triggerPrevHead:null,{allowTeleport:!portalInProgress&&performance.now()>=portalCooldown&&!riddenVehicle})){
     notifyMapTrigger(event);
-    if(!event.worldLink&&(event.message||event.phase==='enter'))showGameHint(event.message??'Déclencheur · '+event.part,event.duration);
+    if(!event.worldLink&&!event.teleportTo&&(event.message||event.phase==='enter'))showGameHint(event.message??'Déclencheur · '+event.part,event.duration);
   }
   // En spectateur ou joueur invité, les objets reçus sont dessinés comme répliques du monde VR.
   const remoteWorld=spectating||spectator.guestActive;
@@ -3036,7 +3299,7 @@ function runGameFrame(time,frame){
     object.shadow.visible=!remoteWorld&&settings.shadows&&shadowLevel()<1&&settings.objects&&object.mesh.position.y<2;
     if(object.shadow.visible){
       const {x,z}=object.mesh.position;
-      const hills=arena.boxes.find(b=>b.heightfield&&x>=b.xMin&&x<=b.xMax&&z>=b.zMin&&z<=b.zMax);
+      const hills=arena.boxes.find(b=>b.heightfield&&x>=b.xMin&&x<=b.xMax&&z>=b.zMin&&z<=b.zMax&&!b.isHole?.(x,z));
       const shadowY=hills?hills.height(x,z):0;
       object.shadow.position.set(x,shadowY+.006,z);
     }
@@ -3216,9 +3479,15 @@ function runGameFrame(time,frame){
     entityVisuals.draw(killer?poses.filter(p=>p.id!==killer.id):poses,simDt,arena.boxes,beamObjectBoxes);
     larryAudio.update(poses,activeEntityDefinitions,time);
   }
+  updateRadioVoice();
+  updateItemDispensers(simDt);
+  const activeSkyZone=maps.skyZoneAt?.(worldHead)??null;
+  const snapZoneNow=pendingSnapSkyZone;
+  if(pendingSnapSkyZone)pendingSnapSkyZone=false;
   const horrorEnv=maps.currentMap?.environment??null;
   const horrorCfg=horrorEnv?.horror?.enabled?horrorEnv.horror:null;
   if(horrorCfg){
+    zoneOnlyState=null;
     const sig=maps.signature??'';
     if(horrorEnv!==horrorEnvRef||horrorCfg!==horrorCfgRef||sig!==horrorSigRef){
       horrorEnvRef=horrorEnv;horrorCfgRef=horrorCfg;horrorSigRef=sig;
@@ -3227,8 +3496,24 @@ function runGameFrame(time,frame){
       horrorBaseDiskVisible=arena.lighting[3]?.visible??true;
       horrorCtrl=createHorrorAtmosphere(horrorCfg,horrorEnv);
     }
+    const borderRadius=maps.boundary?.diameter>0?maps.boundary.diameter/2:maps.currentMap?.worldSize>0?maps.currentMap.worldSize/2:0;
+    const borderRatio=borderRadius>0?Math.hypot(worldHead.x,worldHead.z)/borderRadius:0;
     const chasing=Boolean(currentPoses?.some(p=>p.state===1));
-    const h=horrorCtrl.step(simDt,{chasing,time:time*0.001});
+    const h=horrorCtrl.step(simDt,{chasing,borderRatio,time:time*0.001,zoneEnv:activeSkyZone,snapZone:snapZoneNow});
+    if(borderRatio>=0.96&&!spectating){
+      borderDeathTimer+=simDt;
+      if(borderDeathTimer>=3.2){
+        borderDeathTimer=0;
+        horrorVignette.style.display='block';
+        horrorVignette.style.opacity='1';
+        playBorderDeathSting();
+        window.dispatchEvent(new CustomEvent('gorilla-player-death',{detail:{cause:'border'}}));
+        resetPlayer();
+        showGameHint('Les ténèbres des confins t’ont englouti…');
+      }
+    }else if(borderDeathTimer>0){
+      borderDeathTimer=Math.max(0,borderDeathTimer-simDt*2);
+    }
     const [atmoAmbient,atmoSun,,atmoDisk]=arena.lighting;
     if(atmoAmbient)atmoAmbient.intensity=h.ambientPower;
     if(atmoSun)atmoSun.intensity=h.sunPower;
@@ -3237,8 +3522,8 @@ function runGameFrame(time,frame){
       scene.fog.near=h.fogNear;
       scene.fog.far=h.fogFar;
     }
-    const weight=Math.max(h.nightWeight,h.chaseWeight);
-    if(weight>0.01){
+    const weight=Math.max(h.nightWeight,h.chaseWeight,h.borderDanger??0);
+    if(weight>0.01||h.zoneActive){
       scene.background=horrorBgColor.set(scene.fog?h.fogColor:h.skyColor);
       scene.environmentIntensity=(horrorBaseEnvIntensity??scene.environmentIntensity)*Math.max(0.08,1-weight*0.88);
       if(atmoDisk){
@@ -3254,7 +3539,7 @@ function runGameFrame(time,frame){
         if(atmoDisk.material)atmoDisk.material.opacity=1;
       }
     }
-    const vOpacity=!inVR&&h.chaseWeight>0.01?Math.min(0.85,Math.max(0,h.vignette)):0;
+    const vOpacity=!inVR&&(h.chaseWeight>0.01||(h.borderDanger??0)>0.01)?Math.min(0.95,Math.max(0,h.vignette)):0;
     horrorVignette.style.display=vOpacity>0.01?'block':'none';
     horrorVignette.style.opacity=vOpacity.toFixed(3);
     const vhsOpacity=!inVR&&(h.vhs??0)>0.01?Math.min(0.75,h.vhs*0.85):0;
@@ -3264,6 +3549,24 @@ function runGameFrame(time,frame){
       const yOff=Math.floor((time*0.06)%3);
       horrorVhs.style.backgroundPosition=`0 ${yOff}px`;
     }
+    const gValue=!inVR?(h.grain??0):0;
+    if(gValue>0.005){
+      const gOpacity=Math.min(0.62,gValue*0.58);
+      horrorGrainOverlay.style.display='block';
+      horrorGrainOverlay.style.opacity=gOpacity.toFixed(3);
+      if(time-lastHorrorGrainAt>=35||time<lastHorrorGrainAt){
+        lastHorrorGrainAt=time;
+        const jx=((Math.random()*56)-28)|0;
+        const jy=((Math.random()*56)-28)|0;
+        const bx=(Math.random()*128)|0;
+        const by=(Math.random()*128)|0;
+        horrorGrainOverlay.style.transform=`translate3d(${jx}px,${jy}px,0)`;
+        horrorGrainOverlay.style.backgroundPosition=`${bx}px ${by}px`;
+      }
+    }else{
+      horrorGrainOverlay.style.opacity='0';
+      horrorGrainOverlay.style.display='none';
+    }
     const nextFilter=!inVR&&(Math.abs((h.desat??1)-1)>0.01||Math.abs((h.contrast??1)-1)>0.01)
       ?`saturate(${(h.desat??1).toFixed(2)}) contrast(${(h.contrast??1).toFixed(2)})`
       :'';
@@ -3272,8 +3575,67 @@ function runGameFrame(time,frame){
       lastHorrorFilter=nextFilter;
     }
     heldItems.setLightScale?.(h.torchGain??1);
-  }else if(horrorCtrl){
-    resetHorrorAtmosphere();
+  }else{
+    if(horrorCtrl)resetHorrorAtmosphere();
+    if(activeSkyZone||zoneOnlyState){
+      const [atmoAmbient,atmoSun]=arena.lighting;
+      const baseEnv=maps.currentMap?.environment??null;
+      const sig=maps.signature??'';
+      if(!zoneOnlyState||zoneOnlyState.sig!==sig){
+        zoneOnlyState={
+          sig,
+          baseBg:scene.background,
+          baseFogColor:scene.fog?scene.fog.color.clone():null,
+          baseFogNear:scene.fog?.near??20,
+          baseFogFar:scene.fog?.far??120,
+          baseSun:atmoSun?.intensity??1,
+          baseAmbient:atmoAmbient?.intensity??1,
+          bg:scene.background?.isColor?scene.background.clone():zoneBaseBgColor.set(baseEnv?.skyColor??'#808894').clone(),
+          fogColor:scene.fog?scene.fog.color.clone():new T.Color(baseEnv?.fogColor??baseEnv?.skyColor??'#808894'),
+          fogNear:scene.fog?.near??(baseEnv?.fogNear??20),
+          fogFar:scene.fog?.far??(baseEnv?.fogFar??120),
+          sun:atmoSun?.intensity??1,
+          ambient:atmoAmbient?.intensity??1,
+          fadeSeconds:1.2,
+        };
+      }
+      if(activeSkyZone?.fadeSeconds)zoneOnlyState.fadeSeconds=activeSkyZone.fadeSeconds;
+      const alpha=snapZoneNow?1:(1-Math.exp(-simDt*(3.2/Math.max(0.1,zoneOnlyState.fadeSeconds))));
+      const targetBgHex=activeSkyZone?.skyColor??activeSkyZone?.fogColor;
+      const targetFogHex=activeSkyZone?.fogColor??activeSkyZone?.skyColor;
+      const tBg=targetBgHex?zoneBgColor.set(targetBgHex):(zoneOnlyState.baseBg?.isColor?zoneOnlyState.baseBg:zoneBaseBgColor.set(baseEnv?.skyColor??'#808894'));
+      const tFog=targetFogHex?zoneFogTarget.set(targetFogHex):(zoneOnlyState.baseFogColor??tBg);
+      const tNear=Number.isFinite(activeSkyZone?.fogNear)?activeSkyZone.fogNear:zoneOnlyState.baseFogNear;
+      const tFar=Number.isFinite(activeSkyZone?.fogFar)?activeSkyZone.fogFar:zoneOnlyState.baseFogFar;
+      const tSun=Number.isFinite(activeSkyZone?.sunPower)?activeSkyZone.sunPower:zoneOnlyState.baseSun;
+      const tAmb=Number.isFinite(activeSkyZone?.ambientPower)?activeSkyZone.ambientPower:zoneOnlyState.baseAmbient;
+      zoneOnlyState.bg.lerp(tBg,alpha);
+      zoneOnlyState.fogColor.lerp(tFog,alpha);
+      zoneOnlyState.fogNear=T.MathUtils.lerp(zoneOnlyState.fogNear,tNear,alpha);
+      zoneOnlyState.fogFar=T.MathUtils.lerp(zoneOnlyState.fogFar,tFar,alpha);
+      zoneOnlyState.sun=T.MathUtils.lerp(zoneOnlyState.sun,tSun,alpha);
+      zoneOnlyState.ambient=T.MathUtils.lerp(zoneOnlyState.ambient,tAmb,alpha);
+      if(activeSkyZone){
+        scene.background=zoneOnlyState.bg;
+        if(scene.fog){scene.fog.color.copy(zoneOnlyState.fogColor);scene.fog.near=zoneOnlyState.fogNear;scene.fog.far=zoneOnlyState.fogFar;}
+        if(atmoSun)atmoSun.intensity=zoneOnlyState.sun;
+        if(atmoAmbient)atmoAmbient.intensity=zoneOnlyState.ambient;
+      }else{
+        const diff=Math.abs(zoneOnlyState.bg.r-tBg.r)+Math.abs(zoneOnlyState.bg.g-tBg.g)+Math.abs(zoneOnlyState.bg.b-tBg.b)+Math.abs(zoneOnlyState.sun-tSun)+Math.abs(zoneOnlyState.ambient-tAmb);
+        if(diff<0.01){
+          if(zoneOnlyState.baseBg!==null)scene.background=zoneOnlyState.baseBg;
+          if(scene.fog&&zoneOnlyState.baseFogColor){scene.fog.color.copy(zoneOnlyState.baseFogColor);scene.fog.near=zoneOnlyState.baseFogNear;scene.fog.far=zoneOnlyState.baseFogFar;}
+          if(atmoSun)atmoSun.intensity=zoneOnlyState.baseSun;
+          if(atmoAmbient)atmoAmbient.intensity=zoneOnlyState.baseAmbient;
+          zoneOnlyState=null;
+        }else{
+          scene.background=zoneOnlyState.bg;
+          if(scene.fog){scene.fog.color.copy(zoneOnlyState.fogColor);scene.fog.near=zoneOnlyState.fogNear;scene.fog.far=zoneOnlyState.fogFar;}
+          if(atmoSun)atmoSun.intensity=zoneOnlyState.sun;
+          if(atmoAmbient)atmoAmbient.intensity=zoneOnlyState.ambient;
+        }
+      }
+    }
   }
   actions.clear();
   const debugStart=performance.now();

@@ -88,6 +88,7 @@ test('createHorrorAtmosphere stays inactive when disabled', () => {
   assert.equal(res.chasing, false);
   assert.equal(res.nightWeight, 0);
   assert.equal(res.chaseWeight, 0);
+  assert.equal(res.grain, 0);
   assert.equal(res.skyColor, defaultEnvironment.skyColor);
   assert.equal(res.fogColor, defaultEnvironment.fogColor);
 });
@@ -122,6 +123,7 @@ test('deterministic nightfall timing, smooth fade in/out, and reset', () => {
   // Still idle at 14s
   let s = atm.step(14, { chasing: false });
   assert.equal(s.nightWeight, 0);
+  assert.equal(s.grain, 0);
   assert.equal(s.active, false);
   assert.equal(s.skyColor, '#ffffff');
 
@@ -163,6 +165,7 @@ test('deterministic nightfall timing, smooth fade in/out, and reset', () => {
   assert.equal(st.nightPhase, 'idle');
   assert.equal(st.nightWeight, 0);
   assert.equal(st.chaseWeight, 0);
+  assert.equal(st.grain, 0);
   assert.equal(st.active, false);
 });
 
@@ -209,19 +212,24 @@ test('blood-red chase overrides night with fast attack, slow release, and pulsin
   assert.equal(c2.fogColor, '#ff0000');
   assert.equal(c2.fogNear, 1);
   assert.ok(c2.vignette > 0.5);
+  assert.ok(c1.grain > 0 && c2.grain > c1.grain, 'grain ramps up during chase');
+  assert.ok(c2.grain <= 1);
 
-  // Pulse oscillation changes fogFar / pulse across time
+  // Pulse oscillation changes fogFar / pulse / grain across time
   const pA = atm.step(0.01, { chasing: true, time: 0.3 });
   const pB = atm.step(0.01, { chasing: true, time: 0.9 });
   assert.notEqual(pA.pulse, pB.pulse);
   assert.notEqual(pA.fogFar, pB.fogFar);
+  assert.notEqual(pA.grain, pB.grain);
 
   // Slow release after chase ends
   const r1 = atm.step(0.5, { chasing: false, time: 1.4 });
   assert.equal(r1.chasing, false);
   assert.ok(Math.abs(r1.chaseWeight - 0.75) < 0.001);
+  assert.ok(r1.grain > 0 && r1.grain < 1);
 
   const r2 = atm.step(1.5, { chasing: false, time: 2.9 });
   assert.equal(r2.chaseWeight, 0);
   assert.equal(r2.pulse, 0);
+  assert.equal(r2.grain, 0);
 });

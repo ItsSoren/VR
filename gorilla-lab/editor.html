@@ -139,6 +139,10 @@
   #surface-relief[open]>summary{margin-bottom:6px;padding-bottom:6px;border-bottom:1px solid #303842}
   #surface-relief .file,#surface-relief button,#surface-relief label:not(.check){width:100%;box-sizing:border-box}
   #surface-relief .relief-stack{display:flex;flex-direction:column;gap:8px}
+  #normal-map-preview{width:100%;max-height:112px;object-fit:contain;background:#0e1217;border:1px solid #353e48;border-radius:4px;cursor:pointer;display:block}
+  #normal-map-preview[hidden]{display:none}
+  #surface-relief .normal-strength-row{display:grid;grid-template-columns:minmax(0,1fr) 56px;gap:6px;align-items:center}
+  #surface-relief .normal-strength-row input[type=number]{width:56px;padding:3px 4px;box-sizing:border-box}
   #surface-controls .fields>.file,#surface-controls .fields>button{grid-column:1/-1;width:100%;box-sizing:border-box}
   #surface-material-editor{margin:4px 0;padding:8px 9px;border:1px solid #353e48;border-radius:6px;background:#1b1f26}
   #surface-material-editor .fields{margin-top:8px}
@@ -224,12 +228,38 @@
   #piece-inspector .piece-actions button{font-size:10px;min-height:25px;padding:4px 6px}
   #piece-inspector .piece-actions kbd{display:none}
   #scene-sidebar .fields{gap:6px}
-  #entity-options .entity-audio-slots{margin:8px 0;padding:7px;border:1px solid #3f4b5a;border-radius:5px;display:grid;gap:5px}
-  #entity-options .entity-fields{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-  #entity-options .entity-fields>*{min-width:0}
-  #entity-options .entity-fields>button,#entity-options .entity-fields>a,#entity-options .entity-fields>label:first-child{grid-column:1/-1;white-space:normal}
-  #entity-options .entity-fields :is(input,select){min-width:0;width:100%;box-sizing:border-box}
-  #entity-options .entity-fields input[type=checkbox]{width:auto}
+  #entity-options > h3{margin:0 0 6px}
+  #entity-options .entity-desc{margin:0 0 6px;font-size:11px;line-height:1.35;color:var(--muted)}
+  #entity-options .entity-actions{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}
+  #entity-options .entity-actions button{min-height:26px;padding:4px 7px;font-size:11px;line-height:1.2;flex:1 1 auto;text-align:center;border-radius:5px}
+  #entity-options .entity-hub-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;margin:0 0 8px}
+  #entity-options .entity-hub-links a{display:flex;align-items:center;justify-content:center;min-height:26px;padding:4px 6px;font-size:11px;line-height:1.2;text-align:center;text-decoration:none;white-space:normal;background:rgba(30,41,59,0.55);border:1px solid #3f4b5a;border-radius:5px;color:#e2e8f0}
+  #entity-options .entity-hub-links a:hover{background:rgba(51,65,85,0.75);border-color:#5b6d82}
+  #entity-options .entity-form{display:flex;flex-direction:column;gap:6px;margin:0;min-width:0}
+  #entity-options .entity-section{margin:0;padding:0;border:1px solid rgba(148,163,184,0.22);border-radius:6px;background:rgba(15,23,42,0.38);overflow:hidden;min-width:0}
+  #entity-options .entity-section > summary{cursor:pointer;list-style:none;padding:6px 8px;font-size:11.5px;font-weight:600;color:#e2e8f0;background:rgba(30,41,59,0.55);display:flex;align-items:center;justify-content:space-between;gap:6px;user-select:none}
+  #entity-options .entity-section > summary:hover{background:rgba(41,53,72,0.75)}
+  #entity-options .entity-section > summary::-webkit-details-marker{display:none}
+  #entity-options .entity-section > summary::after{content:"▸";font-size:10px;color:#94a3b8;flex-shrink:0;line-height:1}
+  #entity-options .entity-section[open] > summary{border-bottom:1px solid rgba(148,163,184,0.16)}
+  #entity-options .entity-section[open] > summary::after{content:"▾"}
+  #entity-options .entity-section-body{display:flex;flex-direction:column;gap:6px;padding:8px;min-width:0}
+  #entity-options .entity-stack{display:flex;flex-direction:column;gap:5px;min-width:0}
+  #entity-options .entity-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;min-width:0}
+  #entity-options .entity-xyz{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;min-width:0}
+  #entity-options :is(.entity-stack,.entity-grid,.entity-xyz) > label{display:flex;flex-direction:column;gap:3px;font-size:11px;min-width:0;line-height:1.25}
+  #entity-options :is(.entity-stack,.entity-grid,.entity-section-body) > :is(button,a){width:100%;min-height:26px;padding:4px 7px;font-size:11px;line-height:1.2;text-align:center;border-radius:5px;box-sizing:border-box;display:flex;align-items:center;justify-content:center}
+  #entity-options .entity-grid > :is(button,a){grid-column:1/-1}
+  #entity-options .entity-checks{display:flex;flex-direction:column;gap:4px;min-width:0}
+  #entity-options :is(.entity-checks .check,label.check,.entity-stack > label:has(> input[type=checkbox])){display:flex;flex-direction:row-reverse;align-items:center;justify-content:flex-end;gap:6px;font-size:11px;line-height:1.25;cursor:pointer;min-width:0}
+  #entity-options input[type=checkbox]{width:auto;min-height:auto;height:auto;margin:0;flex-shrink:0;align-self:center}
+  #scene-sidebar #entity-options :is(input:not([type=checkbox]),select){width:100%;min-width:0;height:auto;min-height:26px;box-sizing:border-box;font-size:11px;padding:4px 6px}
+  #entity-options .entity-route-list{list-style:none;margin:2px 0 0;padding:0;display:flex;flex-direction:column;gap:4px;max-height:160px;overflow-y:auto;scrollbar-width:thin}
+  #entity-options .entity-route-list li{display:flex;align-items:center;justify-content:space-between;gap:4px;padding:4px 6px;border-radius:4px;background:rgba(30,41,59,0.5);font-size:10.5px;font-variant-numeric:tabular-nums;min-width:0}
+  #entity-options .entity-route-coord{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #entity-options .entity-route-btns{display:flex;gap:3px;flex-shrink:0}
+  #entity-options .entity-route-btns button{min-height:22px;padding:2px 5px;font-size:10px;line-height:1.15;white-space:nowrap;border-radius:4px}
+  #entity-options .entity-status{margin:6px 0 0;font-size:11px;color:#cbd5e1;min-height:14px;line-height:1.35}
   #entity-options button{max-width:100%;white-space:normal}
   #scene-sidebar .fields label{font-size:11px;gap:2px}
   #scene-sidebar input:not([type=checkbox]),#scene-sidebar select{min-height:26px;height:26px;padding:3px 6px;font-size:12px}
@@ -244,7 +274,21 @@
     margin:10px 0 7px;padding:6px 8px;background:#343a44;border-left:3px solid #e0a35f;
     border-radius:3px;font-size:12px;color:#f2e7dd;
   }
+  #scene-sidebar[data-tab="terrain"] #terrain-controls[data-free-mesh="1"]>:not(h3:nth-of-type(3)):not(.fields:nth-of-type(3)){display:none}
+  #scene-sidebar[data-tab="terrain"] #terrain-controls[data-free-mesh="1"] #terrain-reset,
+  #scene-sidebar[data-tab="terrain"] #terrain-controls[data-free-mesh="1"] #terrain-refine-mesh,
+  #scene-sidebar[data-tab="terrain"] #terrain-controls[data-free-mesh="1"] #terrain-to-freemesh,
+  #scene-sidebar[data-tab="terrain"] #terrain-controls[data-free-mesh="1"] #terrain-diggable,
+  #scene-sidebar[data-tab="terrain"] #terrain-controls[data-free-mesh="1"] #terrain-dig-hardness,
+  #scene-sidebar[data-tab="terrain"] #terrain-controls[data-free-mesh="1"] #terrain-dig-radius,
+  #scene-sidebar[data-tab="terrain"] #terrain-controls[data-free-mesh="1"] #terrain-dig-depth,
+  #scene-sidebar[data-tab="terrain"] #terrain-controls[data-free-mesh="1"] #terrain-ore,
+  #scene-sidebar[data-tab="terrain"] #terrain-controls[data-free-mesh="1"] #terrain-ore-yield,
+  #scene-sidebar[data-tab="terrain"] #terrain-controls[data-free-mesh="1"] #terrain-dig-reset{display:none}
+  #terrain-controls[data-free-mesh="1"] label:has(>:is(#terrain-diggable,#terrain-dig-hardness,#terrain-dig-radius,#terrain-dig-depth,#terrain-ore,#terrain-ore-yield,#terrain-dig-reset)){display:none}
+  #dyntopo-fields[hidden]{display:none}
   #terrain-texture-density-fields[hidden],#terrain-grass-texture[hidden]{display:none}
+  #light-fields [data-spot-only][hidden],#light-omni-note[hidden]{display:none}
   .mesh-stats{display:block;color:#b6c5d6;font-size:11px;line-height:1.4}
   .mesh-stats[hidden],#terrain-relief-fields[hidden]{display:none}
   .terrain-filter-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
@@ -255,7 +299,10 @@
   .terrain-rules td{min-width:0;display:grid;gap:3px;color:#b6c0cd;font-size:11px}
   .terrain-rules td[data-wide]{grid-column:1/-1}
   .terrain-palette{display:grid;grid-template-columns:3.2rem minmax(0,1fr);align-items:start;gap:6px}
-  .terrain-swatches{display:grid;grid-template-columns:repeat(var(--swatches),minmax(0,1fr));gap:4px}
+  .terrain-swatches{display:grid;grid-template-columns:repeat(var(--swatches),minmax(0,1fr));gap:4px;position:relative}
+  #scene-sidebar .terrain-swatches button.terrain-swatch-btn{width:100%;min-width:0;min-height:26px;height:26px;padding:0;border-radius:4px;border:1px solid rgba(255,255,255,.35);box-shadow:inset 0 0 0 1px rgba(0,0,0,.45);cursor:pointer;justify-self:stretch}
+  #scene-sidebar .terrain-swatches button.terrain-swatch-btn:hover{border-color:#e0a35f}
+  #scene-sidebar .terrain-swatches input.terrain-swatch-native{position:absolute;width:1px;height:1px;min-height:0;opacity:0;pointer-events:none;overflow:hidden;border:0;padding:0;margin:0}
   .terrain-rules td input:not([type=checkbox]),.terrain-rules td select{width:100%;min-width:0}
   .terrain-rules td button{justify-self:end}
   .add-terrain-rule{width:100%;min-height:43px;margin-top:8px;border-style:dashed}
@@ -285,8 +332,11 @@
   #traffic-options>button,#traffic-options>label{margin-bottom:7px}
   #scene-sidebar[data-tab="scene"] #scene-options{display:block}
   #scene-sidebar[data-tab="scene"] #object-section{display:none}
-  #scene-sidebar[data-tab="object"] #piece-inspector>details{display:none}
+  #scene-sidebar[data-tab="object"] #piece-inspector>details:not(#portal-controls):not(#sky-zone-controls){display:none}
   #scene-sidebar[data-tab="object"] #piece-inspector>#model-object-controls:not([hidden]){display:block}
+  #scene-sidebar:is([data-tab="terrain"],[data-tab="material"]) #piece-inspector>details:is(#portal-controls,#sky-zone-controls){display:none}
+  #portal-controls .portal-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;margin:8px 0 4px}
+  #portal-controls .portal-actions button{white-space:normal;line-height:1.15}
   #scene-sidebar[data-tab="terrain"] #piece-inspector>.piece-actions,
   #scene-sidebar[data-tab="terrain"] #piece-inspector>.fields,
   #scene-sidebar[data-tab="terrain"] #surface-controls,
@@ -631,6 +681,7 @@
           <button type="button" id="redo" disabled title="Rétablir · Ctrl Y / Ctrl Maj Z" aria-label="Rétablir">↷</button>
         </div>
         <input class="es-suite-doc-name" id="map-title" type="text" maxlength="56" aria-label="Nom de la map" placeholder="Nom de la map">
+        <button type="button" id="save-map" title="Enregistrer la map (Ctrl+S)">Enregistrer</button>
         <button type="button" id="test-map" class="es-suite-play-btn" title="Jouer cette map">▶ Jouer</button>
       </div>
     </div>
@@ -646,6 +697,7 @@
       <span class="es-ribbon-sep" aria-hidden="true"></span>
       <div class="es-ribbon-group" id="suite-ribbon-tools">
         <span id="suite-ribbon-menus"></span>
+        <button type="button" id="open-projects" title="Gérer les projets multi-cartes">Projets</button>
         <button type="button" id="workspace-fullscreen" aria-pressed="false" title="Éditeur plein écran">⛶ Plein écran</button>
       </div>
       <span class="es-ribbon-sep" aria-hidden="true"></span>
@@ -671,7 +723,7 @@
               <button class="tool" data-tool="rotate" aria-keyshortcuts="R" aria-pressed="false"><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M20 12a8 8 0 1 0-2.4 5.7"/></svg>Tourner <kbd>R</kbd></button>
               <button class="tool" data-tool="scale" aria-keyshortcuts="S" aria-pressed="false"><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6m-9 3 9-9M10 20H4v-6m9-3-9 9"/></svg>Redimensionner <kbd>S</kbd></button>
             </div>
-            <button class="tool" data-tool="view" aria-pressed="false">Caméra <kbd>C</kbd></button>
+            <button class="tool" data-tool="view" aria-pressed="false" title="Mode Caméra première personne (Freecam) : glisse pour regarder, ZQSD/WASD/Flèches pour voler">Caméra <kbd>C</kbd></button>
             <button class="tool" id="add-block" data-tool="block" aria-pressed="false">Bloc <kbd>1</kbd></button>
             <button class="tool" id="add-ramp" data-tool="ramp" aria-pressed="false">Rampe <kbd>2</kbd></button>
             <button class="tool" id="add-wall" data-tool="wall" aria-pressed="false">Mur <kbd>3</kbd></button>
@@ -686,7 +738,7 @@
           <option value="fence">Barrière</option><option value="stair">Marche</option>
           <option value="tiny">Petit objet de décor</option>
           <option value="sphere">Sphère</option><option value="cylinder">Cylindre</option>
-          <option value="cone">Cône</option><option value="torus">Anneau</option><option value="capsule">Capsule</option><option value="arch">Arche / Voûte</option><option value="stairs">Escalier plein</option><option value="vault">Voûte en berceau</option>
+          <option value="cone">Cône</option><option value="torus">Anneau</option><option value="capsule">Capsule</option><option value="arch">Arche / Voûte</option><option value="stairs">Escalier plein</option><option value="vault">Voûte en berceau</option><option value="shaft">Puits creux</option><option value="pit">Boyau organique</option><option value="tunnel">Tunnel creux</option>
         </select></label>
         <button class="tool" data-tool="preset">Formes</button>
             <button class="tool" id="spawn-tool" data-tool="spawn" aria-pressed="false">Départ <kbd>4</kbd></button>
@@ -718,7 +770,7 @@
     <label>Position <input type="number" step=".1" value="0" id="map-section-level" disabled></label>
     <label><input type="checkbox" id="map-section-reverse" disabled> Inverser le côté</label>
   </div>
-</details><span class="es-camera-presets" role="group" aria-label="Préréglages caméra"><button id="view-front" title="Vue avant">Avant</button><button id="view-side" title="Vue latérale">Côté</button><button id="view-top" title="Vue supérieure">Dessus</button><button id="view-perspective" title="Vue perspective">Perspective</button><button id="view-spawn" title="Caméra au point de départ">Au départ</button></span><button id="focus-3d" title="Afficher seulement la 3D">Agrandir</button></div></div>
+</details><span class="es-camera-presets" role="group" aria-label="Préréglages caméra"><button id="view-front" title="Vue avant">Avant</button><button id="view-side" title="Vue latérale">Côté</button><button id="view-top" title="Vue supérieure">Dessus</button><button id="view-perspective" title="Vue perspective">Perspective</button><button id="view-spawn" title="Caméra au point de départ">Au départ</button><button id="view-freecam" type="button" aria-pressed="false" title="Caméra libre volante fixe (ZQSD/WASD + Espace/Q, clic droit pour regarder)">Freecam</button></span><button id="focus-3d" title="Afficher seulement la 3D">Agrandir</button></div></div>
           <canvas id="preview" aria-label="Vue 3D interactive" tabindex="0"></canvas>
           <div class="view-footer"><span>Clic droit + glisser · tourner<br>Molette · zoomer  ·  Clic molette + glisser · décaler</span></div>
         </section>
@@ -847,9 +899,18 @@
           </div>
           <h3>Sculpture</h3>
           <div class="fields">
-            <label>Pinceau<select id="terrain-brush"><option value="raise">Monter</option><option value="lower">Creuser</option><option value="smooth">Lisser</option><option value="flatten">Aplanir</option></select></label>
+            <label>Pinceau<select id="terrain-brush"><option value="raise">Monter</option><option value="lower">Creuser</option><option value="smooth">Lisser</option><option value="flatten">Aplanir</option><option value="hole">Percer (supprimer polygones)</option><option value="fill">Reboucher un trou</option><option value="subdivide">Densifier (subdiviser zone)</option><option value="simplify">Alléger (moins de polygones)</option></select></label>
             <label>Rayon (m)<input id="brush-radius" value="3" type="number" min=".4" max="20" step=".2"></label>
             <label>Force par passage<input id="brush-strength" value=".6" type="number" min=".05" max="4" step=".05"></label>
+            <div id="dyntopo-fields" class="wide fields" hidden>
+              <label class="check wide"><input id="brush-dyntopo" type="checkbox" checked><span>Dyntopo (ajouter / fusionner au pinceau)</span></label>
+              <label>Taille d’arête cible (m)<input id="brush-dyntopo-edge" type="number" min=".25" max="12" step=".05" value="1.5"></label>
+              <output id="freemesh-stats" class="mesh-stats" style="align-self:end">—</output>
+              <button id="freemesh-remesh-1layer" type="button" class="wide" title="Remesh isotrope sur 1 seule couche (Botsch-Kobbelt) : 0 épaississement, 0 rétrécissement, 2× moins de polygones, conserve surplombs et tunnels">Remesh 1 couche (propre, 0 épaisseur)</button>
+              <button id="freemesh-cleanup" type="button" title="Fusionne les arêtes trop courtes, corrige les diagonales et lisse sans rétrécir">Nettoyer / réparer</button>
+              <button id="freemesh-remesh" type="button" title="Reconstruit une coque fermée par voxels (Surface Nets) — signe exact sur maillage fermé (0 gonflement au reclic)">Remesh Voxel (coque)</button>
+              <button id="freemesh-to-terrain" type="button" class="wide" title="Convertit en heightfield (1 hauteur par X,Z : aplatit les surplombs et tunnels en falaises)">Reconvertir en Terrain (heightfield)</button>
+            </div>
             <label><input id="terrain-diggable" type="checkbox"> Creusable en jeu</label>
             <label>Dureté du sol (1 à 10)<input id="terrain-dig-hardness" type="number" min="1" max="10" value="4" step=".1"></label>
             <label>Rayon d’un coup (m)<input id="terrain-dig-radius" type="number" min=".15" max="8" value=".85" step=".05"></label>
@@ -857,7 +918,10 @@
             <label>Minerai du sol<select id="terrain-ore"><option value="">Aucun</option></select></label>
             <label>Réserve (éclats)<input id="terrain-ore-yield" type="number" min="1" max="24" value="6"></label>
             <label>Reconstitution sans joueur (s, 0 = rechargement seulement)<input id="terrain-dig-reset" type="number" min="0" max="3600" value="60"></label>
+            <button id="terrain-refine-mesh" type="button" title="Double le nombre de sommets réellement sculptables (hauteur indépendante par sommet)">Affiner le maillage ×2</button>
+            <button id="terrain-to-freemesh" type="button" class="wide" title="Convertit ce terrain en maillage 3D libre pour sculpter des trous, parois et tunnels avec ajout dynamique de polygones (Dyntopo)">Convertir en maillage 3D libre (Dyntopo)</button>
             <button id="terrain-reset">Effacer le sculpt</button>
+            <p class="wide mesh-stats">Astuce : sur un terrain standard, « Densifier » découpe pour <b>Percer</b> plus finement. Pour des trous/tunnels sans triangles étirés, clique <b>Convertir en maillage 3D libre (Dyntopo)</b> puis active <b>Dyntopo</b>.</p>
           </div>
           <h3>Raccord de relief</h3>
           <div class="fields">
@@ -895,17 +959,20 @@
           <details id="surface-relief" class="wide">
             <summary>Relief à la lumière (Normal Map)</summary>
             <div class="relief-stack">
+              <img id="normal-map-preview" class="wide" alt="Aperçu de la carte de normales" title="Cliquer pour ouvrir l’éditeur de relief" hidden>
+              <button type="button" id="normal-map-edit" class="wide">Visualiser / éditer au pinceau</button>
               <button type="button" id="normal-from-texture" class="wide">Générer depuis la texture de la pièce</button>
               <label class="check wide"><input id="normal-map-invert" type="checkbox"><span>Inverser creux / bosses</span></label>
               <label class="file">Importer une carte de normales<input id="normal-map-file" type="file" accept="image/png,image/jpeg,image/webp"></label>
               <label class="file">Générer depuis une image en niveaux de gris<input id="height-map-file" type="file" accept="image/png,image/jpeg,image/webp"></label>
-              <label>Intensité du relief <input id="normal-map-strength" type="range" min="0" max="4" step=".05" value="1"></label>
+              <label>Intensité du relief <span class="normal-strength-row"><input id="normal-map-strength" type="range" min="0" max="12" step=".1" value="1"><input id="normal-map-strength-num" type="number" min="0" max="12" step=".1" value="1" aria-label="Intensité du relief (valeur)"></span></label>
               <button type="button" id="normal-map-remove">Retirer le relief</button>
             </div>
           </details>
             <h3 class="wide">Projection et répétition</h3>
           <div class="wide fields" id="terrain-texture-density-fields" hidden>
               <label>Projection du relief<select id="terrain-projection"><option value="flat">Vue de dessus</option><option value="triplanar">Sur les pentes et parois</option><option value="regolith">Régolithe (3 couches)</option></select></label>
+              <label class="check wide"><input id="terrain-no-stretch" type="checkbox"><span>Ne pas déformer la texture sur les pentes (triplanar)</span></label>
               <label>Texture de terrain (motifs/m²)<input id="terrain-textureDensity" type="number" min=".0001" max="10000" step="any"></label>
               <label>Densité après échelle UV <output id="terrain-texture-effective">–</output></label>
               <div id="terrain-regolith-fields" class="wide fields" hidden>
@@ -944,6 +1011,41 @@
             </section>
             <label id="transit-effect-control" hidden><input id="transit-effect" type="checkbox"> Champ de transfert animé</label>
           </div>
+        </details>
+        <details id="portal-controls">
+          <summary>Portail intra-map (Téléportation)</summary>
+          <div class="fields" style="margin-top:6px">
+            <label class="check wide"><input id="portal-enabled" type="checkbox"><span>Téléportation dans cette carte (Portail)</span></label>
+            <label>Arrivée X (m)<input id="portal-x" type="number" min="-1024" max="1024" step=".25"></label>
+            <label>Arrivée Z (m)<input id="portal-z" type="number" min="-1024" max="1024" step=".25"></label>
+            <label>Arrivée Y (m)<input id="portal-y" type="number" min="-20000" max="20000" step=".25"></label>
+            <label>Orientation (°)<input id="portal-yaw" type="number" min="-360" max="360" step="1"></label>
+            <label class="wide">Message à l’arrivée<input id="portal-message" maxlength="120" placeholder="ex. Tu émerges dans le Sanctuaire…"></label>
+            <label class="check wide"><input id="portal-visual" type="checkbox"><span>Apparence portail (non solide)</span></label>
+            <label class="wide">Style du portail<select id="portal-style"><option value="darkFog">Brouillard sombre (dégradé noir)</option><option value="black">Fond noir total</option><option value="hidden">Invisible</option><option value="energy">Champ animé (cyan)</option></select></label>
+          </div>
+          <div class="piece-actions portal-actions">
+            <button type="button" id="portal-capture-view" title="Copier la cible actuelle de la caméra 3D dans la destination">Capturer vue 3D</button>
+            <button type="button" id="portal-focus-dest" title="Déplacer la caméra 3D et le plan sur la destination">Voir destination</button>
+            <button type="button" id="portal-create-return" title="Créer un portail de retour appairé à la destination">Créer portail retour</button>
+            <button type="button" id="portal-ensure-skyzone" title="Créer ou sélectionner une zone de ciel locale autour de la destination">Zone ciel à l’arrivée</button>
+          </div>
+          <p style="font-size:11px;color:var(--muted)">En jeu, entrer dans ce volume téléporte le joueur aux coordonnées d’arrivée sans quitter la carte.</p>
+        </details>
+        <details id="sky-zone-controls">
+          <summary>Ambiance de zone (Ciel / Brouillard)</summary>
+          <div class="fields" style="margin-top:6px">
+            <label class="check wide"><input id="sky-zone-enabled" type="checkbox"><span>Activer une ambiance locale dans ce volume</span></label>
+            <label class="wide">Nom de la zone<input id="sky-zone-label" maxlength="48" placeholder="ex. Enfers"></label>
+            <label>Ciel<input id="sky-zone-sky" type="color" value="#4a0305"></label>
+            <label>Brouillard<input id="sky-zone-fog" type="color" value="#3b0406"></label>
+            <label>Brouillard début (m)<input id="sky-zone-near" type="number" min="0" max="500" step="1" placeholder="auto"></label>
+            <label>Brouillard fin (m)<input id="sky-zone-far" type="number" min="1" max="1000" step="1" placeholder="auto"></label>
+            <label>Soleil (0–10)<input id="sky-zone-sun" type="number" min="0" max="10" step=".05" placeholder="auto"></label>
+            <label>Ambiante (0–10)<input id="sky-zone-ambient" type="number" min="0" max="10" step=".05" placeholder="auto"></label>
+            <label class="wide">Fondu (s)<input id="sky-zone-fade" type="number" min="0.1" max="10" step=".1" value="1.2"></label>
+          </div>
+          <p style="font-size:11px;color:var(--muted)">Les joueurs à l’intérieur de ce volume (souvent non solide) voient ce ciel et ce brouillard sans changer de salon multijoueur.</p>
         </details>
         </div>
       </section>

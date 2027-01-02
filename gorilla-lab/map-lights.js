@@ -77,8 +77,9 @@ export function createMapLights(scene,limit=4){
       staticLights.clear();
       for(const piece of permanent){
         const {color,power,range,kind,angle}=piece.lamp;
-        const light=kind==='spot'&&angle<360?new T.SpotLight(color,power,range,coneAngle(angle),(piece.lamp.dispersion??35)/100,2):
-          new T.PointLight(color,power,range,2);
+        const decay=Number.isFinite(piece.lamp.decay)?Math.max(0,Math.min(4,piece.lamp.decay)):2;
+        const light=kind==='spot'&&angle<360?new T.SpotLight(color,power,range,coneAngle(angle),(piece.lamp.dispersion??35)/100,decay):
+          new T.PointLight(color,power,range,decay);
         moveLight(light,piece);
         if(light.isSpotLight)staticLights.add(light.target);
         fixed.push({light,piece});
@@ -95,7 +96,8 @@ export function createMapLights(scene,limit=4){
       nearest.length=0;
       for(const piece of sources){
         const height=position.y-piece.y;
-        if(!preview&&(height< -3.50||height>.50))continue;
+        const maxVert=piece.lamp.range>0?Math.max(3.5,piece.lamp.range):Infinity;
+        if(!preview&&Math.abs(height)>maxVert)continue;
         const horizontal=(position.x-piece.x)**2+(position.z-piece.z)**2;
         if(!preview&&horizontal>(piece.lamp.range?piece.lamp.range+1:Infinity)**2)continue;
         const score=horizontal+height*height;
@@ -111,6 +113,7 @@ export function createMapLights(scene,limit=4){
         light.intensity=fixture?.lamp.power??0;
         if(!fixture)continue;
         light.distance=fixture.lamp.range;
+        light.decay=Number.isFinite(fixture.lamp.decay)?Math.max(0,Math.min(4,fixture.lamp.decay)):2;
         light.color.set(fixture.lamp.color);
         light.position.set(fixture.x,fixture.y-.22,fixture.z);
       }

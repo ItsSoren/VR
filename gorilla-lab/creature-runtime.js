@@ -43,6 +43,7 @@ function createEntityQueries(){
       for(let i=0;i<=steps;i++){
         sample.lerpVectors(a,b,i/steps);
         if(sample.x>=box.xMin&&sample.x<=box.xMax&&sample.z>=box.zMin&&sample.z<=box.zMax&&
+          !box.isHole?.(sample.x,sample.z)&&
           sample.y-box.height(sample.x,sample.z)<padding)return true;
       }
     }
@@ -53,7 +54,7 @@ function createEntityQueries(){
     let highest=-Infinity;
     for(const box of boxes){
       if(box.heightfield){
-        if(x<box.xMin||x>box.xMax||z<box.zMin||z>box.zMax)continue;
+        if(x<box.xMin||x>box.xMax||z<box.zMin||z>box.zMax||box.isHole?.(x,z))continue;
         const h=box.height(x,z);
         if(h<=from.y&&h>=to.y)highest=Math.max(highest,h);
       }else{

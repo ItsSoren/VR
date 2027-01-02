@@ -32,7 +32,9 @@ import {
   createViewSettingsPopover,
   createFileMenu,
   syncSuiteSwitcher,
+  installStudioColorPicker,
 } from './editor-shell.js';
+installStudioColorPicker();
 
 // GORILLA / FOUNDRY. Part transforms are authored in model coordinates.
 const $=id=>document.getElementById(id);

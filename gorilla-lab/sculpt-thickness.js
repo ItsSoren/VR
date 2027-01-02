@@ -4,7 +4,7 @@ export function sculptThicknessGuard(index,positions){
   const centers=new Float32Array(index.length);
   const a=new Vector3(),b=new Vector3(),c=new Vector3();
   const firstEdge=new Vector3(),secondEdge=new Vector3(),normal=new Vector3();
-  const start=new Vector3(),end=new Vector3(),limited=new Vector3();
+  const start=new Vector3(),end=new Vector3(),limited=new Vector3(),moveVec=new Vector3(),moveDir=new Vector3();
   const ray=new Ray(),sweep=new Box3();
   for(let offset=0;offset<index.length;offset+=3){
     for(let axis=0;axis<3;axis++)centers[offset+axis]=
@@ -31,11 +31,12 @@ export function sculptThicknessGuard(index,positions){
       box.union(left.box).union(right.box);
     }
   }
-  function clearance(node,original,id,nearest,thickness){
+  let lastHitFace=-1;
+  function clearance(node,original,id,nearest,thickness,doubleSided=false){
     if(!node.box.intersectsBox(sweep)||!ray.intersectsBox(node.box))return nearest;
     if(!node.faces){
-      nearest=clearance(node.left,original,id,nearest,thickness);
-      return clearance(node.right,original,id,nearest,thickness);
+      nearest=clearance(node.left,original,id,nearest,thickness,doubleSided);
+      return clearance(node.right,original,id,nearest,thickness,doubleSided);
     }
     for(const face of node.faces){
       const ia=index[face],ib=index[face+1],ic=index[face+2];
@@ -43,9 +44,13 @@ export function sculptThicknessGuard(index,positions){
       a.fromArray(original,ia*3);b.fromArray(original,ib*3);c.fromArray(original,ic*3);
       normal.crossVectors(firstEdge.subVectors(b,a),secondEdge.subVectors(c,a));
       const facing=normal.dot(ray.direction);
-      if(facing<=1e-10)continue;
+      const absFacing=doubleSided?Math.abs(facing):facing;
+      if(absFacing<=1e-10)continue;
       const hit=ray.intersectTriangle(a,b,c,false,limited);
-      if(hit)nearest=Math.min(nearest,hit.distanceTo(ray.origin)-thickness/Math.max(.2,facing/normal.length()));
+      if(hit){
+        const cand=hit.distanceTo(ray.origin)-thickness/Math.max(.2,absFacing/normal.length());
+        if(cand<nearest){nearest=cand;lastHitFace=face;}
+      }
     }
     return nearest;
   }
@@ -58,30 +63,68 @@ export function sculptThicknessGuard(index,positions){
     }
     return false;
   }
-  return (original,position,weights,thickness,view)=>{
+  return (original,position,weights,thickness,view,info=null,options=null)=>{
+    const doubleSided=Boolean(options?.doubleSided);
     refit(root,original);
     let stopped=0;
     for(const [i,[id]] of weights.entries()){
       const at=id*3;
       start.fromArray(original,at);end.fromArray(position,at);
-      let distance=start.distanceTo(end);
-      if(distance<1e-7)continue;
+      moveVec.subVectors(end,start);
+      const moveLen=moveVec.length();
+      if(moveLen<1e-7)continue;
+      moveDir.copy(moveVec).divideScalar(moveLen);
+      let distance=moveLen;
       if(view){
         ray.origin.copy(i<view.splitAt?view.origin:view.mirrored);
         ray.direction.subVectors(start,ray.origin).normalize();
         const depth=start.distanceTo(ray.origin);
-        distance=end.sub(start).dot(ray.direction);
+        distance=moveVec.dot(ray.direction);
         sweep.makeEmpty().expandByPoint(ray.origin).expandByPoint(start).expandByScalar(1e-6);
         if(distance<1e-7||occluded(root,original,depth-.00025)){
           start.toArray(position,at);continue;
         }
-      }else ray.direction.subVectors(end,start).divideScalar(distance);
-      ray.origin.copy(start);
-      const travel=distance+thickness*5;
-      sweep.makeEmpty().expandByPoint(start).expandByPoint(ray.at(travel,limited)).expandByScalar(1e-6);
-      const allowed=Math.max(0,clearance(root,original,id,distance,thickness));
-      if(view||allowed<distance-1e-7)ray.at(allowed,limited).toArray(position,at);
-      if(allowed<distance-1e-7)stopped++;
+        // Check 1: clearance along the camera view ray
+        lastHitFace=-1;
+        ray.origin.copy(start);
+        sweep.makeEmpty().expandByPoint(start).expandByPoint(ray.at(distance+thickness*5,limited)).expandByScalar(1e-6);
+        const allowedView=Math.max(0,clearance(root,original,id,distance,thickness,doubleSided));
+        const faceView=lastHitFace;
+        // Check 2: clearance along the ACTUAL 3D displacement vector
+        lastHitFace=-1;
+        ray.origin.copy(start);
+        ray.direction.copy(moveDir);
+        sweep.makeEmpty().expandByPoint(start).expandByPoint(ray.at(moveLen+thickness*5,limited)).expandByScalar(1e-6);
+        const allowedMove=Math.max(0,clearance(root,original,id,moveLen,thickness,doubleSided));
+        const faceMove=lastHitFace;
+        const viewScale=distance>1e-7?allowedView/distance:1;
+        const moveScale=moveLen>1e-7?allowedMove/moveLen:1;
+        const scale=Math.min(1,viewScale,moveScale);
+        if(scale<1-1e-6){
+          start.addScaledVector(moveVec,scale).toArray(position,at);
+          stopped++;
+          if(info){
+            info.hitVerts?.add(id);
+            const hitFace=moveScale<=viewScale?faceMove:faceView;
+            if(hitFace>=0)info.hitFaces?.add(hitFace);
+          }
+        }
+      }else{
+        lastHitFace=-1;
+        ray.origin.copy(start);
+        ray.direction.copy(moveDir);
+        const travel=moveLen+thickness*5;
+        sweep.makeEmpty().expandByPoint(start).expandByPoint(ray.at(travel,limited)).expandByScalar(1e-6);
+        const allowed=Math.max(0,clearance(root,original,id,moveLen,thickness,doubleSided));
+        if(allowed<moveLen-1e-7){
+          ray.at(allowed,limited).toArray(position,at);
+          stopped++;
+          if(info){
+            info.hitVerts?.add(id);
+            if(lastHitFace>=0)info.hitFaces?.add(lastHitFace);
+          }
+        }
+      }
     }
     return stopped;
   };

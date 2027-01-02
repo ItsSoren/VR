@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#191d23">
-<title>GORILLA / FOUNDRY · Atelier de modèles R168</title>
+<title>GORILLA / FOUNDRY · Atelier de modèles R192</title>
 <style>
 :root{color-scheme:dark;--ink:#e4e8eb;--soft:#a4adb5;--muted:#798790;--line:#39424a;
 --panel:#232a30;--panel-2:#1d252c;--bg:#151b20;--accent:#edac67;--blue:#77c7cc;
@@ -1769,6 +1769,144 @@ body.es-map-editor:has(.es-suite-header) aside.panel {
   }
 }
 
+/* Universal in-page Studio color picker popover (works in embedded WebViews & browsers) */
+.es-color-popover {
+  position: fixed;
+  z-index: 9999;
+  width: 224px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-radius: 8px;
+  border: 1px solid #485465;
+  background: #1a2029;
+  color: #e6ebf2;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+  box-sizing: border-box;
+  user-select: none;
+}
+.es-color-popover[hidden] { display: none !important; }
+.es-color-sv {
+  position: relative;
+  width: 100%;
+  height: 126px;
+  border-radius: 5px;
+  cursor: crosshair;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background-image:
+    linear-gradient(to top, #000, rgba(0, 0, 0, 0)),
+    linear-gradient(to right, #fff, rgba(255, 255, 255, 0));
+}
+.es-color-sv::before,
+.es-color-sv::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.es-color-sv::before { background: linear-gradient(to right, #fff, rgba(255, 255, 255, 0)); }
+.es-color-sv::after { background: linear-gradient(to top, #000, rgba(0, 0, 0, 0)); }
+.es-color-sv-thumb {
+  position: absolute;
+  z-index: 2;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.75);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.es-color-hue {
+  position: relative;
+  width: 100%;
+  height: 14px;
+  border-radius: 7px;
+  cursor: ew-resize;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: linear-gradient(to right, #f00 0%, #ff0 17%, #0f0 33%, #0ff 50%, #00f 67%, #f0f 83%, #f00 100%);
+}
+.es-color-hue-thumb {
+  position: absolute;
+  top: 50%;
+  width: 10px;
+  height: 16px;
+  border-radius: 3px;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.8);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.es-color-hex-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 6px;
+  align-items: center;
+}
+.es-color-preview {
+  display: block;
+  width: 28px;
+  height: 24px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+.es-color-hex {
+  width: 100%;
+  min-width: 0;
+  height: 24px;
+  padding: 2px 6px;
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #f1f5f9;
+  background: #10151c;
+  border: 1px solid #3f4b5a;
+  border-radius: 4px;
+  box-sizing: border-box;
+}
+.es-color-presets {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+.es-color-preset {
+  width: 100%;
+  aspect-ratio: 1;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  cursor: pointer;
+}
+.es-color-preset:hover {
+  transform: scale(1.1);
+  border-color: #f3c892;
+}
+.es-color-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+.es-color-btn {
+  flex: 1;
+  min-height: 26px;
+  padding: 3px 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border-radius: 4px;
+  border: 1px solid #3f4b5a;
+  background: #272f39;
+  color: #e2e8f0;
+  cursor: pointer;
+}
+.es-color-btn:hover { background: #333e4c; }
+.es-color-btn.is-primary {
+  background: #d9a05f;
+  border-color: #e9b97e;
+  color: #16191e;
+}
+.es-color-btn.is-primary:hover { background: #e3ad70; }
+
 
 </style>
 </head>
@@ -1779,7 +1917,7 @@ body.es-map-editor:has(.es-suite-header) aside.panel {
       <div class="es-suite-brand">
         <span class="es-suite-brand-glyph" aria-hidden="true">G</span>
         <strong>Gorilla Lab</strong>
-        <span class="es-suite-version">R168</span>
+        <span class="es-suite-version">R192</span>
       </div>
       <span id="foundry-file-menu-slot"></span>
       <div class="es-props-popover" id="foundry-props-wrap">
@@ -2296,6 +2434,6 @@ body.es-map-editor:has(.es-suite-header) aside.panel {
   <button data-action="mirror">⥊ Miroir X</button><button data-action="ground">⤓ Poser sur la grille</button>
   <button data-action="focus">⊡ Cadrer</button><button data-action="delete">✕ Supprimer</button>
 </div>
-<script defer src="./gorilla-model-editor-r39.js?v=R168"></script>
+<script defer src="./gorilla-model-editor-r39.js?v=R192"></script>
 </body>
 </html>
